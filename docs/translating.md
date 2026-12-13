@@ -13,6 +13,7 @@ You don't need to know Rust to translate. Each language is one JSON file, and a 
 | `pt-BR` | Português (Brasil) | Draft, needs review. Also chosen for other Portuguese |
 | `fr` | Français (French) | Draft, needs review |
 | `de` | Deutsch (German) | Draft, needs review |
+| `it` | Italiano (Italian) | Complete |
 | `bn` | বাংলা (Bangla) | Draft, needs review |
 | `hi` | हिन्दी (Hindi) | Draft, needs review |
 | `ja` | 日本語 (Japanese) | Draft, needs review |
