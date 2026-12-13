@@ -160,6 +160,8 @@ const MENUS: &[BarMenu] = &[
             row!("Rotate counter-clockwise", "Ctrl+Shift+-", Doc, RotateLeft),
             None,
             row!("Contents", "F12", Nothing, ToggleSidebar),
+            row!("Fold all contents", "", Doc, FoldContents),
+            row!("Unfold all contents", "", Doc, UnfoldContents),
             row!("Hide or show the dock", "Ctrl+.", Doc, ToggleDock),
             row!("Show or hide the status bar", "Ctrl+I", Doc, ToggleFileInfo),
             None,

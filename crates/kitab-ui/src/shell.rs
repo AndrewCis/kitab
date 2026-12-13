@@ -47,6 +47,7 @@ mod recovery_ui;
 mod save_diagram;
 mod save_page;
 mod shelves_ui;
+mod side_peek;
 mod side_search;
 mod sign_ui;
 mod signatures_ui;
@@ -141,6 +142,15 @@ pub struct Workspace {
     /// Bumped on each open so the slide and the row stagger replay; 0 = no motion
     /// (the start-up layout must match the first frame exactly).
     sidebar_serial: u64,
+    /// The closed sidebar shown over the page while the pointer is at it
+    /// (GitHub #62, Settings › Appearance › Sidebar).
+    side_peek: side_peek::SidePeek,
+    /// The first Contents row in view when the sidebar last opened (its
+    /// serial, the row): the rows' stagger counts from it for as long as that
+    /// opening lasts. Counted afresh from each frame's first row, a row's
+    /// delay changed as the list scrolled, and GPUI, finding an entrance with
+    /// fewer steps than the one it had begun, crashed (GitHub #77).
+    toc_stagger_from: (u64, usize),
     /// The contents list as a view of its own, so a frame that only moves
     /// the page (smooth scrolling draws at the display's rate, 160 frames a
     /// second on some screens) reuses it instead of building every row
@@ -373,6 +383,8 @@ impl Workspace {
             closed: Vec::new(),
             sidebar_closing: false,
             sidebar_serial: 0,
+            side_peek: side_peek::SidePeek::default(),
+            toc_stagger_from: (0, 0),
             toc_view: None,
             toc_scroll: gpui::UniformListScrollHandle::new(),
             side_scroll: gpui::ScrollHandle::new(),
@@ -521,6 +533,9 @@ impl Workspace {
             } else {
                 // A menu left open over another app looks stuck (#6).
                 ws.close_menu(window, cx);
+                if ws.side_peek.close() {
+                    cx.notify();
+                }
                 ws.release_when_idle(cx);
             }
         });
@@ -947,6 +962,9 @@ impl Workspace {
                     }
                     ReaderEvent::OpenPath(path) => this.open_tab(path.clone(), window, cx),
                     ReaderEvent::Presenting(on) => this.set_presenting(*on, window, cx),
+                    ReaderEvent::SidebarHover(on) => {
+                        this.peek_hover(side_peek::Spot::Button, *on, cx)
+                    }
                     ReaderEvent::Print => this.open_print(window, cx),
                     ReaderEvent::SaveDiagram { src, title } => this.open_save_diagram(
                         reader.clone(),
@@ -1343,6 +1361,15 @@ fn window_button(
         .into_any_element()
 }
 
+/// The row the Contents stagger counts from: the first row in view on the
+/// first frame after the sidebar opened (`serial`), kept until it opens again.
+fn toc_stagger_first(from: &mut (u64, usize), serial: u64, first_in_view: usize) -> usize {
+    if from.0 != serial {
+        *from = (serial, first_in_view);
+    }
+    from.1
+}
+
 /// The contents list as last built: its rows, and what each row needs.
 struct TocData {
     rows: Vec<TocRow>,
@@ -1390,6 +1417,31 @@ fn flatten(
         // Deep trees stop growing the list (AGENTS.md rule 5).
         if open && depth < 32 && out.len() < 20_000 {
             flatten(&it.children, depth + 1, key, toggled, out);
+        }
+        key.pop();
+    }
+}
+
+/// The entries `flatten` must flip so that every entry with entries under
+/// it is `open` (or every one folded).
+fn toggles_for(
+    items: &[OutlineItem],
+    depth: usize,
+    key: &mut Vec<u16>,
+    open: bool,
+    out: &mut HashSet<Vec<u16>>,
+) {
+    for (i, it) in items.iter().enumerate() {
+        if it.children.is_empty() {
+            continue;
+        }
+        key.push(i.min(u16::MAX as usize) as u16);
+        if (it.open || depth == 0) != open {
+            out.insert(key.clone());
+        }
+        // As deep as `flatten` goes.
+        if depth < 32 {
+            toggles_for(&it.children, depth + 1, key, open, out);
         }
         key.pop();
     }
@@ -2302,7 +2354,7 @@ impl Workspace {
                     return Vec::new();
                 };
                 let st = Style::get(cx).clone();
-                let first = range.start;
+                let first = toc_stagger_first(&mut ws.toc_stagger_from, d.serial, range.start);
                 range
                     .filter(|&ix| ix < d.rows.len())
                     .map(|ix| ws.toc_row(&d, ix, first, &st, cx))
@@ -2349,7 +2401,8 @@ impl Workspace {
         }
     }
 
-    /// One row of the contents list; `first` is the first row in view.
+    /// One row of the contents list; `first` is the row the stagger counts
+    /// from (the first in view when the sidebar opened).
     fn toc_row(
         &mut self,
         d: &TocData,
@@ -2504,7 +2557,9 @@ impl Workspace {
                 d.stagger,
                 motion::From::Left(8.0),
                 motion::BASE,
-                // Staggered from the first row in view, not the list's top.
+                // Staggered from the first row in view when the sidebar
+                // opened, not the list's top. Fixed for the opening: a delay
+                // that changed while the row entered crashed GPUI (#77).
                 motion::stagger(ix.saturating_sub(first)),
             ))
             .into_any_element()
@@ -3307,6 +3362,9 @@ impl Workspace {
             .child(
                 icon_button("focus-sidebar", "sidebar", self.focus_sidebar, st)
                     .tip("Contents and bookmarks  Ctrl+B")
+                    .on_hover(cx.listener(|ws, on: &bool, _, cx| {
+                        ws.peek_hover(side_peek::Spot::Button, *on, cx)
+                    }))
                     .on_click(cx.listener(|ws, _, _, cx| ws.toggle_sidebar(cx))),
             )
             .child(
@@ -3343,6 +3401,9 @@ impl Workspace {
                         .child(
                             icon_button("strip-sidebar", "sidebar", false, st)
                                 .tip("Sidebar  Ctrl+B")
+                                .on_hover(cx.listener(|ws, on: &bool, _, cx| {
+                                    ws.peek_hover(side_peek::Spot::Button, *on, cx)
+                                }))
                                 .on_click(cx.listener(|ws, _, _, cx| ws.toggle_sidebar(cx))),
                         )
                         .child(
@@ -4393,6 +4454,7 @@ impl Workspace {
                     .into_any_element()
             }
         };
+        let body = self.with_side_peek(body, show_sidebar, code_tab, &st, cx);
         let floating_strip = side_tabs && !st.minimal;
         let body = if floating_strip || st.minimal {
             // The drag strip and window buttons float over the page area. In
@@ -4405,7 +4467,10 @@ impl Workspace {
                 && !self.peek
                 && !self.focus_sidebar
                 && self.pointer_moved.elapsed() >= FOCUS_POINTER_IDLE;
-            let corner = st.minimal.then(|| self.focus_corner(&st, resting, cx));
+            // Hidden for good when asked (GitHub #66), unless the sidebar is
+            // open from it: then it's still the way to close the sidebar.
+            let corner = (st.minimal && (!st.minimal_hides.corner || self.focus_sidebar))
+                .then(|| self.focus_corner(&st, resting, cx));
             div()
                 .flex()
                 .flex_1()
@@ -4527,7 +4592,9 @@ impl Workspace {
             // Esc that nothing on the page wanted: out of Focus mode.
             .on_action(
                 cx.listener(|ws, _: &crate::actions::ClearSelection, window, cx| {
-                    if Style::get(cx).minimal {
+                    if ws.side_peek.close() {
+                        cx.notify();
+                    } else if Style::get(cx).minimal {
                         ws.toggle_minimal(window, cx);
                     }
                 }),
@@ -4597,6 +4664,8 @@ impl Workspace {
             .on_action(cx.listener(|ws, _: &MoveTabRight, _, cx| ws.move_active_tab(1, cx)))
             .on_action(cx.listener(|ws, _: &ShowHome, window, cx| ws.show_home(window, cx)))
             .on_action(cx.listener(|ws, _: &ToggleSidebar, _, cx| ws.toggle_sidebar(cx)))
+            .on_action(cx.listener(|ws, _: &FoldContents, _, cx| ws.fold_contents(false, cx)))
+            .on_action(cx.listener(|ws, _: &UnfoldContents, _, cx| ws.fold_contents(true, cx)))
             .on_action(cx.listener(|ws, _: &TogglePageColour, _, cx| ws.toggle_page_colour(cx)))
             .on_action(cx.listener(|ws, _: &ToggleFileInfo, _, cx| {
                 // Show or hide the status bar, remembered across launches
@@ -5020,7 +5089,28 @@ impl Workspace {
         cx.refresh_windows();
     }
 
+    /// Every Contents entry with entries under it folded (`open` false) or
+    /// open (GitHub #78), and the Contents shown.
+    fn fold_contents(&mut self, open: bool, cx: &mut Context<Self>) {
+        let Some(reader) = self.active_reader().cloned() else {
+            return;
+        };
+        let r = reader.read(cx);
+        let mut set = HashSet::new();
+        toggles_for(r.outline(), 0, &mut Vec::new(), open, &mut set);
+        self.toc_toggled.insert(r.path.clone(), set);
+        self.toc_folds += 1;
+        self.side_pane = SidePane::Contents;
+        if !self.sidebar || self.sidebar_closing {
+            self.toggle_sidebar(cx);
+        }
+        cx.notify();
+    }
+
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        // Peeking, the click (or Ctrl+B) keeps it: the ordinary sidebar
+        // takes its place.
+        let peeked = self.side_peek.close();
         // Focus mode hides the sidebar: Ctrl+B brings it back for now,
         // without leaving focus mode or changing the saved setting.
         let st = Style::get(cx);
@@ -5031,6 +5121,14 @@ impl Workspace {
         }
         // Remembered across launches (settings.json `sidebar_open`).
         let open = !(self.sidebar && !self.sidebar_closing);
+        // Shown already: open without the slide.
+        if peeked && open {
+            self.change_style(&move |st: &mut Style| st.sidebar_open = true, cx);
+            self.sidebar = true;
+            self.sidebar_closing = false;
+            cx.notify();
+            return;
+        }
         self.change_style(&move |st: &mut Style| st.sidebar_open = open, cx);
         let animate = Style::get(cx).animations;
         if self.sidebar && !self.sidebar_closing {
@@ -5052,6 +5150,124 @@ impl Workspace {
             self.sidebar_serial += 1;
         }
         cx.notify();
+    }
+
+    /// The pointer came onto or left one of the peek's spots (GitHub #62).
+    fn peek_hover(&mut self, spot: side_peek::Spot, on: bool, cx: &mut Context<Self>) {
+        if !Style::get(cx).sidebar_peek {
+            return;
+        }
+        // Open for good already: the buttons only close it.
+        if spot != side_peek::Spot::Panel && !self.side_peek.shown() && self.sidebar_shown(cx) {
+            return;
+        }
+        let arm = self.side_peek.hover(spot, on);
+        self.peek_arm(arm, cx);
+    }
+
+    fn peek_arm(&mut self, arm: side_peek::Arm, cx: &mut Context<Self>) {
+        let Some((delay, serial)) = arm else { return };
+        self.after(delay, cx, move |ws, cx| {
+            // A menu opened from the sidebar holds it open.
+            let (changed, next) = if ws.side_peek.shown() && ws.menu.is_some() {
+                (false, ws.side_peek.hold())
+            } else {
+                ws.side_peek.timer_ended(serial)
+            };
+            ws.peek_arm(next, cx);
+            if changed {
+                cx.notify();
+            }
+        });
+    }
+
+    /// The sidebar is open in the layout (not peeking).
+    fn sidebar_shown(&self, cx: &App) -> bool {
+        let st = Style::get(cx);
+        (self.sidebar && !self.sidebar_closing && st.shows_sidebar())
+            || (st.minimal && self.focus_sidebar)
+    }
+
+    /// With Settings › Appearance › Sidebar › Show the sidebar when you point
+    /// at it: a thin edge at the window's left that brings it, and the
+    /// sidebar over the page while it peeks. The page doesn't move.
+    fn with_side_peek(
+        &mut self,
+        body: AnyElement,
+        show_sidebar: bool,
+        code_tab: bool,
+        st: &Style,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let reader = self.active_reader().cloned();
+        let side_tabs = st.tabs == TabsAt::Sidebar;
+        // Wherever the ordinary sidebar would have something to show.
+        let can = st.sidebar_peek
+            && !show_sidebar
+            && !(code_tab && !side_tabs)
+            && (reader.is_some() || side_tabs);
+        // (Switching to another window closes it too: the activation
+        // observer in `new`.)
+        if !can {
+            self.side_peek.close();
+        }
+        if !can {
+            return body;
+        }
+        let panel = self.side_peek.shown().then(|| {
+            let inner = self.sidebar_view(reader.as_ref(), st, cx);
+            let frame = div()
+                .id("sidebar-peek")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(px(self.sidebar_w))
+                .bg(st.c(|c| c.bg))
+                .border_r_1()
+                .border_color(st.c(|c| c.line))
+                .shadow(st.float())
+                .on_hover(cx.listener(|ws, on: &bool, _, cx| {
+                    ws.peek_hover(side_peek::Spot::Panel, *on, cx)
+                }))
+                // A click on the page puts it away.
+                .on_mouse_down_out(cx.listener(|ws, _, _, cx| {
+                    if ws.menu.is_none() && ws.side_peek.close() {
+                        cx.notify();
+                    }
+                }))
+                .child(inner);
+            motion::enter(
+                frame,
+                ElementId::NamedInteger("sidebar-peek-in".into(), self.side_peek.shows),
+                st.animations,
+                motion::From::Left(12.0),
+                motion::BASE,
+                Duration::ZERO,
+            )
+        });
+        let edge =
+            (!self.side_peek.shown()).then(|| {
+                div()
+                    .id("sidebar-peek-edge")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(px(6.0))
+                    .on_hover(cx.listener(|ws, on: &bool, _, cx| {
+                        ws.peek_hover(side_peek::Spot::Edge, *on, cx)
+                    }))
+            });
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .child(body)
+            .children(edge)
+            .children(panel)
+            .into_any_element()
     }
 
     /// The sidebar keeps its full width while it shows (the page reflows once,
@@ -7258,7 +7474,7 @@ impl Workspace {
         };
         // Pages as shown (labels where the document has them); Markdown's
         // entries are sections, with no page to name.
-        let (shown, list) = {
+        let (shown, list, nested) = {
             let r = reader.read(cx);
             let st = Style::get(cx);
             let md = r.is_markdown();
@@ -7266,6 +7482,7 @@ impl Workspace {
             (
                 page.and_then(name),
                 crate::cite::outline_markdown(r.outline(), &name),
+                r.outline().iter().any(|it| !it.children.is_empty()),
             )
         };
         let mut items = vec![
@@ -7303,6 +7520,24 @@ impl Workspace {
             })
             .icon("outline"),
         );
+        // Only when some entry has entries under it (GitHub #78).
+        if nested {
+            let ws = cx.entity().downgrade();
+            let ws2 = ws.clone();
+            items.push(MenuItem::Separator);
+            items.push(
+                MenuItem::new("Fold all", move |_, cx: &mut App| {
+                    let _ = ws.update(cx, |ws, cx| ws.fold_contents(false, cx));
+                })
+                .icon("chevron-right"),
+            );
+            items.push(
+                MenuItem::new("Unfold all", move |_, cx: &mut App| {
+                    let _ = ws2.update(cx, |ws, cx| ws.fold_contents(true, cx));
+                })
+                .icon("chevron-down"),
+            );
+        }
         self.open_menu(at, false, 220.0, items, window, cx);
     }
 
@@ -7999,5 +8234,25 @@ mod pin_tests {
         assert_eq!(moved_index(0, 0, 1), 1);
         assert_eq!(moved_index(1, 0, 1), 0);
         assert_eq!(moved_index(2, 0, 1), 2);
+    }
+}
+
+#[cfg(test)]
+mod toc_stagger_tests {
+    use super::toc_stagger_first;
+
+    #[test]
+    fn the_stagger_counts_from_one_row_for_a_whole_opening() {
+        // GitHub #77: opened with row 0 at the top, then scrolled quickly.
+        let mut from = (0, 0);
+        assert_eq!(toc_stagger_first(&mut from, 1, 0), 0);
+        // Row 5 now first in view: its delay must not drop to nothing.
+        assert_eq!(toc_stagger_first(&mut from, 1, 5), 0);
+        assert_eq!(
+            crate::motion::stagger(5 - toc_stagger_first(&mut from, 1, 40)),
+            crate::motion::stagger(5)
+        );
+        // Opened again further down: counted from there.
+        assert_eq!(toc_stagger_first(&mut from, 2, 40), 40);
     }
 }

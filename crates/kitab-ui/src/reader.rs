@@ -177,6 +177,9 @@ pub enum ReaderEvent {
     BookText(f32),
     /// Presentation mode started or ended (the workspace goes full screen).
     Presenting(bool),
+    /// The pointer came onto (true) or left the dock's Sidebar button: the
+    /// sidebar may peek over the page (GitHub #62).
+    SidebarHover(bool),
     /// The dock's Print button.
     Print,
     /// A text or data file's text size, a step bigger (1) or smaller (-1):
@@ -386,6 +389,9 @@ pub struct Reader {
     /// presenting): Settings › Reading, none by default, so they meet at
     /// the spine like an open book (GitHub #26, #67).
     spread_gap: f32,
+    /// Space between the pages and the window's edges: `GAP`, or for a
+    /// book Settings › Reading › Books (GitHub #71).
+    edge: f32,
     /// How far the wheel has pushed on down with the end in view, and when
     /// it last did: a pause starts the push over (`PushedPastEnd`).
     end_push: (f32, Option<std::time::Instant>),
@@ -446,6 +452,9 @@ pub struct Reader {
     present: Option<present::Present>,
     /// Start presenting once open (`present_when_open`).
     present_pending: bool,
+    /// How far the magnifier zooms while presenting (GitHub #8): kept from
+    /// one presentation to the next.
+    magnify_zoom: f32,
     /// This is the tab showing (Markdown live reload looks at its file).
     watched: bool,
     /// A footnote shown beside its mark.
@@ -697,6 +706,7 @@ impl Reader {
             top_inset: 0.0,
             page_gap: GAP,
             spread_gap: 0.0,
+            edge: GAP,
             end_push: (0.0, None),
             row_leads: std::cell::RefCell::new(None),
             md: None,
@@ -721,6 +731,7 @@ impl Reader {
             pages: pages::PagesState::default(),
             present: None,
             present_pending: false,
+            magnify_zoom: present::MAGNIFY_DEFAULT,
             watched: false,
             note: None,
             link_preview: None,
@@ -1399,6 +1410,16 @@ impl Reader {
         if self.is_comic() {
             f32::from(st.comic_gap.min(crate::settings::COMIC_GAP_MAX))
         } else {
+            self.wanted_edge(st)
+        }
+    }
+
+    /// The space the pages should have from the window's edges now: a
+    /// book's own setting (GitHub #71), `GAP` for the rest.
+    fn wanted_edge(&self, st: &Style) -> f32 {
+        if self.book.is_some() {
+            f32::from(st.book_edge.min(crate::settings::BOOK_EDGE_DEFAULT))
+        } else {
             GAP
         }
     }
@@ -1412,7 +1433,7 @@ impl Reader {
     /// Space above page `ix`'s sheet inside its list item.
     fn sheet_top_pad(&self, ix: usize) -> f32 {
         if ix == 0 {
-            GAP + self.top_inset
+            self.edge + self.top_inset
         } else {
             self.page_gap / 2.0
         }
@@ -1592,7 +1613,7 @@ impl Reader {
         if w <= view + 0.5 {
             return 0.0;
         }
-        (w + 2.0 * GAP - view) / 2.0
+        (w + 2.0 * self.edge - view) / 2.0
     }
 
     /// How far row `lead` is drawn moved left (right when negative).
@@ -1670,9 +1691,9 @@ impl Reader {
         } else {
             1.0
         };
-        let fit_w =
-            ((vw - 2.0 * GAP - (across - 1.0) * self.spread_gap) / across).max(80.0) / s.w.max(1.0);
-        let fit_h = ((vh - 2.0 * GAP).max(80.0)) / s.h.max(1.0);
+        let fit_w = ((vw - 2.0 * self.edge - (across - 1.0) * self.spread_gap) / across).max(80.0)
+            / s.w.max(1.0);
+        let fit_h = ((vh - 2.0 * self.edge).max(80.0)) / s.h.max(1.0);
         match self.zoom {
             ZoomMode::FitWidth => fit_w,
             ZoomMode::FitPage => fit_w.min(fit_h),
@@ -3528,11 +3549,18 @@ impl Reader {
         let gap = self.wanted_page_gap(&st);
         let spread_gap = f32::from(st.spread_gap.min(crate::settings::COMIC_GAP_MAX));
         let respread = (spread_gap - self.spread_gap).abs() > 0.1;
-        if (inset - self.top_inset).abs() > 0.5 || (gap - self.page_gap).abs() > 0.1 || respread {
+        let edge = self.wanted_edge(&st);
+        let reedged = (edge - self.edge).abs() > 0.1;
+        if (inset - self.top_inset).abs() > 0.5
+            || (gap - self.page_gap).abs() > 0.1
+            || respread
+            || reedged
+        {
             self.top_inset = inset;
             self.page_gap = gap;
             self.spread_gap = spread_gap;
-            if respread && self.spread_on() {
+            self.edge = edge;
+            if (respread && self.spread_on()) || reedged {
                 // A book's pages are laid out again at their new width.
                 self.book_now();
             }

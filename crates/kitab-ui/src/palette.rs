@@ -252,6 +252,20 @@ pub const COMMANDS: &[Command] = &[
         false,
         ToggleSidebar
     ),
+    cmd!(
+        "View",
+        "Fold all contents",
+        "collapse contents outline toc chapters sections close",
+        true,
+        FoldContents
+    ),
+    cmd!(
+        "View",
+        "Unfold all contents",
+        "expand contents outline toc chapters sections open",
+        true,
+        UnfoldContents
+    ),
     cmd!("View", "Hide or show the dock", "toolbar", true, ToggleDock),
     cmd!(
         "View",

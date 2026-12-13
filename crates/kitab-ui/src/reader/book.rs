@@ -153,7 +153,7 @@ impl Reader {
         let side = |v: f32| (v / PX_PER_PT_AT_100).round().clamp(100.0, 10_000.0);
         let (margin, top, spine) = match presenting {
             Some(_) => (0.0, 0.0, self.spread_gap),
-            None => (GAP, self.top_inset, self.spread_gap),
+            None => (self.edge, self.top_inset, self.spread_gap),
         };
         let width = if self.spread_on() {
             (vw - 2.0 * margin - spine) / 2.0

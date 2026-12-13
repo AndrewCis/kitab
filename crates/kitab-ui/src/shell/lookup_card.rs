@@ -35,6 +35,8 @@ pub(super) struct Card {
     cache: HashMap<(&'static str, &'static str, String), Rc<Entry>>,
     /// The card's text, which Up and Down scroll.
     scroll: gpui::ScrollHandle,
+    /// Its scroll bar, as Settings › Reading › Scroll bar asks.
+    bar: crate::scroll_bar::BarState,
 }
 
 impl Card {
@@ -382,17 +384,31 @@ impl Workspace {
             .child(header)
             .child(
                 div()
-                    .id("lookup-body")
-                    .track_scroll(&self.card.scroll)
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(16.0))
-                    .pb(px(12.0))
                     .flex()
                     .flex_col()
-                    .gap(px(10.0))
-                    .children(body),
+                    .child(
+                        div()
+                            .id("lookup-body")
+                            .track_scroll(&self.card.scroll)
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px(px(16.0))
+                            .pb(px(12.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.0))
+                            .children(body),
+                    )
+                    .children(crate::scroll_bar::bar_as_set(
+                        "lookup-bar",
+                        &self.card.scroll,
+                        &self.card.bar,
+                        st,
+                    )),
             )
             .child(footer);
         let panel = crate::motion::enter(

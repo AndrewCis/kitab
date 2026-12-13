@@ -22,6 +22,10 @@ pub enum Click {
     MoreMenu,
 }
 
+/// The Sidebar tool's button id (`tool-{tool:?}-{k}`): resting the pointer
+/// on it may show the sidebar over the page (GitHub #62).
+pub const SIDEBAR_BUTTON: &str = "tool-Sidebar-0";
+
 /// One button (or Zoom's percentage, `icon` None) of a tool.
 pub struct ToolButton {
     /// Unique within the bar: the tool and the button's place in it.

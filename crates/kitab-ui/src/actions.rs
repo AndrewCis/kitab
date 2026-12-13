@@ -110,6 +110,9 @@ actions!(
         RotateRight,
         // Read
         ToggleSidebar,
+        // Contents: every entry folded, or every entry open (GitHub #78).
+        FoldContents,
+        UnfoldContents,
         CycleTheme,
         ToggleMinimal,
         // App

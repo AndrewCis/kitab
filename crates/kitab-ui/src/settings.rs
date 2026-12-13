@@ -245,6 +245,9 @@ pub const PAGE_COLOUR_CUSTOM: &str = kitab_theme::paper::DEFAULT;
 pub const COMIC_GAP_DEFAULT: u16 = 22;
 /// The widest gap the Comics setting offers.
 pub const COMIC_GAP_MAX: u16 = 40;
+/// The space around a book's pages (EPUB, MOBI, FB2...), the same as other
+/// documents' unless changed (GitHub #71).
+pub const BOOK_EDGE_DEFAULT: u16 = 22;
 /// Two pages side by side meet at the spine unless changed (GitHub #26).
 pub const SPREAD_GAP_DEFAULT: u16 = 0;
 
@@ -552,6 +555,9 @@ pub struct MinimalHides {
     pub page_navigator: bool,
     /// The window goes full screen, over the taskbar (GitHub #46).
     pub full_screen: bool,
+    /// The corner buttons (sidebar, Exit focus mode) stay out of sight
+    /// (GitHub #66). F11, Ctrl+B and the top edge still work.
+    pub corner: bool,
 }
 
 impl Default for MinimalHides {
@@ -562,6 +568,7 @@ impl Default for MinimalHides {
             dock: true,
             page_navigator: true,
             full_screen: true,
+            corner: false,
         }
     }
 }
@@ -1050,6 +1057,14 @@ pub struct Settings {
     /// Pixels between two pages side by side (Two pages, Book view and
     /// presentation; GitHub #67). None by default: they meet at the spine.
     pub spread_gap: u16,
+    /// Pixels between a book's pages and the window's edges, and between
+    /// one page and the next (Settings › Reading › Books, GitHub #71). The
+    /// book's own margins are inside the page, apart from this.
+    pub book_edge: u16,
+    /// Settings › Appearance › Sidebar: with the sidebar closed, resting the
+    /// pointer on its button or the window's left edge shows it over the
+    /// page until the pointer leaves (GitHub #62). Off by default.
+    pub sidebar_peek: bool,
     /// Settings › Reading › Sharper text (PDF and XPS), off by default.
     pub darker_text: bool,
     /// The wheel over the dock's page track scrolls the way the page does
@@ -1191,6 +1206,8 @@ impl Default for Settings {
             wheel_step: WheelStep::Normal,
             comic_gap: COMIC_GAP_DEFAULT,
             spread_gap: SPREAD_GAP_DEFAULT,
+            book_edge: BOOK_EDGE_DEFAULT,
+            sidebar_peek: false,
             darker_text: false,
             track_wheel_like_page: false,
             wheel_speed_up: false,
@@ -1313,6 +1330,10 @@ struct File {
     wheel_step: WheelStep,
     comic_gap: u16,
     spread_gap: u16,
+    /// Newer than 1.30.3: an older Kitab ignores it.
+    book_edge: u16,
+    /// Newer than 1.30.3: an older Kitab ignores it.
+    sidebar_peek: bool,
     /// Newer than 1.12.0: an older Kitab ignores it.
     darker_text: bool,
     /// Newer than 1.20.1: an older Kitab ignores them.
@@ -1473,6 +1494,8 @@ impl From<Settings> for File {
             wheel_step: s.wheel_step,
             comic_gap: s.comic_gap,
             spread_gap: s.spread_gap,
+            book_edge: s.book_edge,
+            sidebar_peek: s.sidebar_peek,
             darker_text: s.darker_text,
             track_wheel_like_page: s.track_wheel_like_page,
             wheel_speed_up: s.wheel_speed_up,
@@ -1618,6 +1641,8 @@ impl Settings {
             wheel_step: f.wheel_step,
             comic_gap: f.comic_gap.min(COMIC_GAP_MAX),
             spread_gap: f.spread_gap.min(COMIC_GAP_MAX),
+            book_edge: f.book_edge.min(BOOK_EDGE_DEFAULT),
+            sidebar_peek: f.sidebar_peek,
             darker_text: f.darker_text,
             track_wheel_like_page: f.track_wheel_like_page,
             wheel_speed_up: f.wheel_speed_up,
@@ -1679,6 +1704,7 @@ mod tests {
                 dock: true,
                 page_navigator: false,
                 full_screen: false,
+                corner: false,
             },
             sidebar: false,
             flat: true,
@@ -1767,6 +1793,8 @@ mod tests {
             wheel_step: WheelStep::Short,
             comic_gap: 0,
             spread_gap: 10,
+            book_edge: 0,
+            sidebar_peek: true,
             darker_text: true,
             track_wheel_like_page: true,
             wheel_speed_up: true,

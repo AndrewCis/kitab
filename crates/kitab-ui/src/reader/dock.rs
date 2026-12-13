@@ -576,7 +576,14 @@ impl Reader {
         if !b.enabled {
             return dock_button_off(b.id, icon_name, st).into_any_element();
         }
-        let el = dock_button(b.id, icon_name, b.on, st).tip(b.tip);
+        let sidebar = b.id.as_ref() == super::tools::SIDEBAR_BUTTON;
+        let el = dock_button(b.id, icon_name, b.on, st)
+            .tip(b.tip)
+            .when(sidebar, |el| {
+                el.on_hover(
+                    cx.listener(|_, on: &bool, _, cx| cx.emit(ReaderEvent::SidebarHover(*on))),
+                )
+            });
         match b.click {
             Click::SpeechMenu => el
                 .on_click(cx.listener(|_, e: &gpui::ClickEvent, _, cx| {

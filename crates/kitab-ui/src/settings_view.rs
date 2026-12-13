@@ -719,6 +719,22 @@ fn appearance(
             st,
         ))
         .child(group(
+            "Sidebar",
+            None,
+            well_row(
+                "Show the sidebar when you point at it",
+                "With the sidebar closed, rest the pointer on its button or the window\u{2019}s left edge and it slides over the page until you move away. Click the button to keep it open.",
+                switch(
+                    "sidebar-peek",
+                    st.sidebar_peek,
+                    st,
+                    change(ws, |s: &mut Style| s.sidebar_peek = !s.sidebar_peek),
+                ),
+                st,
+            ),
+            st,
+        ))
+        .child(group(
             "Menu bar",
             Some("File, Edit, View, Go, Tools and Help in a row under the title bar. Alt and a menu\u{2019}s first letter opens it."),
             well_row(
@@ -1525,6 +1541,19 @@ fn minimal_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         .child(row("min-full-screen", FILL_SCREEN, h.full_screen, |s| {
             s.minimal_hides.full_screen = !s.minimal_hides.full_screen
         }))
+        .child(well_row(
+            "Hide the corner buttons",
+            "Contents and Exit focus mode, bottom right. F11, Ctrl+B and the top edge still work.",
+            switch(
+                "min-corner",
+                h.corner,
+                st,
+                change(ws, |s: &mut Style| {
+                    s.minimal_hides.corner = !s.minimal_hides.corner
+                }),
+            ),
+            st,
+        ))
         .into_any_element()
 }
 
@@ -2539,6 +2568,21 @@ fn book_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         )
     })
     .collect();
+    let edges = [
+        ("None", 0u16),
+        ("Hairline", 4),
+        ("Small", 10),
+        ("Normal", crate::settings::BOOK_EDGE_DEFAULT),
+    ]
+    .into_iter()
+    .map(|(label, v)| {
+        (
+            SharedString::from(label),
+            st.book_edge == v,
+            change(ws, move |s: &mut Style| s.book_edge = v),
+        )
+    })
+    .collect();
     div()
         .flex()
         .flex_col()
@@ -2559,6 +2603,12 @@ fn book_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
             "Margins",
             "",
             ided("book-margin", segmented(margins, st)),
+            st,
+        ))
+        .child(well_row(
+            "Space around the pages",
+            "Between the pages and the window, outside the margins above. At None the pages fill the window.",
+            ided("book-edge", segmented(edges, st)),
             st,
         ))
         .into_any_element()

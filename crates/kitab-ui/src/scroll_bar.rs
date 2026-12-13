@@ -20,9 +20,12 @@ use gpui::{
 };
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// The thumb is never shorter than this, in pixels.
 const MIN_THUMB: f32 = 28.0;
+/// "While scrolling": the thumb stays this long after the text stops.
+const SHOW_FOR: Duration = Duration::from_millis(1000);
 
 /// What a bar keeps between frames. Clone it into the view that owns the
 /// scroll handle; one per bar.
@@ -38,6 +41,39 @@ pub struct BarState {
     /// layout finds otherwise (the panel's first frame, a jump from code),
     /// one more frame draws the bar where it belongs.
     drawn: Rc<Cell<(f32, f32, f32)>>,
+    /// When the content last moved (for "While scrolling").
+    moved: Rc<Cell<Option<Instant>>>,
+}
+
+/// Is a "While scrolling" thumb still up, `since` its last move?
+fn still_shown(since: Option<Instant>, now: Instant) -> bool {
+    since.is_some_and(|t| now.duration_since(t) < SHOW_FOR)
+}
+
+/// The bar as Settings › Reading › Scroll bar asks, for a panel of text
+/// that scrolls like the pages do (the Look up card): none when it's Off,
+/// and with While scrolling only as the text moves, or under the pointer.
+pub fn bar_as_set(
+    id: &'static str,
+    handle: &ScrollHandle,
+    state: &BarState,
+    st: &Style,
+) -> Option<AnyElement> {
+    if !st.scroll_bar {
+        return None;
+    }
+    if !st.scroll_bar_fade {
+        return Some(bar(id, handle, state, st));
+    }
+    let now = Instant::now();
+    let (at, _) = fraction(handle);
+    let (seen, _, h) = state.drawn.get();
+    // Not on the first frame (nothing drawn yet): only a real move.
+    if h > 0.0 && (at - seen).abs() > 1e-3 {
+        state.moved.set(Some(now));
+    }
+    let up = still_shown(state.moved.get(), now) || state.hover.get() || state.grab.get().is_some();
+    Some(bar_with(id, handle, state, st, !up))
 }
 
 /// (how far down, 0–1; how much shows, 0–1].
@@ -73,6 +109,18 @@ fn drag_to(handle: &ScrollHandle, track: Bounds<Pixels>, grab: f32, y: Pixels) {
 /// The bar for `handle`. Always there, so it can tell when the content
 /// grows past the panel; empty and inert while everything fits.
 pub fn bar(id: &'static str, handle: &ScrollHandle, state: &BarState, st: &Style) -> AnyElement {
+    bar_with(id, handle, state, st, false)
+}
+
+/// `hidden`: laid out and still answering the pointer (which brings it
+/// back), but no thumb drawn.
+fn bar_with(
+    id: &'static str,
+    handle: &ScrollHandle,
+    state: &BarState,
+    st: &Style,
+    hidden: bool,
+) -> AnyElement {
     let (at, shown) = fraction(handle);
     let h = state.track.get().map_or(0.0, |b| f32::from(b.size.height));
     state.drawn.set((at, shown, h));
@@ -89,6 +137,8 @@ pub fn bar(id: &'static str, handle: &ScrollHandle, state: &BarState, st: &Style
     let down = (handle.clone(), state.clone());
     let paint = (handle.clone(), state.clone());
     let layout = (handle.clone(), state.drawn.clone());
+    // A thumb that will fade: a frame when it's due to go.
+    let fading = state.moved.clone();
     div()
         .id(id)
         .absolute()
@@ -136,7 +186,10 @@ pub fn bar(id: &'static str, handle: &ScrollHandle, state: &BarState, st: &Style
                     let moved = (at - a).abs() > 1e-3 || (shown - s).abs() > 1e-3;
                     // Mid-draw, so ask for the next frame (a refresh here
                     // would be dropped).
-                    if moved || (f32::from(bounds.size.height) - h).abs() > 0.5 {
+                    if moved
+                        || (f32::from(bounds.size.height) - h).abs() > 0.5
+                        || (!hidden && still_shown(fading.get(), Instant::now()))
+                    {
                         window.request_animation_frame();
                     }
                 },
@@ -169,7 +222,7 @@ pub fn bar(id: &'static str, handle: &ScrollHandle, state: &BarState, st: &Style
             .left_0()
             .size_full(),
         )
-        .when(visible, |d| {
+        .when(visible && !hidden, |d| {
             d.child(
                 div()
                     .absolute()
@@ -200,5 +253,13 @@ mod tests {
         // At the end, the thumb's bottom meets the track's.
         let (th, top) = thumb(300.0, 0.25, 1.0);
         assert!((top + th - 300.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_while_scrolling_thumb_goes_a_moment_after_the_text_stops() {
+        let t = Instant::now();
+        assert!(!still_shown(None, t), "never moved");
+        assert!(still_shown(Some(t), t + Duration::from_millis(400)));
+        assert!(!still_shown(Some(t), t + SHOW_FOR));
     }
 }

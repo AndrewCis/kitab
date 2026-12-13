@@ -61,6 +61,12 @@ const INDEX: &[(Section, &str, &str)] = &[
         "Show how many tabs are open",
         "tab count number badge",
     ),
+    (Section::Appearance, "Sidebar", "side panel contents"),
+    (
+        Section::Appearance,
+        "Show the sidebar when you point at it",
+        "sidebar hover peek slide auto hide autohide overlay pointer edge reveal",
+    ),
     (
         Section::Appearance,
         "Menu bar",
@@ -184,6 +190,11 @@ const INDEX: &[(Section, &str, &str)] = &[
     (Section::Reading, "Margins", "books width"),
     (
         Section::Reading,
+        "Space around the pages",
+        "books epub mobi gap edge border padding wasted space margins outside window fill",
+    ),
+    (
+        Section::Reading,
         "Status bar",
         "file size pages word count reading time paper size position zoom path folder location",
     ),
@@ -220,7 +231,7 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Reading,
         "Focus mode",
-        "minimal distraction free hide tabs sidebar dock navigator full screen fullscreen taskbar whole screen",
+        "minimal distraction free hide tabs sidebar dock navigator full screen fullscreen taskbar whole screen corner buttons exit",
     ),
     (
         Section::Home,

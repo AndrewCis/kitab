@@ -128,6 +128,10 @@ pub const GROUPS: &[Group] = &[
             ("Next theme", "Ctrl+Shift+L"),
             ("Focus mode", "F11"),
             ("Presentation mode (Esc ends it)", "F5"),
+            (
+                "Magnify while presenting (hold; a tap keeps it)",
+                "Z / middle button",
+            ),
         ],
     },
     Group {

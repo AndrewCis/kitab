@@ -67,6 +67,10 @@ an environment switch to turn it off so it can still be benchmarked:
   Bitmap  Windows: a copied image goes on the clipboard as a bitmap (CF_DIB)
           as well as "PNG", so apps that paste only bitmaps (Paint, Teams,
           Office) get it; with "PNG" alone a diagram's Copy image pasted nothing.
+  Animate An element whose animation chain got shorter under the same id (an
+          entrance with a delay, then without) resumed at a step it no longer
+          had, and the index panicked, which took Kitab down (GitHub #77). It
+          goes on at its last step instead.
 
 Run `python tools/patch_gpui.py` once after cloning (and after a gpui version bump).
 
@@ -674,8 +678,25 @@ struct WindowInvalidatorInner {"""),
     image_pixel_patch()
     clipboard_bitmap_patch()
     x11_maximize_patch()
+    animation_step_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
+
+
+def animation_step_patch() -> None:
+    """Animate: a chain that got shorter goes on at its last step (GitHub #77)."""
+    edit("src/elements/animation.rs", [
+        ("""            let animation_ix = state.animation_ix;
+""",
+         """            // Kitab patch (GitHub #77): the same id came back with fewer
+            // animations than it had (a delay dropped): go on at the last one
+            // instead of indexing past the end.
+            if state.animation_ix >= self.animations.len() {
+                state.animation_ix = self.animations.len().saturating_sub(1);
+            }
+            let animation_ix = state.animation_ix;
+"""),
+    ])
 
 
 def x11_maximize_patch() -> None:

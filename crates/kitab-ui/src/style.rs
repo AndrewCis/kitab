@@ -130,6 +130,8 @@ pub struct Style {
     /// Pixels between two pages side by side (Two pages, Book view and
     /// presentation; GitHub #67). None by default: they meet at the spine.
     pub spread_gap: u16,
+    pub book_edge: u16,
+    pub sidebar_peek: bool,
     pub darker_text: bool,
     pub track_wheel_like_page: bool,
     pub wheel_speed_up: bool,
@@ -296,6 +298,8 @@ impl Style {
             wheel_step: s.wheel_step,
             comic_gap: s.comic_gap,
             spread_gap: s.spread_gap,
+            book_edge: s.book_edge,
+            sidebar_peek: s.sidebar_peek,
             darker_text: s.darker_text,
             track_wheel_like_page: s.track_wheel_like_page,
             wheel_speed_up: s.wheel_speed_up,
@@ -430,6 +434,8 @@ impl Style {
             wheel_step: self.wheel_step,
             comic_gap: self.comic_gap,
             spread_gap: self.spread_gap,
+            book_edge: self.book_edge,
+            sidebar_peek: self.sidebar_peek,
             darker_text: self.darker_text,
             track_wheel_like_page: self.track_wheel_like_page,
             wheel_speed_up: self.wheel_speed_up,

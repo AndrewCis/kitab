@@ -136,7 +136,12 @@ impl Workspace {
                     .child(b.text.clone()),
             }
             .tip(b.tip.clone())
-            .when(!b.enabled, |d| d.opacity(0.4));
+            .when(!b.enabled, |d| d.opacity(0.4))
+            .when(tool == Tool::Sidebar && b.enabled, |d| {
+                d.on_hover(cx.listener(|ws, on: &bool, _, cx| {
+                    ws.peek_hover(super::side_peek::Spot::Button, *on, cx)
+                }))
+            });
             if !b.enabled {
                 row = row.child(el);
                 continue;
