@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.40.0] - 2026-12-14
+
+A magnifier for presenting, a sidebar that slides out when you point at it, richer right-click menus with Copy as Markdown and notes, documents that reopen the way you left them, comics that go straight on to the next chapter, and Kitab in Italian.
+
+### Added
+- **A magnifier while presenting** (GitHub #8): hold Z or the middle mouse button to magnify the page around the pointer; a quick tap keeps it on until the next tap. The mouse wheel sets how far it zooms (1.5×, 2×, 3× or 4×), and that is kept for the next presentation.
+- **The sidebar slides out when you point at it** (Settings › Appearance › Sidebar, off by default, GitHub #62). With the sidebar closed, rest the pointer on its button or on the window's left edge and it slides over the page, without moving it, until you move away. Click the button to keep it open; Esc puts it away.
+- **Fold all and Unfold all** for the Contents list, in its right-click menu, the Document menu and the command palette (GitHub #78).
+- **Right-click menus on links**: copy the link, or copy it as Markdown. The link preview card can copy the reference, or where the link goes (title and page).
+- **Copy as Markdown** for selected text keeps headings (guessed from the type size in a PDF), lists, bold, italic and code.
+- **Notes from the right-click menu**: Add a note pins one at the end of the selection; Add a note here pins one where you clicked.
+- **Document info** (page menu, tab menu, File menu, command palette): title, author, format, pages, paper size, file size, security and location, plus the file's subject, keywords, creating apps and dates. Copy puts every row on the clipboard.
+- **Click the page edges** (Settings › Reading, off until turned on): a click on the left or right third of the pages turns the page, one in the middle shows or hides everything around the page.
+- **A comic chapter goes straight on to the next chapter**, across season folders, and Home's Series shelf shows one card per series (GitHub #60).
+- **Space around the pages** for books (Settings › Reading › Books): None, Hairline, Small or Normal. At None the pages fill the window (GitHub #71).
+- **Hide the corner buttons** in Focus mode (Settings › Appearance › Focus mode): Contents and Exit focus mode, bottom right. F11, Ctrl+B and the top edge still work (GitHub #66).
+- **Kitab in Italian** (Settings › Appearance › Language), translated by M0Rf30 (GitHub #74).
+
+### Changed
+- **A document opens in the view mode it was last read in** (single page, two pages or book view, GitHub #68). Settings › Reading › New documents open in picks it for a document opened for the first time. The library gains reading_state.spread (migration 0007).
+- **The Look up card shows a scroll bar** when its text is longer than the card, following Settings › Appearance › Scroll bar.
+- **Middle-click autoscroll** speeds up all the way to the window's edge.
+
+### Fixed
+- **Reopening the sidebar and scrolling the Contents quickly right away could close Kitab** (GitHub #77). A row's slide-in animation changed partway through; it now stays the same for as long as the sidebar is open.
+- **In Two pages and Book view, a page drawn as a two-page spread stands alone**, and the pairs carry on after it (GitHub #69).
+- **Esc while presenting** clears a typed page number or the magnifier first, and ends the presentation only after that.
+- **Markdown: a blocked remote image's placeholder** fits its text and sits centred in a centred block, instead of spilling out of its box.
+
 ## [1.30.3] - 2026-12-10
 
 The quick dock no longer flickers while you read, and it can now fade to see-through instead of hiding.
