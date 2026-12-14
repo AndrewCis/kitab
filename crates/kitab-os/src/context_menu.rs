@@ -2,7 +2,7 @@
 
 //! Kitab's tools in the file manager's right-click menu (Settings › File
 //! types › Right-click tools): Combine into one PDF, Make a PDF from
-//! pictures, Make a smaller copy, Export as Markdown or text. Each runs
+//! pictures, Make a smaller copy, Export as Markdown, text or images. Each runs
 //! `kitab --tool WORD FILE...` (macOS: a `kitab://tool/...` link, which
 //! reaches the running app), and Kitab opens that tool with the files.
 //!
@@ -33,7 +33,7 @@ const PICTURES: &[&str] = &[
 ];
 const DOCUMENTS: &[&str] = &["pdf", "epub", "mobi", "azw", "azw3", "fb2", "xps", "oxps"];
 
-pub const ENTRIES: [MenuEntry; 8] = [
+pub const ENTRIES: [MenuEntry; 9] = [
     MenuEntry {
         word: "merge",
         title: "Combine into one PDF",
@@ -80,6 +80,12 @@ pub const ENTRIES: [MenuEntry; 8] = [
         word: "export-text",
         title: "Export as text",
         exts: DOCUMENTS,
+        many: false,
+    },
+    MenuEntry {
+        word: "export-images",
+        title: "Export as images",
+        exts: PDF,
         many: false,
     },
 ];
@@ -867,7 +873,7 @@ mod imp {
             let k = Path::new("/opt/Kitab's/kitab");
             let d = dolphin_menu(k);
             assert!(d.contains(
-                "Actions=merge;pictures;delete-pages;move-pages;rotate-pages;compress;export;export-text"
+                "Actions=merge;pictures;delete-pages;move-pages;rotate-pages;compress;export;export-text;export-images"
             ));
             assert!(d.contains("Exec='/opt/Kitab'\\''s/kitab' --tool merge %F"));
             assert!(d.contains("application/pdf") && d.contains("image/webp"));

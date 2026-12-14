@@ -41,6 +41,8 @@ pub enum Tool {
     Export,
     /// Plain text of a document.
     ExportText,
+    /// A PDF's pages as pictures.
+    ExportImages,
 }
 
 impl Tool {
@@ -54,6 +56,7 @@ impl Tool {
             Tool::Compress => "compress",
             Tool::Export => "export",
             Tool::ExportText => "export-text",
+            Tool::ExportImages => "export-images",
         }
     }
 
@@ -67,6 +70,7 @@ impl Tool {
             Tool::Compress,
             Tool::Export,
             Tool::ExportText,
+            Tool::ExportImages,
         ]
         .into_iter()
         .find(|t| t.word() == word)

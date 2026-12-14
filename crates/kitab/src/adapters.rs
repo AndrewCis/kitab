@@ -191,6 +191,12 @@ impl DocEngine for MupdfEngine {
             .and_then(|id| self.engine.page_plain_text(id, page).ok())
     }
 
+    fn page_scan_dpi(&self, doc: DocHandle, page: u32) -> Option<f32> {
+        self.id(doc)
+            .and_then(|id| self.engine.page_scan_dpi(id, page).ok())
+            .flatten()
+    }
+
     fn extract_pages(
         &self,
         src: &Path,
@@ -1565,6 +1571,46 @@ mod tests {
         let src = pdf("01-text-outline.pdf");
         assert!(export_document(&src, None, kitab_ui::ExportKind::Text, &src).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Export as images, as the app runs it: "Original" draws a scanned page
+    /// at the resolution it was scanned at (150 dpi here: 1240 x 1754
+    /// pixels), a page that isn't a scan at 150 dpi, a fixed resolution
+    /// scales from the page's size, and PNG and JPEG are what they say.
+    #[test]
+    fn export_images_draws_pages_at_their_resolution() {
+        use kitab_ui::shell::export_images::{ImageKind, Resolution, page_picture};
+        // A PNG's size, from its header.
+        let size_of = |png: &[u8]| -> (u32, u32) {
+            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+            let be = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+            (be(16), be(20))
+        };
+        let engine = MupdfEngine::new();
+        let (doc, info) = engine
+            .open(&pdf("10-scanned-and-images.pdf"), None)
+            .expect("fixture opens");
+        let at = |page: u32, res: Resolution, kind: ImageKind| {
+            page_picture(
+                &engine,
+                doc,
+                page,
+                info.page_sizes[page as usize],
+                res,
+                kind,
+                85,
+            )
+            .unwrap()
+        };
+        let (w, h) = size_of(&at(0, Resolution::Original, ImageKind::Png));
+        assert!(w.abs_diff(1240) <= 2 && h.abs_diff(1754) <= 2, "{w} x {h}");
+        let (w, _) = size_of(&at(0, Resolution::Dpi(72), ImageKind::Png));
+        assert!(w.abs_diff(595) <= 2, "{w}");
+        let (w, _) = size_of(&at(1, Resolution::Original, ImageKind::Png));
+        assert!(w.abs_diff(1240) <= 2, "{w}");
+        let jpg = at(0, Resolution::Dpi(96), ImageKind::Jpeg);
+        assert!(jpg.starts_with(&[0xFF, 0xD8, 0xFF]) && jpg.ends_with(&[0xFF, 0xD9]));
+        engine.close(doc);
     }
 
     fn fixture() -> PathBuf {

@@ -357,6 +357,21 @@ fn scanned_page_of_10_has_no_text() {
 }
 
 #[test]
+fn scan_resolution_of_10() {
+    // Page 1 is a 1240 x 1754 picture filling an A4 page: 150 dpi.
+    let (id, _) = open("10-scanned-and-images.pdf");
+    let dpi = engine().page_scan_dpi(id, 0).unwrap();
+    assert!(dpi.is_some_and(|d| (d - 150.0).abs() <= 1.0), "{dpi:?}");
+    // Page 2's pictures are small: not a scan.
+    assert_eq!(engine().page_scan_dpi(id, 1).unwrap(), None);
+    engine().close(id);
+    // Nor is a text page.
+    let (id, _) = open("01-text-outline.pdf");
+    assert_eq!(engine().page_scan_dpi(id, 0).unwrap(), None);
+    engine().close(id);
+}
+
+#[test]
 fn links_on_page_1_of_01() {
     let exp = expected_pdf("01-text-outline.pdf");
     let row = manifest_row("01-text-outline.pdf");

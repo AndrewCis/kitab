@@ -22,7 +22,8 @@ serde_json = { workspace = true }
 # through GPUI, so it adds no size. MIT/Apache-2.0.
 sys-locale = "0.3"
 # gpui 0.2.2's own image and error types (same versions, no new code in the binary).
-image = { version = "0.25", default-features = false, features = ["png"] }
+# JPEG for Export as images: its encoder is already in through kitab-mupdf.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 anyhow = "1"
 log = "0.4"
 # Round caps and joins for pen strokes. The same lyon copy GPUI draws paths with.

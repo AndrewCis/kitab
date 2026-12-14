@@ -863,6 +863,47 @@ pub(crate) fn page_text(doc: &OpenDoc, page: u32) -> Result<PageText, String> {
     Ok(text)
 }
 
+/// The resolution a scanned page was scanned at, in dots per inch: the
+/// pixels per inch of the picture covering most of the page, when one
+/// covers at least half of it. `None` for a page that isn't a scan (or a
+/// DjVu page, which keeps no pictures to measure). Runs on a worker.
+pub(crate) fn page_scan_dpi(doc: &OpenDoc, page: u32) -> Result<Option<f32>, String> {
+    if let Some(crate::source::Source::Djvu(_)) = doc.source.as_deref() {
+        return Ok(None);
+    }
+    let page = doc
+        .pdf
+        .load_page(page_index(doc, page)?)
+        .map_err(|e| e.to_string())?;
+    let bounds = page.bounds().map_err(|e| e.to_string())?;
+    let page_area = (bounds.width() * bounds.height()).max(1.0);
+    let stext = page
+        .to_text_page(TextPageFlags::PRESERVE_IMAGES)
+        .map_err(|e| e.to_string())?;
+    let mut best: Option<(f32, f32)> = None; // (area, dpi)
+    for block in stext.blocks() {
+        if block.r#type() != mupdf::text_page::TextBlockType::Image {
+            continue;
+        }
+        let Some(image) = block.image() else { continue };
+        let b = block.bounds();
+        let (bw, bh) = (b.width().abs(), b.height().abs());
+        let area = bw * bh;
+        if area < page_area * 0.5 || bw < 1.0 || bh < 1.0 {
+            continue;
+        }
+        // A picture may be drawn turned: match its long side to the box's.
+        let pixels = image.width().max(image.height()) as f32;
+        let dpi = pixels / (bw.max(bh) / 72.0);
+        if best.is_none_or(|(a, _)| area > a) {
+            best = Some((area, dpi));
+        }
+    }
+    Ok(best
+        .map(|(_, dpi)| dpi.round())
+        .filter(|d| d.is_finite() && *d >= 1.0))
+}
+
 /// How each character of [`page_text`] is set (its size and font kind), one
 /// for one with its characters (Copy as Markdown). Empty for a DjVu page,
 /// whose text has no fonts.

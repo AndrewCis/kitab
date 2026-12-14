@@ -42,10 +42,11 @@ pub enum MenuTool {
     Compress,
     Export,
     ExportText,
+    ExportImages,
 }
 
 impl MenuTool {
-    pub const ALL: [MenuTool; 8] = [
+    pub const ALL: [MenuTool; 9] = [
         MenuTool::Merge,
         MenuTool::Pictures,
         MenuTool::DeletePages,
@@ -54,6 +55,7 @@ impl MenuTool {
         MenuTool::Compress,
         MenuTool::Export,
         MenuTool::ExportText,
+        MenuTool::ExportImages,
     ];
 
     /// The word `kitab --tool` takes (kitab-os's `instance::Tool`).
@@ -67,6 +69,7 @@ impl MenuTool {
             MenuTool::Compress => "compress",
             MenuTool::Export => "export",
             MenuTool::ExportText => "export-text",
+            MenuTool::ExportImages => "export-images",
         }
     }
 
@@ -80,6 +83,7 @@ impl MenuTool {
             MenuTool::Compress => "Make a smaller copy",
             MenuTool::Export => "Export as Markdown",
             MenuTool::ExportText => "Export as text",
+            MenuTool::ExportImages => "Export as images",
         }
     }
 
@@ -126,7 +130,8 @@ pub fn tools_for(paths: &[PathBuf]) -> Vec<MenuTool> {
             MenuTool::DeletePages
             | MenuTool::MovePages
             | MenuTool::RotatePages
-            | MenuTool::Compress => one && is_pdf(&paths[0]),
+            | MenuTool::Compress
+            | MenuTool::ExportImages => one && is_pdf(&paths[0]),
             MenuTool::Export | MenuTool::ExportText => one && is_document(&paths[0]),
         })
         .collect()
@@ -399,7 +404,8 @@ mod tests {
                 RotatePages,
                 Compress,
                 Export,
-                ExportText
+                ExportText,
+                ExportImages
             ]
         );
         assert_eq!(tools_for(&p(&["1.jpg", "2.png", "3.WEBP"])), [Pictures]);

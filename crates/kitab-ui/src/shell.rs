@@ -31,6 +31,7 @@ use std::time::Duration;
 
 mod arrange_ui;
 mod combine;
+pub mod export_images;
 mod home_ui;
 mod library_ui;
 mod lookup_card;
@@ -307,6 +308,7 @@ pub struct Workspace {
     page_tools: Option<page_tools_ui::PageToolsSheet>,
     /// Arrange pages: the page grid.
     arrange: Option<arrange_ui::ArrangeSheet>,
+    export_images: Option<export_images::ExportImagesSheet>,
     page_tools_serial: u64,
     /// Home's library search and reading stats.
     lib: library_ui::LibraryState,
@@ -459,6 +461,7 @@ impl Workspace {
             sign: Default::default(),
             page_tools: None,
             arrange: None,
+            export_images: None,
             page_tools_serial: 0,
             lib: library_ui::LibraryState::new(cx),
             shelves: Default::default(),
@@ -4719,6 +4722,13 @@ impl Workspace {
                     ws.export_document(r, crate::ExportKind::Text, cx);
                 }
             }))
+            .on_action(cx.listener(|ws, _: &ExportImages, window, cx| {
+                if let Some(r) = ws.active_reader().cloned()
+                    && r.read(cx).is_pdf()
+                {
+                    ws.open_export_images(r, window, cx);
+                }
+            }))
             .on_action(cx.listener(|ws, _: &CompressPdf, window, cx| {
                 ws.open_page_tools_on_compress(window, cx)
             }))
@@ -5624,6 +5634,8 @@ impl Workspace {
             self.close_combine(window, cx);
         } else if self.arrange.is_some() {
             self.close_arrange(window, cx);
+        } else if self.export_images.is_some() {
+            self.close_export_images(window, cx);
         } else if self.tools.save.is_some() {
             self.close_save_page(window, cx);
         } else if self.tools.diagram.is_some() {
@@ -6331,6 +6343,14 @@ impl Workspace {
                 })
             })
             .icon("file")
+            .disabled(!has_doc),
+            MenuItem::new("Save page as image…", {
+                let reader = reader.clone();
+                self.on_ws(cx, move |ws, _, cx| {
+                    ws.save_page_image(reader.clone(), page, cx)
+                })
+            })
+            .icon("image")
             .disabled(!has_doc),
         ]);
         items.extend(self.pdf_tool_items(&reader, cx));
@@ -7676,6 +7696,7 @@ impl Workspace {
         out.extend(self.sign_confirm_view(st, cx));
         out.extend(self.page_tools_view(st, cx));
         out.extend(self.arrange_view(st, window, cx));
+        out.extend(self.export_images_view(st, window, cx));
         out.extend(self.naming_view(st, cx));
 
         if let Some(section) = self.settings.or(self.settings_closing) {

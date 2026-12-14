@@ -149,6 +149,13 @@ pub const COMMANDS: &[Command] = &[
     ),
     cmd!(
         "File",
+        "Export as images…",
+        "export pages pictures png jpeg jpg scan scanned convert pdf to image save as",
+        true,
+        ExportImages
+    ),
+    cmd!(
+        "File",
         "Make a smaller copy…",
         "compress shrink reduce size smaller email optimise optimize file size",
         true,

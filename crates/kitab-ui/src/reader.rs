@@ -2509,6 +2509,11 @@ impl Reader {
         }
     }
 
+    /// The open document, once it has opened (Save page as image).
+    pub fn doc_handle(&self) -> Option<DocHandle> {
+        self.doc
+    }
+
     /// The password that opened the document, for tools that reopen the file.
     pub fn unlock(&self) -> Option<String> {
         self.unlock.clone()
@@ -4585,6 +4590,27 @@ pub fn png_from_bgra(width: u32, height: u32, mut bgra: Vec<u8>) -> Option<Vec<u
         width,
         height,
         image::ExtendedColorType::Rgba8,
+    )
+    .ok()?;
+    Some(out)
+}
+
+/// A BGRA bitmap as JPEG at `quality` (1-100), on white: JPEG keeps no
+/// transparency, and the engine draws pages on white paper anyway.
+pub fn jpeg_from_bgra(width: u32, height: u32, bgra: &[u8], quality: u8) -> Option<Vec<u8>> {
+    let rgb: Vec<u8> = bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[b, g, r, _]| [r, g, b])
+        .collect();
+    let mut out = Vec::new();
+    image::ImageEncoder::write_image(
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)),
+        &rgb,
+        width,
+        height,
+        image::ExtendedColorType::Rgb8,
     )
     .ok()?;
     Some(out)

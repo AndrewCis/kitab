@@ -155,6 +155,12 @@ pub trait DocEngine: Send + Sync + 'static {
         let _ = (doc, page);
         Vec::new()
     }
+    /// The resolution a scanned page was scanned at, in dpi (Export as
+    /// images' "Original"); `None` when the page isn't a scan.
+    fn page_scan_dpi(&self, doc: DocHandle, page: u32) -> Option<f32> {
+        let _ = (doc, page);
+        None
+    }
     /// The file's details beyond title and author, as (label, value), for
     /// Document info.
     fn details(&self, doc: DocHandle) -> Vec<(String, String)> {

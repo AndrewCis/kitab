@@ -129,6 +129,7 @@ fn explorer_offers_the_tools_that_fit() {
     );
     assert!(one.iter().any(|t| t == "Kitab > Make a smaller copy"));
     assert!(one.iter().any(|t| t == "Kitab > Export as Markdown"));
+    assert!(one.iter().any(|t| t == "Kitab > Export as images"));
     assert!(!one.iter().any(|t| t == "Kitab > Combine into one PDF"));
     assert!(
         two.iter().any(|t| t == "Kitab > Combine into one PDF"),

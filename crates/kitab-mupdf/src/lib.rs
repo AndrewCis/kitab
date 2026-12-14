@@ -651,6 +651,12 @@ impl Engine {
         })
     }
 
+    /// The resolution a scanned page was scanned at (Export as images'
+    /// "Original"), or `None` when the page isn't a scan.
+    pub fn page_scan_dpi(&self, doc: DocId, page: u32) -> Result<Option<f32>, String> {
+        self.with_doc(doc, move |d| doc::page_scan_dpi(d, page))
+    }
+
     /// A page's characters in reading order with their boxes (text selection).
     pub fn page_chars(&self, doc: DocId, page: u32) -> Result<Vec<kitab_core::TextChar>, String> {
         self.with_doc(doc, move |d| {

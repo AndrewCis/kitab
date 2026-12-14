@@ -125,7 +125,7 @@ pub(super) fn natural_key(p: &Path) -> Vec<(u8, u64, String)> {
 pub(super) fn dialog_button(
     st: &Style,
     id: &'static str,
-    label: &'static str,
+    label: impl Into<gpui::SharedString>,
     primary: bool,
 ) -> gpui::Stateful<gpui::Div> {
     crate::kbd::stop_solid(div().id(id), st)
@@ -147,7 +147,7 @@ pub(super) fn dialog_button(
                 .shadow(st.elev())
                 .hover(|b| b.bg(st.raised_hover()))
         })
-        .child(label)
+        .child(label.into())
 }
 
 impl Workspace {
@@ -1106,6 +1106,17 @@ impl Workspace {
                 self.open_combine(pdfs.into_iter().map(|p| (p, None)).collect(), window, cx);
             }
             Tool::Pictures => self.pictures_to_pdf(paths, window, cx),
+            Tool::ExportImages => {
+                let Some(pdf) = paths.into_iter().find(is_pdf) else {
+                    self.report(Err("Export as images works on PDFs.".into()), "", cx);
+                    return;
+                };
+                self.open_tab(pdf, window, cx);
+                // The sheet needs the PDF open: once it is, on that PDF.
+                self.when_active_opens(window, cx, |ws, reader, window, cx| {
+                    ws.open_export_images(reader, window, cx)
+                });
+            }
             Tool::Compress | Tool::DeletePages | Tool::MovePages | Tool::RotatePages => {
                 use super::page_tools_ui::Tool as Page;
                 let page = match tool {
@@ -1273,6 +1284,14 @@ impl Workspace {
                 }),
             )
             .icon("file"),
+            MenuItem::new(crate::i18n::tr("Export as images…"), {
+                let r = reader.clone();
+                self.on_ws(cx, move |ws, window, cx| {
+                    ws.open_export_images(r.clone(), window, cx)
+                })
+            })
+            .icon("image")
+            .disabled(!is_pdf),
             MenuItem::new(
                 "Merge with other PDFs…",
                 self.on_ws(cx, move |ws, window, cx| {

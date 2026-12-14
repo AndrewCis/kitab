@@ -141,6 +141,8 @@ actions!(
         // The document's content as Markdown (pictures beside it) or text.
         ExportMarkdown,
         ExportText,
+        // A PDF's pages as PNG or JPEG pictures, one a page.
+        ExportImages,
         // A Markdown document as a PDF (laid out on A4 as for printing).
         SaveAsPdf,
         ToggleSplit,
