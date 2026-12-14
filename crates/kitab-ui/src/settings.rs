@@ -1015,6 +1015,9 @@ pub struct Settings {
     /// Next page does, rather than scrolling (GitHub #72). A touchpad
     /// still scrolls.
     pub wheel_turns_pages: bool,
+    /// At Fit page, a page fills the window's height with nothing of the
+    /// next or previous one showing: one page per screen (GitHub #80).
+    pub fit_page_fills: bool,
     /// Clicks on the page's edges turn pages (GitHub #72).
     pub page_zones: PageZones,
     /// What the tab bar's + does.
@@ -1187,6 +1190,7 @@ impl Default for Settings {
             open_zoom: OpenZoom::FitWidth,
             open_spread: OpenSpread::Single,
             wheel_turns_pages: false,
+            fit_page_fills: false,
             page_zones: PageZones::Off,
             new_tab: NewTab::Home,
             startup: Startup::Restore,
@@ -1309,6 +1313,7 @@ struct File {
     open_zoom: OpenZoom,
     open_spread: OpenSpread,
     wheel_turns_pages: bool,
+    fit_page_fills: bool,
     page_zones: PageZones,
     new_tab: NewTab,
     startup: Startup,
@@ -1475,6 +1480,7 @@ impl From<Settings> for File {
             open_zoom: s.open_zoom,
             open_spread: s.open_spread,
             wheel_turns_pages: s.wheel_turns_pages,
+            fit_page_fills: s.fit_page_fills,
             page_zones: s.page_zones,
             new_tab: s.new_tab,
             startup: s.startup,
@@ -1605,6 +1611,7 @@ impl Settings {
             open_zoom: f.open_zoom,
             open_spread: f.open_spread,
             wheel_turns_pages: f.wheel_turns_pages,
+            fit_page_fills: f.fit_page_fills,
             page_zones: f.page_zones,
             new_tab: f.new_tab,
             startup: f.startup,
@@ -1774,6 +1781,7 @@ mod tests {
             open_zoom: OpenZoom::FitPage,
             open_spread: OpenSpread::Book,
             wheel_turns_pages: true,
+            fit_page_fills: true,
             page_zones: PageZones::Comics,
             new_tab: NewTab::OpenFile,
             startup: Startup::LastFile,

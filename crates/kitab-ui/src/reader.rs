@@ -201,6 +201,11 @@ pub enum ReaderEvent {
         src: String,
         title: String,
     },
+    /// A page picture's Save button (GitHub #81): the workspace's Save dialog.
+    SavePicture {
+        page: u32,
+        index: usize,
+    },
     /// The status bar's signature badge: show the Signatures pane.
     ShowSignatures,
     /// Sign…: the page and box (page points from the top-left) the user
@@ -385,6 +390,9 @@ pub struct Reader {
     /// chosen in Settings › Reading › Comics. The margins round the pages
     /// stay `GAP`.
     page_gap: f32,
+    /// Settings › Reading › Fit page fills the window (GitHub #80), as
+    /// last laid out.
+    fit_page_fills: bool,
     /// Between the two pages of a spread (Two pages, Book view, and
     /// presenting): Settings › Reading, none by default, so they meet at
     /// the spine like an open book (GitHub #26, #67).
@@ -705,6 +713,7 @@ impl Reader {
             dock: dock::DockState::default(),
             top_inset: 0.0,
             page_gap: GAP,
+            fit_page_fills: false,
             spread_gap: 0.0,
             edge: GAP,
             end_push: (0.0, None),
@@ -1430,13 +1439,54 @@ impl Reader {
         self.page_gap <= 4.0
     }
 
+    /// Settings › Reading › Fit page fills the window applies now: Fit
+    /// page in a document of fixed pages (not a book, which is laid out to
+    /// the window already, nor Markdown). Each row is then the view's
+    /// height, the page centred in it below `top_inset`, so a page turned
+    /// to shows alone (GitHub #80).
+    fn fills(&self) -> bool {
+        self.fit_page_fills
+            && self.zoom == ZoomMode::FitPage
+            && self.md.is_none()
+            && self.book.is_none()
+    }
+
+    /// The height a row has when [`Self::fills`]: the view's.
+    fn fill_height(&self) -> f32 {
+        if self.viewport.1 > 0.0 {
+            self.viewport.1
+        } else {
+            800.0
+        }
+    }
+
+    /// The height of the pages in row `ix` as drawn: the taller of the pair.
+    fn row_sheet_h(&self, ix: usize) -> f32 {
+        let h = |p: usize| self.page_size(p).h * self.px_per_pt(p);
+        self.row_partner(ix).map_or(h(ix), |p| h(ix).max(h(p)))
+    }
+
     /// Space above page `ix`'s sheet inside its list item.
     fn sheet_top_pad(&self, ix: usize) -> f32 {
+        if self.fills() {
+            let room = self.fill_height() - self.top_inset;
+            return self.top_inset + ((room - self.row_sheet_h(self.row_lead(ix))) / 2.0).max(0.0);
+        }
         if ix == 0 {
             self.edge + self.top_inset
         } else {
             self.page_gap / 2.0
         }
+    }
+
+    /// Space below page `ix`'s sheet inside its list item.
+    fn sheet_bottom_pad(&self, ix: usize) -> f32 {
+        if self.fills() {
+            let lead = self.row_lead(ix);
+            return (self.fill_height() - self.sheet_top_pad(lead) - self.row_sheet_h(lead))
+                .max(0.0);
+        }
+        self.page_gap / 2.0
     }
 
     /// Pages side by side now: any document but Markdown. A book (EPUB,
@@ -1662,6 +1712,9 @@ impl Reader {
     fn screen_down(&mut self, cx: &mut Context<Self>) {
         if self.at_end() {
             cx.emit(ReaderEvent::PastEnd);
+        } else if self.fills() {
+            // A screen is a page.
+            self.wheel_turn(true, cx);
         } else {
             self.glide_by(self.viewport.1 * 0.9, cx)
         }
@@ -1691,9 +1744,15 @@ impl Reader {
         } else {
             1.0
         };
-        let fit_w = ((vw - 2.0 * self.edge - (across - 1.0) * self.spread_gap) / across).max(80.0)
+        // Filling the window, no space is kept round the pages.
+        let (edge, top) = if self.fills() {
+            (0.0, self.top_inset)
+        } else {
+            (self.edge, 0.0)
+        };
+        let fit_w = ((vw - 2.0 * edge - (across - 1.0) * self.spread_gap) / across).max(80.0)
             / s.w.max(1.0);
-        let fit_h = ((vh - 2.0 * self.edge).max(80.0)) / s.h.max(1.0);
+        let fit_h = ((vh - 2.0 * edge - top).max(80.0)) / s.h.max(1.0);
         match self.zoom {
             ZoomMode::FitWidth => fit_w,
             ZoomMode::FitPage => fit_w.min(fit_h),
@@ -1709,7 +1768,8 @@ impl Reader {
             .row_lead(top.item_ix)
             .min(self.page_count().saturating_sub(1));
         let before = self.page_size(page).h * self.px_per_pt(page) + self.page_gap;
-        let fraction = if before > 0.0 {
+        // Filling the window, the page in view shows whole.
+        let fraction = if before > 0.0 && !self.fills() {
             f32::from(top.offset_in_item) / before
         } else {
             0.0
@@ -1752,6 +1812,9 @@ impl Reader {
     fn row_px(&self, ix: usize) -> f32 {
         if self.row_lead(ix) != ix {
             return 0.0;
+        }
+        if self.fills() {
+            return self.sheet_top_pad(ix) + self.row_sheet_h(ix) + self.sheet_bottom_pad(ix);
         }
         self.page_size(ix).h * self.px_per_pt(ix) + self.page_gap
     }
@@ -3021,9 +3084,10 @@ impl Reader {
                 }),
             )
             // Characters for selection load the first time the pointer is over the page.
-            .on_mouse_move(
-                cx.listener(move |r, _: &MouseMoveEvent, _, cx| r.ensure_chars(ix as u32, cx)),
-            )
+            .on_mouse_move(cx.listener(move |r, _: &MouseMoveEvent, _, cx| {
+                r.ensure_chars(ix as u32, cx);
+                r.ensure_pictures(ix as u32, cx);
+            }))
             .children(image.as_ref().map(|i| {
                 round_outer(
                     img(ImageSource::Render(i.clone())).w(px(w)).h(px(h)),
@@ -3105,7 +3169,7 @@ impl Reader {
             .justify_center()
             .gap(px(self.spread_gap))
             .pt(px(self.sheet_top_pad(ix)))
-            .pb(px(self.page_gap / 2.0))
+            .pb(px(self.sheet_bottom_pad(ix)))
             // Zoomed wider than the window: moved sideways (sheet_bounds
             // moves the hit-testing with it).
             .when(shift != 0.0, |d| d.relative().left(px(-shift)));
@@ -3562,9 +3626,11 @@ impl Reader {
             || (gap - self.page_gap).abs() > 0.1
             || respread
             || reedged
+            || st.fit_page_fills != self.fit_page_fills
         {
             self.top_inset = inset;
             self.page_gap = gap;
+            self.fit_page_fills = st.fit_page_fills;
             self.spread_gap = spread_gap;
             self.edge = edge;
             if (respread && self.spread_on()) || reedged {
@@ -3767,6 +3833,12 @@ impl Reader {
                 MouseButton::Right,
                 cx.listener(|r, e: &MouseDownEvent, _, cx| {
                     if r.status == Status::Open {
+                        // On a picture (and not a link): View picture first.
+                        if r.menu_target.is_none()
+                            && let Some((page, index)) = r.picture_at(e.position)
+                        {
+                            r.menu_target = Some(MenuTarget::Picture { page, index });
+                        }
                         cx.emit(ReaderEvent::ContextMenu(e.position));
                     } else {
                         r.menu_target = None;
@@ -3999,7 +4071,13 @@ impl Reader {
                 }
             }))
             .on_action(cx.listener(|r, _: &ToggleHand, _, cx| r.toggle_hand(cx)))
-            .on_action(cx.listener(|r, _: &ScreenUp, _, cx| r.glide_by(-r.viewport.1 * 0.9, cx)))
+            .on_action(cx.listener(|r, _: &ScreenUp, _, cx| {
+                if r.fills() {
+                    r.wheel_turn(false, cx);
+                } else {
+                    r.glide_by(-r.viewport.1 * 0.9, cx)
+                }
+            }))
             // With a diagram open larger, zoom is the diagram's.
             .on_action(cx.listener(|r, _: &ZoomIn, _, cx| {
                 if !r.diagram_box_key("+", cx) {

@@ -105,6 +105,8 @@ pub struct Style {
     pub open_spread: crate::settings::OpenSpread,
     /// Settings › Reading › Mouse wheel turns whole pages (GitHub #72).
     pub wheel_turns_pages: bool,
+    /// Settings › Reading › Fit page fills the window (GitHub #80).
+    pub fit_page_fills: bool,
     /// Settings › Reading › Click the page edges (GitHub #72).
     pub page_zones: crate::settings::PageZones,
     pub new_tab: crate::settings::NewTab,
@@ -279,6 +281,7 @@ impl Style {
             open_zoom: s.open_zoom,
             open_spread: s.open_spread,
             wheel_turns_pages: s.wheel_turns_pages,
+            fit_page_fills: s.fit_page_fills,
             page_zones: s.page_zones,
             new_tab: s.new_tab,
             startup: s.startup,
@@ -415,6 +418,7 @@ impl Style {
             open_zoom: self.open_zoom,
             open_spread: self.open_spread,
             wheel_turns_pages: self.wheel_turns_pages,
+            fit_page_fills: self.fit_page_fills,
             page_zones: self.page_zones,
             new_tab: self.new_tab,
             startup: self.startup,

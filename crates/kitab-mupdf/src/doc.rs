@@ -904,6 +904,80 @@ pub(crate) fn page_scan_dpi(doc: &OpenDoc, page: u32) -> Result<Option<f32>, Str
         .filter(|d| d.is_finite() && *d >= 1.0))
 }
 
+/// A picture covering this much of its page is the page itself (a scan,
+/// a comic page): Save page as image has it already.
+const WHOLE_PAGE_PICTURE: f32 = 0.85;
+/// Smaller pictures than this on a side (in pixels) are rules and dots.
+const MIN_PICTURE_PX: u32 = 24;
+
+/// Calls `f` with each picture on `page` worth showing on its own (not
+/// tiny, not the whole page) and its box in page points, in order, until
+/// `f` returns `Some`. DjVu pages keep no pictures.
+fn each_picture<R>(
+    doc: &OpenDoc,
+    page: u32,
+    mut f: impl FnMut(usize, RectPt, &mupdf::Image) -> Option<R>,
+) -> Result<Option<R>, String> {
+    if let Some(crate::source::Source::Djvu(_)) = doc.source.as_deref() {
+        return Ok(None);
+    }
+    let page = doc
+        .pdf
+        .load_page(page_index(doc, page)?)
+        .map_err(|e| e.to_string())?;
+    let bounds = page.bounds().map_err(|e| e.to_string())?;
+    let page_area = (bounds.width() * bounds.height()).max(1.0);
+    let stext = page
+        .to_text_page(TextPageFlags::PRESERVE_IMAGES)
+        .map_err(|e| e.to_string())?;
+    let mut n = 0;
+    for block in stext.blocks() {
+        if block.r#type() != mupdf::text_page::TextBlockType::Image {
+            continue;
+        }
+        let Some(image) = block.image() else { continue };
+        let r = rect_of(block.bounds());
+        let (w, h) = (r.w.abs(), r.h.abs());
+        if w * h >= page_area * WHOLE_PAGE_PICTURE
+            || image.width() < MIN_PICTURE_PX
+            || image.height() < MIN_PICTURE_PX
+        {
+            continue;
+        }
+        if let Some(out) = f(n, r, &image) {
+            return Ok(Some(out));
+        }
+        n += 1;
+    }
+    Ok(None)
+}
+
+/// The boxes of the pictures on `page` a right-click can open on their own
+/// (GitHub #81), in page points. Runs on a worker.
+pub(crate) fn page_pictures(doc: &OpenDoc, page: u32) -> Result<Vec<RectPt>, String> {
+    let mut out = Vec::new();
+    each_picture(doc, page, |_, r, _| {
+        out.push(r);
+        None::<()>
+    })?;
+    Ok(out)
+}
+
+/// Picture `index` of [`page_pictures`] as PNG at its own resolution, with
+/// its width and height in pixels. Runs on a worker.
+pub(crate) fn page_picture(
+    doc: &OpenDoc,
+    page: u32,
+    index: usize,
+) -> Result<Option<(Vec<u8>, u32, u32)>, String> {
+    each_picture(doc, page, |n, _, image| {
+        (n == index).then(|| {
+            crate::export::picture_png(image).map(|png| (png, image.width(), image.height()))
+        })
+    })
+    .map(Option::flatten)
+}
+
 /// How each character of [`page_text`] is set (its size and font kind), one
 /// for one with its characters (Copy as Markdown). Empty for a DjVu page,
 /// whose text has no fonts.

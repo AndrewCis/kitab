@@ -654,6 +654,43 @@ fn footnote_links_lead_to_their_notes() {
     assert_eq!(notes[1].1, "2. The second footnote.");
 }
 
+/// View picture (GitHub #81): a book's illustration is found where it is
+/// drawn and comes out as PNG at its own size; a comic's page, which is
+/// all picture, is the page and isn't offered.
+#[test]
+fn pictures_on_a_page_open_on_their_own() {
+    let (id, info) = engine()
+        .open(&epub("03-footnotes-images.epub"), None)
+        .unwrap();
+    let mut found = None;
+    for page in 0..info.page_count {
+        let pictures = engine().page_pictures(id, page).unwrap();
+        if let Some(r) = pictures.first() {
+            found = Some((page, *r));
+            break;
+        }
+    }
+    let (page, r) = found.expect("the book has a picture");
+    let size = info.page_sizes[page as usize];
+    assert!(
+        r.w > 0.0 && r.h > 0.0 && r.x >= 0.0 && r.x + r.w <= size.w + 1.0,
+        "{r:?}"
+    );
+    let (png, w, h) = engine()
+        .page_picture(id, page, 0)
+        .unwrap()
+        .expect("its PNG");
+    assert!(png.starts_with(b"\x89PNG"), "PNG bytes");
+    assert!(w >= 24 && h >= 24, "{w} x {h}");
+    assert!(engine().page_picture(id, page, 99).unwrap().is_none());
+    engine().close(id);
+
+    let path = fixtures_dir().join("other").join("03-comic.cbz");
+    let (id, _) = engine().open(&path, None).unwrap();
+    assert!(engine().page_pictures(id, 0).unwrap().is_empty());
+    engine().close(id);
+}
+
 /// Printing Markdown: Kitab writes the document as HTML (kitab-md's
 /// print module) and MuPDF lays it out on A4, like an EPUB chapter.
 #[test]

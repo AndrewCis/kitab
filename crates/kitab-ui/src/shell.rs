@@ -976,6 +976,9 @@ impl Workspace {
                         window,
                         cx,
                     ),
+                    ReaderEvent::SavePicture { page, index } => {
+                        this.save_picture(reader.clone(), *page, *index, cx)
+                    }
                     ReaderEvent::Message(text) => this.toast(text.clone(), true, None, cx),
                     ReaderEvent::Note(text) => this.toast(text.clone(), false, None, cx),
                     ReaderEvent::Password => this.open_password(window, cx),
@@ -7944,6 +7947,32 @@ impl Workspace {
                                 window,
                                 cx,
                             )
+                        });
+                    }
+                })
+                .icon("download"),
+                MenuItem::Separator,
+            ],
+            MenuTarget::Picture { page, index } => vec![
+                MenuItem::new("View picture", {
+                    let reader = reader.clone();
+                    move |window: &mut Window, cx: &mut App| {
+                        reader.update(cx, |r, cx| r.open_picture(page, index, window, cx))
+                    }
+                })
+                .icon("expand"),
+                MenuItem::new("Copy picture", {
+                    let reader = reader.clone();
+                    move |_, cx: &mut App| {
+                        reader.update(cx, |r, cx| r.copy_picture(page, index, cx))
+                    }
+                })
+                .icon("copy"),
+                MenuItem::new("Save picture as…", {
+                    let reader = reader.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        let _ = ws.update(cx, |ws, cx| {
+                            ws.save_picture(reader.clone(), page, index, cx)
                         });
                     }
                 })

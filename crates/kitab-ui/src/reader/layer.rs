@@ -14,7 +14,7 @@ use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
-use kitab_core::{Link, LinkTarget, TextChar};
+use kitab_core::{Link, LinkTarget, RectPt, TextChar};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -29,6 +29,10 @@ pub(super) struct Layers {
     pub links_pending: HashSet<u32>,
     pub chars: HashMap<u32, Rc<Vec<TextChar>>>,
     pub chars_pending: HashSet<u32>,
+    /// Each page's pictures that open on their own (GitHub #81), fetched
+    /// with its characters.
+    pub pictures: HashMap<u32, Rc<Vec<RectPt>>>,
+    pub pictures_pending: HashSet<u32>,
     /// Each page's links ready to draw, worked out once: telling a footnote
     /// mark from a link scans the page's characters, which on every frame
     /// cost links × characters. Kept with whether the characters were known
@@ -53,6 +57,9 @@ impl Layers {
         }
         if self.chars.len() > TRIM_AT {
             self.chars.retain(|p, _| near(p));
+        }
+        if self.pictures.len() > TRIM_AT {
+            self.pictures.retain(|p, _| near(p));
         }
         let info = self.link_info.get_mut();
         if info.len() > TRIM_AT {
@@ -113,6 +120,45 @@ impl Reader {
             });
         })
         .detach();
+    }
+
+    /// Fetch where page `ix`'s pictures are once (the pointer is over it),
+    /// so a right-click on one can open it.
+    pub(super) fn ensure_pictures(&mut self, ix: u32, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc else { return };
+        if self.md.is_some()
+            || self.layers.pictures.contains_key(&ix)
+            || !self.layers.pictures_pending.insert(ix)
+        {
+            return;
+        }
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let pictures = cx
+                .background_spawn(async move { engine.page_pictures(doc, ix) })
+                .await;
+            let _ = this.update(cx, |r, _| {
+                r.layers.pictures_pending.remove(&ix);
+                r.layers.pictures.insert(ix, Rc::new(pictures));
+                r.layers.trim(r.current_page() as u32);
+            });
+        })
+        .detach();
+    }
+
+    /// The picture under window point `at`, as (page, its index on the
+    /// page): the one drawn last when they overlap.
+    pub(super) fn picture_at(&self, at: gpui::Point<gpui::Pixels>) -> Option<(u32, usize)> {
+        let n = self.page_count();
+        let here = self.current_page();
+        let ix = (here.saturating_sub(2)..(here + 4).min(n))
+            .find(|&ix| self.sheet_bounds(ix).is_some_and(|b| b.contains(&at)))?;
+        let p = self.page_point(ix, at)?;
+        let pictures = self.layers.pictures.get(&(ix as u32))?;
+        pictures
+            .iter()
+            .rposition(|r| p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h)
+            .map(|i| (ix as u32, i))
     }
 
     /// Follow a link: a page in this document (remembered for Alt+Left), or a

@@ -7,6 +7,10 @@
 //! larger shows it in a lightbox over the reader, where the wheel zooms.
 //! Zoomed in, the diagram is drawn again, sharp, once zooming settles
 //! (`Reader::want_sharp`).
+//!
+//! The lightbox also shows a picture from a page (an EPUB's illustration, a
+//! figure in a PDF) at its own resolution: the page menu's View picture
+//! (GitHub #81).
 
 use super::mermaid::Colours;
 use super::{Reader, ReaderEvent};
@@ -178,6 +182,37 @@ pub(super) struct DiagBox {
     pub title: String,
     pub pan: Pan,
     pub serial: u64,
+    /// A picture from a page instead of a diagram (`src` is empty).
+    pub picture: Option<BoxPicture>,
+}
+
+/// A page's picture in the lightbox: drawn at its own size.
+pub(super) struct BoxPicture {
+    pub image: Arc<RenderImage>,
+    pub w: f32,
+    pub h: f32,
+    /// Where it came from, for Copy and Save.
+    pub page: u32,
+    pub index: usize,
+}
+
+/// A picture's PNG as the lightbox draws it (BGRA), no side longer than
+/// the GPU's textures take.
+fn picture_image(png: &[u8]) -> Option<Arc<RenderImage>> {
+    const MAX_SIDE: u32 = 8192;
+    let mut rgba = image::load_from_memory(png).ok()?.to_rgba8();
+    if rgba.width() > MAX_SIDE || rgba.height() > MAX_SIDE {
+        let f = MAX_SIDE as f32 / rgba.width().max(rgba.height()) as f32;
+        let (w, h) = (
+            ((rgba.width() as f32 * f) as u32).max(1),
+            ((rgba.height() as f32 * f) as u32).max(1),
+        );
+        rgba = image::imageops::resize(&rgba, w, h, image::imageops::FilterType::Triangle);
+    }
+    for px in rgba.pixels_mut() {
+        px.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new([image::Frame::new(rgba)])))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,6 +249,8 @@ pub(crate) enum MenuTarget {
     /// A link out of the document (http, https, mailto) and its words, in
     /// any format: Copy link, Copy as Markdown link, Open link.
     Link { uri: String, text: String },
+    /// A picture on a page (GitHub #81): View picture, Copy, Save.
+    Picture { page: u32, index: usize },
 }
 
 /// The diagram at `view`, clipped by its frame, which reports where it was
@@ -480,6 +517,7 @@ impl Reader {
             title,
             pan: Pan::default(),
             serial: self.diagram_serial,
+            picture: None,
         });
         self.close_link_preview(cx);
         cx.emit(ReaderEvent::CloseLookup);
@@ -513,7 +551,13 @@ impl Reader {
     fn diagram_of(&self, target: Target) -> Option<(String, f32, f32)> {
         let st = self.frame_style.clone()?;
         let src = match target {
-            Target::Box => self.diagram_box.as_ref()?.src.clone(),
+            Target::Box => {
+                let b = self.diagram_box.as_ref()?;
+                if let Some(p) = &b.picture {
+                    return Some((String::new(), p.w, p.h));
+                }
+                b.src.clone()
+            }
             Target::Inline(key) => {
                 let md = self.md.as_ref()?;
                 let ix = (key >> 20) as usize;
@@ -653,7 +697,9 @@ impl Reader {
                     }
                 }
                 Target::Inline(key) => {
-                    if let Some((src, ..)) = self.diagram_of(target) {
+                    if let Some((src, ..)) = self.diagram_of(target)
+                        && !src.is_empty()
+                    {
                         self.open_diagram(&src, (key >> 20) as usize, window, cx);
                     }
                 }
@@ -848,13 +894,28 @@ impl Reader {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (src, title, serial) = {
+        let (src, title, serial, page_picture) = {
             let b = self.diagram_box.as_ref()?;
-            (b.src.clone(), b.title.clone(), b.serial)
+            let p = b.picture.as_ref();
+            (
+                b.src.clone(),
+                b.title.clone(),
+                b.serial,
+                p.map(|p| ((p.image.clone(), p.w, p.h), p.page, p.index)),
+            )
         };
+        let from_page = page_picture
+            .as_ref()
+            .map(|(_, page, index)| (*page, *index));
+        let page_picture = page_picture.map(|(p, ..)| p);
         // Its picture: the reader's own, asked for if the zoom changed it.
-        self.diagram(&src, st, cx);
-        let picture = self.diagram_picture(&src, st);
+        let picture = match &page_picture {
+            Some(p) => Some(p.clone()),
+            None => {
+                self.diagram(&src, st, cx);
+                self.diagram_picture(&src, st)
+            }
+        };
         let guess = (
             (self.viewport.0 - 2.0 * BOX_INSET).max(100.0),
             (self.viewport.1 - 2.0 * BOX_INSET - BOX_HEAD).max(100.0),
@@ -864,12 +925,16 @@ impl Reader {
             .as_ref()
             .map(|(_, w, h)| b.pan.shown(*w, *h, BOX_FIT_MAX, guess));
         let stage_at = b.pan.stage.clone();
-        if let (Some(v), Some(_)) = (view, picture.as_ref()) {
-            let want = v.zoom * window.scale_factor();
-            self.want_sharp(&src, st, want, cx);
-        }
-        // Again: the sharp picture may have been there already.
-        let picture = self.diagram_picture(&src, st);
+        let picture = if page_picture.is_some() {
+            page_picture
+        } else {
+            if let (Some(v), Some(_)) = (view, picture.as_ref()) {
+                let want = v.zoom * window.scale_factor();
+                self.want_sharp(&src, st, want, cx);
+            }
+            // Again: the sharp picture may have been there already.
+            self.diagram_picture(&src, st)
+        };
         let grabbing = self.diagram_drag.is_some_and(|d| d.target == Target::Box);
         let reader = cx.weak_entity();
         let file = self
@@ -929,7 +994,14 @@ impl Reader {
                             .child("1:1"),
                     ),
             );
-        let [copy, save] = copy_save("diagram-box-act", &src, &title, st, reader.clone());
+        let [copy, save] = match from_page {
+            Some((page, index)) => picture_copy_save(page, index, st, reader.clone()),
+            None => copy_save("diagram-box-act", &src, &title, st, reader.clone()),
+        };
+        let kind = match (from_page, &picture) {
+            (Some(_), Some((_, w, h))) => format!("{w} × {h} pixels · {file}"),
+            _ => format!("Mermaid diagram · {file}"),
+        };
         let head = div()
             .h(px(BOX_HEAD))
             .flex_none()
@@ -956,7 +1028,7 @@ impl Reader {
                     .truncate()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.faint))
-                    .child(format!("Mermaid diagram · {file}")),
+                    .child(kind),
             )
             .child(div().flex_1())
             .child(zoom_ctl)
@@ -1060,6 +1132,117 @@ impl Reader {
                 .child(panel)
                 .into_any_element(),
         )
+    }
+}
+
+/// A page picture's Copy picture and Save picture as… in the lightbox.
+fn picture_copy_save(
+    page: u32,
+    index: usize,
+    st: &Style,
+    reader: WeakEntity<Reader>,
+) -> [gpui::Stateful<gpui::Div>; 2] {
+    let done = super::markdown::copied_recently(picture_key(page, index));
+    let save_reader = reader.clone();
+    [
+        tool_lit(
+            ("picture-box-act", 0usize),
+            if done { "check" } else { "copy" },
+            if done { "Copied" } else { "Copy picture" },
+            done,
+            st,
+        )
+        .on_click(move |_, _, cx| {
+            let _ = reader.update(cx, |r, cx| r.copy_picture(page, index, cx));
+        }),
+        tool(
+            ("picture-box-act", 1usize),
+            "download",
+            "Save picture as…",
+            st,
+        )
+        .on_click(move |_, _, cx| {
+            let _ = save_reader.update(cx, |_, cx| {
+                cx.emit(ReaderEvent::SavePicture { page, index })
+            });
+        }),
+    ]
+}
+
+/// The key Copy picture marks as just copied.
+fn picture_key(page: u32, index: usize) -> u64 {
+    super::markdown::copy_key(&format!("page picture {page} {index}"))
+}
+
+impl Reader {
+    /// The page menu's View picture: the picture at its own resolution in
+    /// the lightbox, fitted.
+    pub(crate) fn open_picture(
+        &mut self,
+        page: u32,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.doc else { return };
+        let engine = self.engine.clone();
+        self.close_link_preview(cx);
+        cx.emit(ReaderEvent::CloseLookup);
+        // Its keys (+ − 0 1 Esc) come to this tab.
+        window.focus(&self.focus);
+        cx.spawn(async move |this, cx| {
+            let drawn = cx
+                .background_spawn(async move {
+                    let (png, w, h) = engine.page_picture(doc, page, index)?;
+                    Some((picture_image(&png)?, w, h))
+                })
+                .await;
+            let _ = this.update(cx, |r, cx| match drawn {
+                Some((image, w, h)) => {
+                    r.diagram_serial += 1;
+                    r.diagram_box = Some(DiagBox {
+                        src: String::new(),
+                        title: format!("Picture on page {}", page + 1),
+                        pan: Pan::default(),
+                        serial: r.diagram_serial,
+                        picture: Some(BoxPicture {
+                            image,
+                            w: w as f32,
+                            h: h as f32,
+                            page,
+                            index,
+                        }),
+                    });
+                    cx.notify();
+                }
+                None => cx.emit(ReaderEvent::Message(
+                    "Couldn't open the picture.".to_string(),
+                )),
+            });
+        })
+        .detach();
+    }
+
+    /// Copy picture: the picture at its own resolution, as PNG.
+    pub(crate) fn copy_picture(&mut self, page: u32, index: usize, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc else { return };
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let png = cx
+                .background_spawn(async move { engine.page_picture(doc, page, index) })
+                .await;
+            let _ = this.update(cx, |_, cx| match png {
+                Some((bytes, ..)) => {
+                    let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+                    super::markdown::mark_copied(picture_key(page, index), cx);
+                }
+                None => cx.emit(ReaderEvent::Message(
+                    "Couldn't copy the picture.".to_string(),
+                )),
+            });
+        })
+        .detach();
     }
 }
 

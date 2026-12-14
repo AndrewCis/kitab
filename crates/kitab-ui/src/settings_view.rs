@@ -1118,6 +1118,17 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style, hex: &HexState, window: &Wind
                     st,
                 ))
                 .child(well_row(
+                    "Fit page fills the window",
+                    "At Fit page, a page fills the window's height with no space round it and nothing of the next page showing: one page per screen. Turning a page shows the next one whole.",
+                    switch(
+                        "fit-page-fills",
+                        st.fit_page_fills,
+                        st,
+                        change(ws, |s: &mut Style| s.fit_page_fills = !s.fit_page_fills),
+                    ),
+                    st,
+                ))
+                .child(well_row(
                     "Click the page edges",
                     "A click on the left or right third of the pages turns the page (the other way in manga); a click in the middle shows or hides everything around the page, as Focus mode does. A double click there no longer selects a word.",
                     div()

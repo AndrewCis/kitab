@@ -657,6 +657,21 @@ impl Engine {
         self.with_doc(doc, move |d| doc::page_scan_dpi(d, page))
     }
 
+    /// The boxes of the pictures on a page that open on their own (GitHub #81).
+    pub fn page_pictures(&self, doc: DocId, page: u32) -> Result<Vec<kitab_core::RectPt>, String> {
+        self.with_doc(doc, move |d| doc::page_pictures(d, page))
+    }
+
+    /// Picture `index` of [`Self::page_pictures`] as PNG, with its size in pixels.
+    pub fn page_picture(
+        &self,
+        doc: DocId,
+        page: u32,
+        index: usize,
+    ) -> Result<Option<(Vec<u8>, u32, u32)>, String> {
+        self.with_doc(doc, move |d| doc::page_picture(d, page, index))
+    }
+
     /// A page's characters in reading order with their boxes (text selection).
     pub fn page_chars(&self, doc: DocId, page: u32) -> Result<Vec<kitab_core::TextChar>, String> {
         self.with_doc(doc, move |d| {

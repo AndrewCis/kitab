@@ -46,8 +46,10 @@ pub(super) struct BarFade {
 impl Reader {
     /// Page `ix`'s height in the list: its sheet and the gaps around it.
     fn item_h(&self, ix: usize) -> f32 {
-        (self.sheet_top_pad(ix) + self.page_size(ix).h * self.px_per_pt(ix) + self.page_gap / 2.0)
-            .max(1.0)
+        (self.sheet_top_pad(ix)
+            + self.page_size(ix).h * self.px_per_pt(ix)
+            + self.sheet_bottom_pad(ix))
+        .max(1.0)
     }
 
     /// The furthest the list scrolls, in pages (2.4 = 40 % into page 3):

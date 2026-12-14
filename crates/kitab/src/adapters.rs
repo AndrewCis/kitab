@@ -197,6 +197,18 @@ impl DocEngine for MupdfEngine {
             .flatten()
     }
 
+    fn page_pictures(&self, doc: DocHandle, page: u32) -> Vec<kitab_core::RectPt> {
+        self.id(doc)
+            .and_then(|id| self.engine.page_pictures(id, page).ok())
+            .unwrap_or_default()
+    }
+
+    fn page_picture(&self, doc: DocHandle, page: u32, index: usize) -> Option<(Vec<u8>, u32, u32)> {
+        self.id(doc)
+            .and_then(|id| self.engine.page_picture(id, page, index).ok())
+            .flatten()
+    }
+
     fn extract_pages(
         &self,
         src: &Path,

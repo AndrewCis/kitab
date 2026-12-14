@@ -161,6 +161,18 @@ pub trait DocEngine: Send + Sync + 'static {
         let _ = (doc, page);
         None
     }
+    /// The boxes of the pictures on a page that open on their own, in page
+    /// points (GitHub #81).
+    fn page_pictures(&self, doc: DocHandle, page: u32) -> Vec<kitab_core::RectPt> {
+        let _ = (doc, page);
+        Vec::new()
+    }
+    /// Picture `index` of [`Self::page_pictures`] as PNG at its own
+    /// resolution, with its width and height in pixels.
+    fn page_picture(&self, doc: DocHandle, page: u32, index: usize) -> Option<(Vec<u8>, u32, u32)> {
+        let _ = (doc, page, index);
+        None
+    }
     /// The file's details beyond title and author, as (label, value), for
     /// Document info.
     fn details(&self, doc: DocHandle) -> Vec<(String, String)> {

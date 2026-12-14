@@ -461,26 +461,29 @@ fn trim_spans(spans: &mut Vec<Span>) {
 
 /// Save a picture as PNG. `Ok(false)` when it can't be decoded or is too big.
 fn save_picture(image: &Image, path: &Path) -> Result<bool, String> {
-    if u64::from(image.width()) * u64::from(image.height()) > MAX_PICTURE_PIXELS {
-        return Ok(false);
-    }
-    let Ok(pixmap) = image.to_pixmap() else {
+    let Some(png) = picture_png(image) else {
         return Ok(false);
     };
+    fs::write(path, png).map_err(|e| format!("couldn't save a picture: {e}"))?;
+    Ok(true)
+}
+
+/// A picture as PNG at its own resolution. `None` when it is too big or
+/// MuPDF can't decode it.
+pub(crate) fn picture_png(image: &Image) -> Option<Vec<u8>> {
+    if u64::from(image.width()) * u64::from(image.height()) > MAX_PICTURE_PIXELS {
+        return None;
+    }
+    let pixmap = image.to_pixmap().ok()?;
     let mut png = Vec::new();
     if pixmap.write_to(&mut png, ImageFormat::PNG).is_err() {
         // MuPDF writes PNG only from grey and RGB; CMYK scans need turning
         // into RGB first.
         png.clear();
-        let Some(rgb) = cmyk_to_rgb(&pixmap) else {
-            return Ok(false);
-        };
-        if rgb.write_to(&mut png, ImageFormat::PNG).is_err() {
-            return Ok(false);
-        }
+        let rgb = cmyk_to_rgb(&pixmap)?;
+        rgb.write_to(&mut png, ImageFormat::PNG).ok()?;
     }
-    fs::write(path, png).map_err(|e| format!("couldn't save a picture: {e}"))?;
-    Ok(true)
+    Some(png)
 }
 
 /// A CMYK pixmap as RGB (the simple formula; colour management isn't worth

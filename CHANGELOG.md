@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Export as images…** for PDFs (File menu, the page menu, Ctrl+K, and Kitab's right-click tools in File Explorer, Finder and Linux file managers): each page becomes a PNG or JPEG picture in a new folder inside the one you choose. Pick the pages in a grid of page previews (click to leave one in or out, Shift+click for a run) or type them ("1-5, 8"). Resolution: **Original** draws a scanned page at the resolution it was scanned at, so nothing is lost or blown up (pages that aren't scans get 150 dpi), or 300, 150 or 96 dpi. JPEG offers High, Medium or Small quality.
 - **Save page as image…** on the page menu: that page straight to a picture, at the resolution it was scanned at.
+- **View picture** (GitHub #81): right-click a picture in an EPUB or any other book, or a figure in a PDF, to see it on its own at its full resolution, where the wheel zooms and a drag moves it. **Copy picture** and **Save picture as…** sit beside it in the menu and in the viewer.
+- **Fit page fills the window** (Settings › Reading › Turning pages, off by default, GitHub #80): at Fit page, a PDF's, comic's, DjVu's or XPS's page fills the window's height with no space round it and nothing of the next page showing, so each turn of the wheel, Space or Page Down shows one whole page.
 
 ### Fixed
 - **Dragging the scroll bar keeps working when the pointer leaves the window**, and ends wherever the button is let go (GitHub #79).

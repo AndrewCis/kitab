@@ -174,6 +174,52 @@ impl Workspace {
         .detach();
     }
 
+    /// Save picture as… (GitHub #81): a picture from a page, as PNG at its
+    /// own resolution, next to the document by default.
+    pub(crate) fn save_picture(
+        &mut self,
+        reader: Entity<Reader>,
+        page: u32,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let r = reader.read(cx);
+        let Some(doc) = r.doc_handle() else { return };
+        let name = format!(
+            "{} - page {} picture {}.png",
+            stem(&r.path),
+            page + 1,
+            index + 1
+        );
+        let dir = r.path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        let rx = cx.prompt_for_new_path(&dir, Some(&name));
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let picked = rx.await;
+            if matches!(picked, Ok(Err(_)) | Err(_)) {
+                let _ = this.update(cx, |ws, cx| ws.picker_failed(cx));
+            }
+            let Ok(Ok(Some(mut out))) = picked else {
+                return;
+            };
+            if out.extension().is_none() {
+                out.set_extension("png");
+            }
+            let result = cx
+                .background_spawn(async move {
+                    let (png, ..) = engine
+                        .page_picture(doc, page, index)
+                        .ok_or_else(|| "Couldn't read the picture.".to_string())?;
+                    std::fs::write(&out, png)
+                        .map(|_| out)
+                        .map_err(|e| format!("Couldn't save the picture: {e}"))
+                })
+                .await;
+            let _ = this.update(cx, |ws, cx| ws.report(result, "Saved", cx));
+        })
+        .detach();
+    }
+
     fn confirm_save_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.tools.diagram.as_ref() else {
             return;
