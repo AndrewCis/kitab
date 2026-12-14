@@ -34,6 +34,8 @@ pub(super) struct Toast {
     /// A job under way, 0 to 1: the toast stays, with a bar that fills, and
     /// its text changes in place (see `Workspace::progress_toast`).
     pub progress: Option<f32>,
+    /// The job's icon while it's under way ("print", "image").
+    pub icon: &'static str,
 }
 
 /// "Save pages as a new PDF".
@@ -181,6 +183,7 @@ impl Workspace {
             open,
             serial,
             progress: None,
+            icon: "check",
         });
         // Errors stay until closed (DESIGN.md › Toasts); the rest go by.
         if !bad {
@@ -195,6 +198,7 @@ impl Workspace {
     /// a job that ends without one calls [`Self::end_progress`].
     pub(super) fn progress_toast(
         &mut self,
+        icon: &'static str,
         text: impl Into<SharedString>,
         done: usize,
         total: usize,
@@ -205,6 +209,7 @@ impl Workspace {
             Some(t) => {
                 t.text = text.into();
                 t.progress = progress;
+                t.icon = icon;
             }
             None => {
                 self.tools.toast_serial += 1;
@@ -215,6 +220,7 @@ impl Workspace {
                     open: None,
                     serial: self.tools.toast_serial,
                     progress,
+                    icon,
                 });
             }
         }
@@ -332,7 +338,7 @@ impl Workspace {
                     .path(icon(if t.bad {
                         "alert"
                     } else if t.progress.is_some() {
-                        "print"
+                        t.icon
                     } else {
                         "check"
                     }))

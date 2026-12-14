@@ -419,6 +419,7 @@ impl Workspace {
                 while let Ok(Ok(done)) = rx.recv().await {
                     let _ = watcher.update(cx, |ws, cx| {
                         ws.progress_toast(
+                            "print",
                             format!("Printing page {done} of {total}…"),
                             done,
                             total,
@@ -613,6 +614,7 @@ impl Workspace {
                 while let Ok((done, total)) = rx.recv().await {
                     let _ = watcher.update(cx, |ws, cx| {
                         ws.progress_toast(
+                            "print",
                             format!("Printing page {done} of {total}…"),
                             done,
                             total,

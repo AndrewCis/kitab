@@ -2557,8 +2557,10 @@ impl Reader {
     }
 
     /// The document has opened (its facts are in): tools can work on it.
+    /// The facts alone aren't enough: a tab coming back from the last
+    /// session can show them before the file itself is open.
     pub fn info_ready(&self) -> bool {
-        self.info.is_some()
+        self.info.is_some() && self.doc.is_some() && self.status == Status::Open
     }
 
     pub fn is_pdf(&self) -> bool {
@@ -4590,6 +4592,28 @@ pub fn png_from_bgra(width: u32, height: u32, mut bgra: Vec<u8>) -> Option<Vec<u
         width,
         height,
         image::ExtendedColorType::Rgba8,
+    )
+    .ok()?;
+    Some(out)
+}
+
+/// A BGRA bitmap as an RGB PNG, for a page saved as a picture: a page is
+/// opaque, and leaving out the alpha channel makes the file smaller (about
+/// an eighth for a scanned page).
+pub fn png_rgb_from_bgra(width: u32, height: u32, bgra: &[u8]) -> Option<Vec<u8>> {
+    let rgb: Vec<u8> = bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[b, g, r, _]| [r, g, b])
+        .collect();
+    let mut out = Vec::new();
+    image::ImageEncoder::write_image(
+        image::codecs::png::PngEncoder::new(&mut out),
+        &rgb,
+        width,
+        height,
+        image::ExtendedColorType::Rgb8,
     )
     .ok()?;
     Some(out)

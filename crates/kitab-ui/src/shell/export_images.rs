@@ -195,7 +195,7 @@ pub fn page_picture(
         .render(doc, req)?
         .ok_or_else(|| format!("page {} could not be drawn", page + 1))?;
     let encoded = match kind {
-        ImageKind::Png => crate::reader::png_from_bgra(bmp.width, bmp.height, bmp.bgra),
+        ImageKind::Png => crate::reader::png_rgb_from_bgra(bmp.width, bmp.height, &bmp.bgra),
         ImageKind::Jpeg => crate::reader::jpeg_from_bgra(bmp.width, bmp.height, &bmp.bgra, quality),
     };
     encoded.ok_or_else(|| format!("page {} could not be encoded", page + 1))
@@ -482,11 +482,13 @@ impl Workspace {
             let total = pages.len();
             for (done, (page, size)) in pages.into_iter().enumerate() {
                 if total > 1 {
+                    // One toast with a bar, like printing; the result replaces it.
                     let _ = this.update(cx, |ws, cx| {
-                        ws.toast(
+                        ws.progress_toast(
+                            "image",
                             format!("Exporting page {} of {total}…", done + 1),
-                            false,
-                            None,
+                            done,
+                            total,
                             cx,
                         )
                     });

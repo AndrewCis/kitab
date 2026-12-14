@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Export as images…** for PDFs (File menu, the page menu, Ctrl+K, and Kitab's right-click tools in File Explorer, Finder and Linux file managers): each page becomes a PNG or JPEG picture in a new folder inside the one you choose. Pick the pages in a grid of page previews (click to leave one in or out, Shift+click for a run) or type them ("1-5, 8"). Resolution: **Original** draws a scanned page at the resolution it was scanned at, so nothing is lost or blown up (pages that aren't scans get 150 dpi), or 300, 150 or 96 dpi. JPEG offers High, Medium or Small quality.
 - **Save page as image…** on the page menu: that page straight to a picture, at the resolution it was scanned at.
 
+### Fixed
+- **Kitab's right-click tools in File Explorer open their window** when Kitab is also putting back the last session's tabs; before, Page tools and the rest could give up with "The document isn't open yet."
+
 ## [1.40.0] - 2026-12-14
 
 A magnifier for presenting, a sidebar that slides out when you point at it, richer right-click menus with Copy as Markdown and notes, documents that reopen the way you left them, comics that go straight on to the next chapter, and Kitab in Italian.
