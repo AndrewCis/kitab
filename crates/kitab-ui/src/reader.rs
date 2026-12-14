@@ -3941,16 +3941,9 @@ impl Reader {
                         r.md_sel.dragging = false;
                     }
                 }
-                // The scrubber's drag is followed by the track itself
-                // (`track_element`), wherever the pointer goes.
-                if r.bar_grab.is_some() {
-                    if e.pressed_button == Some(MouseButton::Left) {
-                        r.bar_drag_to(e.position.y, cx);
-                    } else {
-                        r.bar_grab = None;
-                        cx.notify();
-                    }
-                }
+                // The scrubber's and the scroll bar's drags are followed by
+                // the track and the bar themselves (`track_element`,
+                // `scroll_bar`), wherever the pointer goes.
             }))
             .on_mouse_up(
                 MouseButton::Left,

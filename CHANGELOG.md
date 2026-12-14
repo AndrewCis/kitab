@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Save page as image…** on the page menu: that page straight to a picture, at the resolution it was scanned at.
 
 ### Fixed
+- **Dragging the scroll bar keeps working when the pointer leaves the window**, and ends wherever the button is let go (GitHub #79).
 - **Kitab's right-click tools in File Explorer open their window** when Kitab is also putting back the last session's tabs; before, Page tools and the rest could give up with "The document isn't open yet."
 
 ## [1.40.0] - 2026-12-14

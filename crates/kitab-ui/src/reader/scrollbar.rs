@@ -9,8 +9,9 @@ use super::Reader;
 use crate::motion;
 use crate::style::Style;
 use gpui::{
-    AnyElement, Bounds, Context, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, StatefulInteractiveElement, Styled, canvas, div, point, px,
+    AnyElement, App, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    StatefulInteractiveElement, Styled, canvas, div, point, px,
 };
 use gpui::{ListOffset, prelude::FluentBuilder};
 use std::cell::Cell;
@@ -228,11 +229,52 @@ impl Reader {
                 }),
             )
             .child(
-                canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
+                canvas(move |bounds, _, _| cell.set(Some(bounds)), {
+                    // A held thumb follows the pointer anywhere, even out of
+                    // the window (GPUI keeps the mouse while a button is
+                    // down), and lets go wherever the button comes up: the
+                    // page area's own handlers only hear the pointer while
+                    // it's over the pages (GitHub #79).
+                    let this = cx.entity().downgrade();
+                    move |_, _, window, _| {
+                        let reader = this.clone();
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx: &mut App| {
+                            if phase != DispatchPhase::Bubble {
+                                return;
+                            }
+                            let Some(r) = reader.upgrade() else { return };
+                            if r.read(cx).bar_grab.is_none() {
+                                return;
+                            }
+                            r.update(cx, |r, cx| {
+                                if e.pressed_button == Some(MouseButton::Left) {
+                                    r.bar_drag_to(e.position.y, cx);
+                                } else {
+                                    r.bar_grab = None;
+                                    cx.notify();
+                                }
+                            });
+                        });
+                        let reader = this.clone();
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx: &mut App| {
+                            if phase != DispatchPhase::Bubble {
+                                return;
+                            }
+                            if let Some(r) = reader.upgrade()
+                                && r.read(cx).bar_grab.is_some()
+                            {
+                                r.update(cx, |r, cx| {
+                                    r.bar_grab = None;
+                                    cx.notify();
+                                });
+                            }
+                        });
+                    }
+                })
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
             )
             // The thumb widens under the pointer and while held, so it's
             // easier to see and to grab. From the hover state `on_hover`
