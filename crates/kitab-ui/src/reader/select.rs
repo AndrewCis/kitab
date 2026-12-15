@@ -323,6 +323,35 @@ impl Reader {
         self.select.range().is_some()
     }
 
+    /// Whether window point `p` is on a picture and on none of the page's
+    /// characters (text set over a picture still selects). Only a picture
+    /// of some size: a chart's bars and dots select as the page around them.
+    fn on_picture_not_text(&self, p: Point<Pixels>) -> bool {
+        const MIN_SIDE: f32 = 32.0;
+        let Some((page, index)) = self.picture_at(p) else {
+            return false;
+        };
+        let big = self
+            .layers
+            .pictures
+            .get(&page)
+            .and_then(|all| all.get(index))
+            .is_some_and(|r| r.w >= MIN_SIDE && r.h >= MIN_SIDE);
+        if !big {
+            return false;
+        }
+        let Some(at) = self.page_point(page as usize, p) else {
+            return false;
+        };
+        let Some(chars) = self.layers.chars.get(&page) else {
+            return false;
+        };
+        !chars.iter().any(|c| {
+            let r = c.rect;
+            at.x >= r.x && at.x <= r.x + r.w && at.y >= r.y && at.y <= r.y + r.h
+        })
+    }
+
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         if self.md_sel.anchor.take().is_some() {
             self.md_sel.head = None;
@@ -387,6 +416,13 @@ impl Reader {
     ) {
         window.focus(&self.focus);
         self.ensure_chars(ix as u32, cx);
+        // A press on a picture, off any text set over it, selects no text:
+        // the nearest would be the line above it or its caption.
+        if !e.modifiers.shift && self.on_picture_not_text(e.position) {
+            self.clear_selection(cx);
+            self.select.dragging = false;
+            return;
+        }
         let Some(end) = self.end_at(e.position, cx) else {
             self.clear_selection(cx);
             return;

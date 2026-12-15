@@ -3141,6 +3141,7 @@ impl Reader {
             .children(self.speech_marks(ix, ppt, &st))
             .children(self.selection_marks(ix, ppt, &st))
             .children(self.find_marks(ix, ppt, &st))
+            .children(self.picture_marks(ix, ppt))
             .children(self.link_marks(ix, ppt, &st, cx))
             .children(self.select_layer(ix, ppt, &st, cx))
             .children(self.form_layer(ix, ppt, &st, cx));

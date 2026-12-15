@@ -137,10 +137,12 @@ impl Reader {
             let pictures = cx
                 .background_spawn(async move { engine.page_pictures(doc, ix) })
                 .await;
-            let _ = this.update(cx, |r, _| {
+            let _ = this.update(cx, |r, cx| {
                 r.layers.pictures_pending.remove(&ix);
                 r.layers.pictures.insert(ix, Rc::new(pictures));
                 r.layers.trim(r.current_page() as u32);
+                // The pointer over one shows the arrow, not the text cursor.
+                cx.notify();
             });
         })
         .detach();
@@ -221,6 +223,33 @@ impl Reader {
         // A heading just under the top edge, where a jump puts it, counts.
         let down = f32::from(lo - sheet) + 24.0;
         (page as u32, Some(down / self.px_per_pt(page).max(0.0001)))
+    }
+
+    /// Page `ix`'s pictures, where the pointer is the arrow, not the text
+    /// cursor of the page around them. Only while the page selects text: a
+    /// markup tool's crosshair or the hand stays over them too.
+    pub(super) fn picture_marks(&self, ix: usize, ppt: f32) -> Vec<AnyElement> {
+        if self.hand_on() || self.placing || self.markup.open && self.markup.tool.is_some() {
+            return Vec::new();
+        }
+        let Some(pictures) = self.layers.pictures.get(&(ix as u32)) else {
+            return Vec::new();
+        };
+        let size = self.raw_page_size(ix);
+        pictures
+            .iter()
+            .map(|&rect| {
+                let r = rect_to_view(rect, size, self.rotation, ppt);
+                div()
+                    .absolute()
+                    .left(px(r.x))
+                    .top(px(r.y))
+                    .w(px(r.w))
+                    .h(px(r.h))
+                    .cursor(CursorStyle::Arrow)
+                    .into_any_element()
+            })
+            .collect()
     }
 
     /// Clickable areas for page `ix`'s links.
