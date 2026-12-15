@@ -95,7 +95,7 @@ impl Reader {
 
     /// A newly opened document: books start tracking their layout.
     /// The reader's typography with the theme's page and text colours: a
-    /// book reads on the window's own surface.
+    /// book reads on the theme's `page` (its `bg` unless it gives one).
     pub(super) fn book_style(cx: &gpui::App) -> kitab_core::BookStyle {
         let st = Style::get(cx);
         let rgb = |c: kitab_theme::Rgba| {
@@ -103,7 +103,7 @@ impl Reader {
             [q(c.r), q(c.g), q(c.b)]
         };
         kitab_core::BookStyle {
-            paper: Some(rgb(st.theme.colors.bg)),
+            paper: Some(rgb(st.theme.colors.page)),
             ink: Some(rgb(st.theme.colors.read)),
             ..st.book_style
         }

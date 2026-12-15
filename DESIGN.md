@@ -39,6 +39,8 @@ All colours are tokens. Components never contain a literal colour. Tokens are de
 | `bad` | `#F06A6A` | `#F06A6A` | `#D33B3B` | `#B5402F` | `#A8392A` | `#AD3B30` | `#BF616A` | `#F07A7A` | `#FF8F5A` | `#F06A6A` | Errors, broken signature, destructive |
 | `scrim` | `rgba(0,0,0,.55)` | `rgba(0,0,0,.55)` | `rgba(20,20,30,.28)` | `rgba(60,40,20,.25)` | `rgba(55,40,15,.28)` | `rgba(40,36,28,.28)` | `rgba(0,0,0,.45)` | `rgba(0,0,0,.55)` | `rgba(0,0,0,.55)` | `rgba(0,0,0,.7)` | Behind dialogs |
 
+`page` (optional): the reflowed reading surface (Markdown, EPUB and other books, their diagrams, and PDFs under Page colour › Theme). Every built-in theme leaves it out, so it is `bg`; a theme of one's own can give it to read on another shade than the chrome. Text on it keeps the other tokens, so it stays on `bg`'s side (dark or light).
+
 Nord uses the published Nord palette (MIT; credit in About and NOTICE). Gray, Noctua, Vampire and Ink are Kitab's own. Sand and Linen are Paper's darker relatives for bright rooms: Sand is more golden with an ochre accent, Linen a cooler, greyer beige with a muted teal accent; both use Paper's depth with their own shadow tint. Gray is Dark without its slight warmth: plain neutral greys on `#191919`. Ink is true black for OLED screens, with a blue-black ink accent. A new theme must define every token above and pass the contrast check: `text`/`read` ≥ 7:1 on `bg`, `muted` ≥ 4.5:1, `faint` ≥ 4.5:1 on `bg` and `panel`, `accent` ≥ 3:1 as a mark and ≥ 4.5:1 when used as text.
 
 ### Accent

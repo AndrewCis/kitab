@@ -2197,7 +2197,7 @@ impl Reader {
             .map_or([255; 3], |(r, g, b)| [r, g, b]);
         tint::Tint::from_setting(
             st.page_colour,
-            rgb(st.theme.colors.bg),
+            rgb(st.theme.colors.page),
             rgb(st.theme.colors.read),
             custom,
         )
@@ -3045,10 +3045,10 @@ impl Reader {
             .h(px(h))
             .flex_none()
             // Paper before the bitmap arrives; the page's own colour once it has.
-            // A book is printed on the theme's surface (its pages are
+            // A book is printed on the theme's page colour (its pages are
             // rendered on it too); everything else on white paper.
             .bg(if self.is_book() {
-                st.c(|c| c.bg)
+                st.c(|c| c.page)
             } else {
                 self.paper(cx)
             })
@@ -3721,7 +3721,7 @@ impl Reader {
             .flex()
             .flex_col()
             .bg(if self.md.is_some() {
-                st.c(|c| c.bg)
+                st.c(|c| c.page)
             } else {
                 st.c(|c| c.desk)
             })

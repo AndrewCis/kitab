@@ -67,6 +67,8 @@ pub struct Style {
     /// Arrows either side of the overflowing tab strip.
     pub tab_arrows: bool,
     pub menu_bar: bool,
+    /// The menus behind a button in the title bar (with `menu_bar`).
+    pub menu_button: bool,
     /// Settings › File types › Icon style.
     pub doc_icons: kitab_os::assoc::IconStyle,
     pub read_aloud: crate::settings::ReadAloud,
@@ -257,6 +259,7 @@ impl Style {
             tab_count: s.tab_count,
             tab_arrows: s.tab_arrows,
             menu_bar: s.menu_bar,
+            menu_button: s.menu_button,
             doc_icons: s.doc_icons,
             read_aloud: s.read_aloud.clone(),
             home_layout: s.home_layout,
@@ -394,6 +397,7 @@ impl Style {
             tab_count: self.tab_count,
             tab_arrows: self.tab_arrows,
             menu_bar: self.menu_bar,
+            menu_button: self.menu_button,
             doc_icons: self.doc_icons,
             read_aloud: self.read_aloud.clone(),
             home_layout: self.home_layout,

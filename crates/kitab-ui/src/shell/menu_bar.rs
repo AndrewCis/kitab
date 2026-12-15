@@ -15,6 +15,7 @@ use super::Workspace;
 use crate::actions::*;
 use crate::menu::MenuItem;
 use crate::style::Style;
+use crate::tooltip::Tip;
 use gpui::{
     Action, AnyElement, App, Bounds, Context, InteractiveElement, IntoElement, KeyBinding,
     KeyDownEvent, Menu, MenuItem as OsItem, ParentElement, Pixels, Point,
@@ -351,16 +352,13 @@ impl Workspace {
         self.bar_open.filter(|_| self.menu.is_some())
     }
 
-    /// The bar: its titles in a row. `None` when the setting is off.
+    /// The bar: its titles in a row. `None` when the setting is off, or
+    /// when the menus are behind the title bar's button instead.
     pub(super) fn menu_bar(&self, st: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !st.menu_bar {
+        if !st.menu_bar || st.menu_button {
             return None;
         }
-        let open = self.bar_open();
-        // The letters Alt opens the menus with show while Alt is held, or
-        // while a menu is open.
-        let letters = self.alt_down || open.is_some();
-        let mut row = div()
+        let row = div()
             .id("menu-bar")
             .flex_none()
             .h(px(HEIGHT))
@@ -371,7 +369,77 @@ impl Workspace {
             .border_b_1()
             .border_color(st.c(|c| c.line))
             .text_size(st.px(|m| m.ui_text))
-            .text_color(st.c(|c| c.muted));
+            .text_color(st.c(|c| c.muted))
+            .children(self.bar_titles(st, cx));
+        Some(row.into_any_element())
+    }
+
+    /// Settings › Menu bar › Button: the button at the title bar's left
+    /// that unfolds the menus' titles beside it. `None` otherwise.
+    pub(super) fn menu_button(&self, st: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !(st.menu_bar && st.menu_button) {
+            return None;
+        }
+        let on = self.bar_open().is_some();
+        Some(
+            super::icon_button("menu-button", "menu", on, st)
+                .flex_none()
+                .tip("Menus  Alt+F")
+                // A click while a menu is open is the menu's: outside it,
+                // it closes the menu (`bar_press`).
+                .on_click(cx.listener(|ws, _, window, cx| {
+                    ws.open_bar_menu(0, false, window, cx);
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// The titles the button unfolds, over the start of the tab strip at
+    /// `left`. Laid out while folded too, with no width, so a menu opened
+    /// from the button or a key finds where its title is.
+    pub(super) fn menu_fold(
+        &self,
+        left: Pixels,
+        st: &Style,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !(st.menu_bar && st.menu_button) {
+            return None;
+        }
+        let open = self.bar_open().is_some();
+        Some(
+            div()
+                .id("menu-fold")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(left)
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .when(!open, |d| d.w(px(0.0)))
+                .when(open, |d| d.pr(px(6.0)).bg(st.c(|c| c.bg)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(2.0))
+                        .text_size(st.px(|m| m.ui_text))
+                        .text_color(st.c(|c| c.muted))
+                        .children(self.bar_titles(st, cx)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The menus' titles, for the row or the button's fold.
+    fn bar_titles(&self, st: &Style, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let open = self.bar_open();
+        // The letters Alt opens the menus with show while Alt is held, or
+        // while a menu is open.
+        let letters = self.alt_down || open.is_some();
+        let mut titles = Vec::with_capacity(COUNT);
         for (ix, menu) in MENUS.iter().enumerate() {
             let on = open == Some(ix);
             let bounds = self.bar_bounds.clone();
@@ -384,7 +452,7 @@ impl Workspace {
             } else {
                 (menu.key.to_uppercase(), String::new(), Some(shown))
             };
-            row = row.child(
+            titles.push(
                 div()
                     .id(("menu-bar-title", ix))
                     .relative()
@@ -423,10 +491,11 @@ impl Workspace {
                         .top_0()
                         .left_0()
                         .size_full(),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
-        Some(row.into_any_element())
+        titles
     }
 
     /// Open menu `ix` under its title. `keyboard`: opened with a key, so its

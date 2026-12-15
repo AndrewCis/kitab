@@ -38,6 +38,9 @@ pub enum Appearance {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Colors {
     pub bg: Rgba,
+    /// The reflowed reading surface (books, Markdown): `bg` unless the
+    /// theme gives its own.
+    pub page: Rgba,
     pub panel: Rgba,
     pub desk: Rgba,
     pub raised: Rgba,
@@ -61,6 +64,7 @@ impl Colors {
     pub fn get(&self, token: &str) -> Option<Rgba> {
         Some(match token {
             "bg" => self.bg,
+            "page" => self.page,
             "panel" => self.panel,
             "desk" => self.desk,
             "raised" => self.raised,
@@ -174,6 +178,8 @@ struct RawTheme {
 #[serde(deny_unknown_fields)]
 struct RawColors {
     bg: String,
+    #[serde(default)]
+    page: Option<String>,
     panel: String,
     desk: String,
     raised: String,
@@ -242,8 +248,13 @@ impl Theme {
         let raw: RawTheme =
             serde_json::from_str(json).map_err(|e| ThemeError::Json(e.to_string()))?;
         let c = raw.colors;
+        let bg = color("bg", &c.bg)?;
         let colors = Colors {
-            bg: color("bg", &c.bg)?,
+            bg,
+            page: match &c.page {
+                Some(v) => color("page", v)?,
+                None => bg,
+            },
             panel: color("panel", &c.panel)?,
             desk: color("desk", &c.desk)?,
             raised: color("raised", &c.raised)?,
@@ -298,7 +309,7 @@ change it, then press Reload in Settings > Appearance.
 leave out comes from: dark, gray, light, paper, sand, linen, nord, noctua,
 vampire or ink. Without it, Dark or Light.
 
-Colours: bg, panel, desk, raised, hover, line, text, read, muted, faint, ring,
+Colours: bg, page, panel, desk, raised, hover, line, text, read, muted, faint, ring,
 accent, highlight, ok, warn, bad, scrim. Write "#RRGGBB", "#RGB",
 "#RRGGBBAA" or "rgba(r,g,b,a)". What each one colours:
 https://github.com/t21dev/kitab/blob/main/docs/THEMES.md
@@ -329,6 +340,7 @@ pub fn user_theme(json: &str, id: &str, fallback_name: &str) -> Result<Theme, Th
     #[serde(deny_unknown_fields)]
     struct RawUserColors {
         bg: Option<String>,
+        page: Option<String>,
         panel: Option<String>,
         desk: Option<String>,
         raised: Option<String>,
@@ -361,8 +373,13 @@ pub fn user_theme(json: &str, id: &str, fallback_name: &str) -> Result<Theme, Th
         Some(v) => color(token, &v),
         None => Ok(dflt),
     };
+    // A theme that gives `bg` but no `page` reads on its own `bg`, as
+    // before `page` existed; one that gives neither keeps its base's.
+    let bg = pick("bg", c.bg.clone(), b.bg)?;
+    let page_dflt = if c.bg.is_some() { bg } else { b.page };
     let colors = Colors {
-        bg: pick("bg", c.bg, b.bg)?,
+        bg,
+        page: pick("page", c.page, page_dflt)?,
         panel: pick("panel", c.panel, b.panel)?,
         desk: pick("desk", c.desk, b.desk)?,
         raised: pick("raised", c.raised, b.raised)?,
@@ -531,10 +548,45 @@ mod tests {
         assert_eq!(t.colors, builtin("light").unwrap().colors);
         assert_eq!(t.name, "x");
         // Every built-in still parses as a user theme.
+        assert!(themes().iter().all(|t| t.colors.page == t.colors.bg));
         for id in BUILTIN_IDS {
             let json = BUILTIN_JSON.iter().find(|(k, _)| *k == id).unwrap().1;
             assert!(user_theme(json, "user:copy", id).is_ok(), "{id}");
         }
+    }
+
+    #[test]
+    fn page_is_bg_unless_a_theme_gives_its_own() {
+        let user = |colors: &str| {
+            let json = format!(r#"{{"appearance": "dark", "colors": {colors}}}"#);
+            user_theme(&json, "user:p", "p").unwrap().colors
+        };
+        let bg = Rgba::parse("#101010").unwrap();
+        let page = Rgba::parse("#F4ECD8").unwrap();
+        // Only bg: the page follows it, as before `page` existed.
+        let c = user(r##"{"bg": "#101010"}"##);
+        assert_eq!((c.bg, c.page), (bg, bg));
+        // Only page: the chrome keeps the base's bg.
+        let c = user(r##"{"page": "#F4ECD8"}"##);
+        assert_eq!((c.bg, c.page), (builtin("dark").unwrap().colors.bg, page));
+        let c = user(r##"{"bg": "#101010", "page": "#F4ECD8"}"##);
+        assert_eq!((c.bg, c.page), (bg, page));
+        assert_eq!(c.get("page"), Some(page));
+        // A built-in-style file may give it too.
+        let mut v: serde_json::Value = serde_json::from_str(BUILTIN_JSON[0].1).unwrap();
+        v["colors"]["page"] = "#F4ECD8".into();
+        let t = Theme::from_json(&v.to_string()).unwrap();
+        assert_eq!(t.colors.page, page);
+        assert_ne!(t.colors.bg, page);
+        // A bad page colour is an error, never a panic.
+        assert!(
+            user_theme(
+                r#"{"appearance": "dark", "colors": {"page": "nope"}}"#,
+                "user:b",
+                "b"
+            )
+            .is_err()
+        );
     }
 
     #[test]

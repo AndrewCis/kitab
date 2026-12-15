@@ -119,7 +119,7 @@ fn theme_of(theme: &kitab_theme::Theme) -> mermaid_svg::Theme {
     mermaid_svg::Theme {
         fg: hex(c.text),
         fg_muted: hex(c.muted),
-        bg: hex(c.bg),
+        bg: hex(c.page),
         actor_fill: hex(c.raised),
         actor_stroke: hex(c.accent),
         lifeline: hex(c.muted),
@@ -132,7 +132,7 @@ fn theme_of(theme: &kitab_theme::Theme) -> mermaid_svg::Theme {
         flow_node_fill: hex(c.raised),
         flow_node_stroke: hex(c.accent),
         flow_edge_stroke: hex(c.muted),
-        flow_label_bg: hex(c.bg),
+        flow_label_bg: hex(c.page),
         flow_cluster_fill: hex(c.panel),
         flow_cluster_stroke: hex(c.line),
         font_family: "Segoe UI, Helvetica, Arial, sans-serif".into(),
@@ -149,7 +149,7 @@ pub(crate) fn export_theme(st: &Style, colours: Colours) -> (mermaid_svg::Theme,
         Colours::Light => kitab_theme::builtin("light").ok(),
     };
     let theme = light.as_ref().unwrap_or(&st.theme);
-    (theme_of(theme), theme.colors.bg.to_string())
+    (theme_of(theme), theme.colors.page.to_string())
 }
 
 /// The key a diagram is kept under: its source, the colours and the zoom.
@@ -158,6 +158,7 @@ pub(super) fn key(src: &str, st: &Style, scale: f32) -> u64 {
     src.hash(&mut h);
     st.theme.id.hash(&mut h);
     st.theme.colors.accent.to_string().hash(&mut h);
+    st.theme.colors.page.to_string().hash(&mut h);
     ((scale * 100.0).round() as i64).hash(&mut h);
     h.finish()
 }

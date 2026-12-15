@@ -41,16 +41,17 @@ required. Every colour you leave out comes from `base`:
 | `name` | Shown on the card. Defaults to the file name. |
 | `appearance` | `"dark"` or `"light"`: which slot it fills when Kitab matches the system's mode. Required. |
 | `base` | The built-in theme for anything you leave out: `dark`, `gray`, `light`, `paper`, `sand`, `linen`, `nord`, `noctua`, `vampire` or `ink`. Defaults to `dark` or `light`, matching `appearance`. |
-| `colors` | Any of the 17 colours below. |
+| `colors` | Any of the 18 colours below. |
 | `depth` | Optional shadows, in the built-in files' form (`assets/themes/*.json`). If you give it, give all five lists (`elev`, `well`, `float`, `modal`, `sheet`). Each list has at most 8 shadows, and each value is within ±200. |
 
 Colours take `#RGB`, `#RRGGBB`, `#RRGGBBAA` or `rgba(r,g,b,a)`.
 
-## The 17 colours
+## The 18 colours
 
 | Colour | What it colours |
 |---|---|
-| `bg` | The window, the chrome and the reflowed reading surface (Markdown, EPUB) |
+| `bg` | The window and the chrome, and the reading surface unless you give `page` |
+| `page` | The reflowed reading surface: Markdown, EPUB and other books, and PDFs under Page colour › Theme. Leave it out and it is `bg` (or, with no `bg` either, the base's) |
 | `panel` | The sidebar, the Settings rail and wells |
 | `desk` | Behind PDF and comic pages |
 | `raised` | Raised controls, the active tab, menus and cards |
@@ -71,6 +72,10 @@ Colours take `#RGB`, `#RRGGBB`, `#RRGGBBAA` or `rgba(r,g,b,a)`.
 DESIGN.md § Colour lists each built-in theme's values, and the contrast its
 themes keep: `text` and `read` at least 7:1 on `bg`, `muted` and `faint` at
 least 4.5:1. Kitab doesn't enforce contrast on your own themes, so check them.
+
+`page` changes the surface, not the text on it: Markdown's headings, code and
+diagrams keep the theme's other colours. Keep `page` on the same side as `bg`
+(a dark page for a dark theme, a light one for a light theme), a shade apart.
 
 ## When a file is wrong
 

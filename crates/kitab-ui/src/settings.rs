@@ -957,6 +957,9 @@ pub struct Settings {
     /// File, Edit, View, Go, Tools and Help under the title bar
     /// (Settings › Appearance). Off unless asked for.
     pub menu_bar: bool,
+    /// With `menu_bar`: the menus behind a button at the title bar's left
+    /// instead of in a row of their own.
+    pub menu_button: bool,
     /// How the files Kitab opens look in the file manager (Settings › File
     /// types). Classic unless changed.
     pub doc_icons: kitab_os::assoc::IconStyle,
@@ -1166,6 +1169,7 @@ impl Default for Settings {
             tab_count: false,
             tab_arrows: true,
             menu_bar: false,
+            menu_button: false,
             doc_icons: kitab_os::assoc::IconStyle::Classic,
             read_aloud: ReadAloud::default(),
             home_layout: HomeLayout::Covers,
@@ -1282,6 +1286,7 @@ struct File {
     tab_count: bool,
     tab_arrows: bool,
     menu_bar: bool,
+    menu_button: bool,
     /// An `IconStyle` id; "" (older files) is Classic.
     doc_icons: String,
     read_aloud: ReadAloud,
@@ -1456,6 +1461,7 @@ impl From<Settings> for File {
             tab_count: s.tab_count,
             tab_arrows: s.tab_arrows,
             menu_bar: s.menu_bar,
+            menu_button: s.menu_button,
             doc_icons: s.doc_icons.id().to_string(),
             read_aloud: s.read_aloud,
             home_layout: s.home_layout,
@@ -1567,6 +1573,7 @@ impl Settings {
             tab_count: f.tab_count,
             tab_arrows: f.tab_arrows,
             menu_bar: f.menu_bar,
+            menu_button: f.menu_button,
             doc_icons: kitab_os::assoc::IconStyle::from_id(&f.doc_icons).unwrap_or_default(),
             read_aloud: f.read_aloud.clamped(),
             home_layout: f.home_layout,
@@ -1751,6 +1758,7 @@ mod tests {
             tab_count: true,
             tab_arrows: false,
             menu_bar: true,
+            menu_button: true,
             doc_icons: kitab_os::assoc::IconStyle::DarkModern,
             read_aloud: ReadAloud {
                 voice: "MSTTS_V110_enUS_ZiraM".into(),

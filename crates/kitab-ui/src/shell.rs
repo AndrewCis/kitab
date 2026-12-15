@@ -1624,7 +1624,16 @@ fn drag_area(d: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
 impl Workspace {
     fn title_bar(&mut self, st: &Style, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let home_on = self.active.is_none();
+        // Settings › Menu bar › Button: the menus behind a button first.
+        let menu_button = self.menu_button(st, cx);
+        let menu_w = if menu_button.is_some() {
+            st.m().icon_button + 4.0
+        } else {
+            0.0
+        };
+        let fold = self.menu_fold(lead(8.0) + px(menu_w), st, cx);
         let mut bar = div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -1634,6 +1643,7 @@ impl Workspace {
             .bg(st.c(|c| c.bg))
             .border_b_1()
             .border_color(st.c(|c| c.line))
+            .children(menu_button)
             .child(
                 icon_button("home", "home", home_on, st)
                     .flex_none()
@@ -1675,8 +1685,15 @@ impl Workspace {
         };
         let lead_w = f32::from(lead(8.0));
         let buttons_w = if self.own_buttons { 3.0 * 46.0 } else { 0.0 };
-        let base =
-            lead_w + 2.0 * st.m().icon_button + 17.0 + 40.0 + DRAG_MIN + buttons_w + 12.0 + count_w;
+        let base = lead_w
+            + menu_w
+            + 2.0 * st.m().icon_button
+            + 17.0
+            + 40.0
+            + DRAG_MIN
+            + buttons_w
+            + 12.0
+            + count_w;
         let win_w = f32::from(window.viewport_size().width);
         // The title-bar buttons give way (to More alone) before the tabs do.
         let squeezed = win_w - base - self.title_actions_width(st, false, cx) < 140.0;
@@ -2211,6 +2228,8 @@ impl Workspace {
         .children(actions)
         .children(pill)
         .when(self.own_buttons, |b| b.children(window_buttons(st)))
+        // Last, so the unfolded titles lie over the tabs.
+        .children(fold)
         .into_any_element()
     }
 

@@ -736,18 +736,29 @@ fn appearance(
         ))
         .child(group(
             "Menu bar",
-            Some("File, Edit, View, Go, Tools and Help in a row under the title bar. Alt and a menu\u{2019}s first letter opens it."),
-            well_row(
-                "Show the menu bar",
-                "",
-                switch(
-                    "menu-bar",
-                    st.menu_bar,
+            Some("File, Edit, View, Go, Tools and Help: in a row under the title bar, or behind a button at its left that unfolds them. Alt and a menu\u{2019}s first letter opens it."),
+            div()
+                .id("menu-bar")
+                .flex()
+                .child(segmented(
+                    [("Off", false, false), ("Row", true, false), ("Button", true, true)]
+                        .into_iter()
+                        .map(|(label, bar, button)| {
+                            (
+                                SharedString::from(label),
+                                st.menu_bar == bar && (!bar || st.menu_button == button),
+                                change(ws, move |s: &mut Style| {
+                                    s.menu_bar = bar;
+                                    if bar {
+                                        s.menu_button = button;
+                                    }
+                                }),
+                            )
+                        })
+                        .collect(),
                     st,
-                    change(ws, |s: &mut Style| s.menu_bar = !s.menu_bar),
-                ),
-                st,
-            ),
+                ))
+                .into_any_element(),
             st,
         ))
         .child(group(

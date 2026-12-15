@@ -1313,7 +1313,7 @@ fn mermaid_el(d: &Draw, src: &str, cx: &mut Context<Reader>) -> AnyElement {
         .overflow_hidden()
         .border_1()
         .border_color(st.c(|c| c.line))
-        .bg(st.c(|c| c.bg))
+        .bg(st.c(|c| c.page))
         .child(head)
         .child(
             div().relative().h(px(sh)).child(stage).child(
@@ -1776,12 +1776,12 @@ fn video_el(d: &Draw, url: &str, title: &str) -> AnyElement {
         st.c(|c| c.desk)
     };
     let ink = if light {
-        st.c(|c| c.bg)
+        st.c(|c| c.page)
     } else {
         st.c(|c| c.text)
     };
     let soft = if light {
-        st.ca(|c| c.bg, 0.7)
+        st.ca(|c| c.page, 0.7)
     } else {
         st.c(|c| c.muted)
     };
