@@ -7,10 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.50.1] - 2026-12-17
+
+Smoother scrolling, a scroll bar that keeps its size in Markdown and on Home, double-click and drag to select word by word, and a Microsoft Store package for Windows on Arm.
+
+Closes GitHub #89.
+
 ### Added
 - **Windows on Arm in the Microsoft Store**: a native ARM64 package beside the x64 one, so Snapdragon and other Arm PCs run Kitab without emulation, with Explorer's Kitab thumbnails and right-click tools. (The MuPDF build gains ARM64 support backported from mupdf-rs#277; x64 builds as before.)
 
 ### Fixed
+- **Smooth scrolling flows instead of pulsing on a fast turn of the wheel**: each notch used to jump the speed back up, so a quick run of the wheel moved in spurts. Now a notch adds to how far the page goes and the speed picks up and eases off smoothly. One notch takes as long as before.
+- **Double-click a word and drag to select word by word** (GitHub #89), either way, in PDFs, books, Markdown and the Markdown editor. Triple-click and drag selects whole lines (whole paragraphs in Markdown).
+- **The scroll bar keeps its size in Markdown, AsciiDoc and on Home**: parts not yet laid out are estimated from those that are, instead of counted as empty, so the thumb no longer shrinks and jumps as you scroll, and dragging it lands where you'd expect.
 - **Two Settings descriptions (the menu bar and how comics are sized) show in every language again**: their translations had kept the English from before 1.50.0.
 
 ## [1.50.0] - 2026-12-16
