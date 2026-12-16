@@ -681,6 +681,7 @@ struct WindowInvalidatorInner {"""),
     animation_step_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
+    mupdf_sys_arm64()
 
 
 def animation_step_patch() -> None:
@@ -1380,6 +1381,126 @@ def xim_ctext_fix() -> None:
 """, 1)
     lib.write_text(s, encoding="utf8")
     print(f"patched xim-ctext copy: {dest}")
+
+
+# SHA-256 of mupdf-sys-0.8.0.crate from crates.io: Cargo.lock's checksum for
+# it before the workspace patched it to a path.
+MUPDF_SYS_SHA256 = "1c20755e9694e43da4ce8ee2e0211d63883cccd68d314ea4d518c031efee7d8e"
+
+
+def mupdf_sys_arm64() -> None:
+    """Windows on Arm: mupdf-sys 0.8.0 builds MuPDF with MSBuild only for
+    Win32 and x64, though MuPDF's mupdf.sln has ARM64 configurations. This
+    backports messense/mupdf-rs#277 (merged after 0.8.0, unreleased) to a copy
+    of the crates.io crate: aarch64 builds the ARM64 configuration, its
+    libraries are found under platform/win32/ARM64/<configuration>, and for
+    ARM64 only, bin2coff pads each embedded resource so its _size is aligned
+    (link.exe LNK2048 otherwise; ArtifexSoftware/mupdf@17549408e3). Win32
+    and x64 build exactly as before: same sources, same MSBuild call, same
+    library path. #277's static-CRT part isn't needed: tools/build_release.py
+    already passes /MT through _CL_. Drop this, and the [patch] line, once a
+    mupdf-sys release has #277."""
+    import hashlib
+    import io
+    import tarfile
+    import urllib.request
+
+    dest = ROOT / "vendor" / "mupdf-sys-0.8.0"
+    url = "https://static.crates.io/crates/mupdf-sys/mupdf-sys-0.8.0.crate"
+    data = urllib.request.urlopen(url, timeout=300).read()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != MUPDF_SYS_SHA256:
+        sys.exit(f"mupdf-sys-0.8.0.crate has SHA-256 {digest}, expected {MUPDF_SYS_SHA256}")
+    if dest.exists():
+        shutil.rmtree(dest)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        tar.extractall(dest.parent, filter="data")
+    rs = dest / "msbuild.rs"
+    s = rs.read_text(encoding="utf8")
+    for old, new in [
+        (
+            "    fn remove_libresources_fonts(&self, build_dir: &str) -> Result<()> {",
+            """    /// Kitab (mupdf-rs#277): MuPDF 1.27's bin2coff puts a resource's
+    /// `_size` right after its bytes, misaligned whenever the size isn't a
+    /// multiple of 4, which ARM64 loads reject at link time (LNK2048 on
+    /// `_binary_hyph_all_zip_size`). Pads the bytes first, as MuPDF's own
+    /// fix does (ArtifexSoftware/mupdf@17549408e3, after 1.27.2).
+    fn patch_bin2coff(&self, build_dir: &str) -> Result<()> {
+        let file_path = Path::new(build_dir).join("scripts/bin2coff.c");
+        let content = fs::read_to_string(&file_path)
+            .map_err(|e| format!("Failed to read bin2coff.c: {e}"))?;
+        if content.contains("padded_size") {
+            return Ok(());
+        }
+        let replacements = [
+            ("size_t size, alloc_size;", "size_t size, alloc_size, padded_size;"),
+            (
+                "\\talloc_size = sizeof(IMAGE_FILE_HEADER) + sizeof(IMAGE_SECTION_HEADER) + size + sizeof(SIZE_TYPE)",
+                "\\tpadded_size = (size + sizeof(SIZE_TYPE)-1) & ~(size_t)(sizeof(SIZE_TYPE)-1);\\n\\talloc_size = sizeof(IMAGE_FILE_HEADER) + sizeof(IMAGE_SECTION_HEADER) + padded_size + sizeof(SIZE_TYPE)",
+            ),
+            (
+                "sizeof(IMAGE_SECTION_HEADER) + size + sizeof(SIZE_TYPE)]",
+                "sizeof(IMAGE_SECTION_HEADER) + padded_size + sizeof(SIZE_TYPE)]",
+            ),
+            (
+                "sizeof(IMAGE_SECTION_HEADER) + size + sizeof(SIZE_TYPE) + 2*sizeof(IMAGE_SYMBOL)]",
+                "sizeof(IMAGE_SECTION_HEADER) + padded_size + sizeof(SIZE_TYPE) + 2*sizeof(IMAGE_SYMBOL)]",
+            ),
+            ("(uint32_t)size+4;", "(uint32_t)padded_size+4;"),
+            (
+                "data_size = (SIZE_TYPE*)&buffer[sizeof(IMAGE_FILE_HEADER) + sizeof(IMAGE_SECTION_HEADER) + size];",
+                "data_size = (SIZE_TYPE*)&buffer[sizeof(IMAGE_FILE_HEADER) + sizeof(IMAGE_SECTION_HEADER) + padded_size];",
+            ),
+            ("symbol_table[1].Value = (int32_t)size;", "symbol_table[1].Value = (int32_t)padded_size;"),
+        ];
+        let mut patched = content;
+        for (from, to) in replacements {
+            if !patched.contains(from) {
+                Err(format!("bin2coff.c changed; cannot pad its resources ({from})"))?;
+            }
+            patched = patched.replace(from, to);
+        }
+        fs::write(&file_path, patched)
+            .map_err(|e| format!("Failed to write patched bin2coff.c: {e}"))?;
+        Ok(())
+    }
+
+    fn remove_libresources_fonts(&self, build_dir: &str) -> Result<()> {""",
+        ),
+        (
+            """            "x86_64" => "x64",
+            _ => Err(format!(""",
+            """            "x86_64" => "x64",
+            // Kitab (mupdf-rs#277): mupdf.sln has ARM64 configurations.
+            "aarch64" => "ARM64",
+            _ => Err(format!(""",
+        ),
+        (
+            "        let platform_toolset = env::var(",
+            """        // Kitab: only ARM64 needs the padding; Win32 and x64 are untouched.
+        if platform == "ARM64" {
+            self.patch_bin2coff(build_dir)?;
+        }
+
+        let platform_toolset = env::var(""",
+        ),
+        (
+            """        if platform == "x64" {
+            println!(
+                "cargo:rustc-link-search=native={build_dir}/platform/win32/x64/{configuration}"
+            );""",
+            """        if platform != "Win32" {
+            // x64 or ARM64 (Kitab, mupdf-rs#277).
+            println!(
+                "cargo:rustc-link-search=native={build_dir}/platform/win32/{platform}/{configuration}"
+            );""",
+        ),
+    ]:
+        if s.count(old) != 1:
+            sys.exit(f"mupdf-sys msbuild.rs: patch anchor not found: {old[:60]!r}")
+        s = s.replace(old, new)
+    rs.write_text(s, encoding="utf8", newline="")
+    print(f"patched mupdf-sys copy: {dest}")
 
 
 def glyph_offsets_backport() -> None:

@@ -286,7 +286,7 @@ You need Rust stable (see `rust-toolchain.toml`), Python 3, and libclang for the
 ```powershell
 git clone https://github.com/t21dev/kitab
 cd kitab
-python tools/patch_gpui.py       # once: makes vendor/gpui-0.2.2, the patched GPUI the workspace builds against
+python tools/patch_gpui.py       # once: makes vendor/gpui-0.2.2, the patched GPUI the workspace builds against (and vendor/mupdf-sys-0.8.0, xim-ctext)
 cargo run -p kitab -- tests\fixtures\pdf\01-text-outline.pdf
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings

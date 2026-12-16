@@ -44,3 +44,6 @@ gpui = { path = "vendor/gpui-0.2.2" }
 # The X11 input decoder with its fix for repeated preedit text (zed#66087);
 # made by tools/patch_gpui.py like the gpui copy.
 xim-ctext = { path = "vendor/xim-ctext-0.3.0" }
+# mupdf-sys with Windows on Arm (ARM64) support backported from mupdf-rs#277;
+# made by tools/patch_gpui.py too. x64 builds as before.
+mupdf-sys = { path = "vendor/mupdf-sys-0.8.0" }

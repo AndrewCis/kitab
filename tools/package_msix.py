@@ -62,7 +62,26 @@ def msix_version(v: str) -> str:
     return ".".join(map(str, nums)) + ".0"
 
 
+def pe_arch(path: pathlib.Path) -> str:
+    """x64 or arm64, from a Windows binary's PE header."""
+    data = path.read_bytes()[:4096]
+    at = int.from_bytes(data[0x3C:0x40], "little")
+    if data[:2] != b"MZ" or data[at : at + 4] != b"PE\0\0":
+        sys.exit(f"{path.name} isn't a Windows binary")
+    machine = int.from_bytes(data[at + 4 : at + 6], "little")
+    names = {0x8664: "x64", 0xAA64: "arm64"}
+    if machine not in names:
+        sys.exit(f"{path.name} is built for machine {machine:#06x}, not x64 or ARM64")
+    return names[machine]
+
+
 def arch() -> str:
+    """The package's architecture: the one kitab.exe was built for, so an
+    x64 Python running emulated on Windows on Arm can't mislabel an ARM64
+    build. Before a build, the machine's own."""
+    exe = REL / "kitab.exe"
+    if exe.is_file():
+        return pe_arch(exe)
     return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
 
 
@@ -213,6 +232,10 @@ def main() -> int:
     if layout.exists():
         shutil.rmtree(layout)
     layout.mkdir(parents=True)
+    # Every binary in the package has to be built for its architecture.
+    for f in ["kitab.exe", "kitab_shell.dll", "kitab-cli.exe"]:
+        if pe_arch(REL / f) != arch():
+            sys.exit(f"{f} is built for {pe_arch(REL / f)}, kitab.exe for {arch()}")
     for f in ["kitab.exe", "kitab_shell.dll"]:
         shutil.copy2(REL / f, layout / f)
     # The kitab command: bin\kitab.exe, which terminals reach through the

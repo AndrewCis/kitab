@@ -73,8 +73,8 @@ jobs:
       matrix:
         # Windows x64 (Windows on Arm runs it too), macOS Apple silicon and
         # Intel, Linux x86_64 and aarch64 (Ubuntu 22.04: the oldest glibc
-        # GitHub still offers). Not windows-11-arm yet: mupdf-sys 0.8 only
-        # builds MuPDF for x86 and x64 with MSVC.
+        # GitHub still offers). Windows on Arm's own build is msstore-arm64
+        # below, for the Store only until it has proved itself.
         os: [windows-latest, macos-latest, macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
@@ -226,6 +226,68 @@ jobs:
 
   # Every build uploaded: SHA-256 sums beside the downloads and at the end
   # of the notes, then publish.
+  # The Microsoft Store package for Windows on Arm (ARM64), uploaded in
+  # Partner Center beside the x64 one. A job of its own that may fail: nothing
+  # waits on it, so it never holds up or changes the GitHub downloads, the x64
+  # Store package, Homebrew, Scoop or the website. MuPDF builds for ARM64
+  # through the mupdf-sys copy tools/patch_gpui.py makes (mupdf-rs#277).
+  msstore-arm64:
+    needs: create-release
+    if: always() && (needs.create-release.result == 'success' || needs.create-release.result == 'skipped')
+    runs-on: windows-11-arm
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          architecture: arm64
+      - uses: dtolnay/rust-toolchain@stable
+      # bindgen needs libclang. Installed only if the runner hasn't got it.
+      - name: LLVM and an ARM64 Python
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) {
+            $msi = "$env:RUNNER_TEMP\llvm.msi"
+            Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.8/LLVM-23.1.8-woa64.msi" -OutFile $msi
+            Start-Process msiexec.exe -Wait -ArgumentList "/i `"$msi`" /qn"
+          }
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          rustc -vV | Select-String host
+          python -c "import platform, sys; m = platform.machine(); print(m); sys.exit(m != 'ARM64')"
+      - name: Patched gpui and mupdf-sys
+        run: python tools/patch_gpui.py
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: release-arm64
+      - name: Version
+        id: v
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)-dev" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build
+        run: python tools/build_release.py
+      - name: No Visual C++ runtime needed
+        run: python tools/check_imports.py target/release/kitab.exe target/release/kitab_shell.dll target/release/kitab-cli.exe
+      - name: Package
+        run: python tools/package.py ${{ steps.v.outputs.version }}
+      # package_msix.py takes the architecture from kitab.exe and stops if a
+      # binary in the package is built for another one.
+      - name: Store package
+        run: |
+          python -m pip install --quiet pillow
+          python tools/package_msix.py ${{ steps.v.outputs.version }}
+      - name: Store package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: kitab-msstore-arm64
+          path: dist/*_arm64.msix
+          if-no-files-found: error
+
   publish:
     needs: [create-release, build, flatpak]
     # Publish what was built even if one system's build failed; its file is
