@@ -71,7 +71,13 @@ impl Reader {
         if let Some(text) = work.markdown
             && self.md.is_some()
         {
-            let mut editor = Editor::new(text, cx);
+            // A data or text file keeps its own editor (JSON, CSV, ...), not
+            // the Markdown one with a preview beside it.
+            let lang = self.md.as_ref().and_then(|m| m.edit.as_ref()?.lang);
+            let mut editor = match lang {
+                Some(lang) => Editor::for_code(text, lang, cx),
+                None => Editor::new(text, cx),
+            };
             editor.buf.dirty = true;
             if let Some(md) = self.md.as_mut() {
                 md.edit = Some(editor);

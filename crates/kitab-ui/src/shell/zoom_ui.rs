@@ -27,6 +27,9 @@ const PRESETS: [u32; 7] = [50, 75, 100, 125, 150, 200, 400];
 pub(super) struct ZoomSheet {
     reader: Entity<Reader>,
     field: Entity<TextField>,
+    /// Go to line in a text file's editor (Ctrl+G there), with its number
+    /// of lines, instead of a zoom.
+    lines: Option<usize>,
     serial: u64,
     _sub: Subscription,
 }
@@ -48,7 +51,38 @@ pub(crate) fn parse_percent(text: &str) -> Result<f32, String> {
     Ok(p / 100.0)
 }
 
+/// The typed line (from 1), or why not (empty: nothing typed yet).
+pub(crate) fn parse_line(text: &str, lines: usize) -> Result<usize, String> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Err(String::new());
+    }
+    match t.parse::<usize>() {
+        Ok(n) if (1..=lines).contains(&n) => Ok(n),
+        _ => Err(format!("A line from 1 to {lines}.")),
+    }
+}
+
 impl Workspace {
+    /// Go to line (Ctrl+G in the editor, its right-click menu): the dialog
+    /// for the active tab, with the caret's line typed in.
+    pub(super) fn open_go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(reader) = self.active_reader().cloned() else {
+            return;
+        };
+        let Some((lines, now)) = reader.read(cx).editor_lines() else {
+            return;
+        };
+        self.open_sheet(
+            reader,
+            now.to_string(),
+            "Line number",
+            Some(lines),
+            window,
+            cx,
+        );
+    }
+
     /// Open the dialog for the active tab, with its zoom now typed in.
     pub(super) fn open_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(reader) = self.active_reader().cloned() else {
@@ -69,10 +103,22 @@ impl Workspace {
             return;
         }
         let now = r.zoom_percent().to_string();
+        self.open_sheet(reader, now, "Zoom in %", None, window, cx);
+    }
+
+    fn open_sheet(
+        &mut self,
+        reader: Entity<Reader>,
+        now: String,
+        hint: &str,
+        lines: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.menu = None;
         self.menu_closing = None;
         let field = cx.new(|cx| {
-            let mut f = TextField::new(&now, false, "Zoom in %", cx);
+            let mut f = TextField::new(&now, false, hint, cx);
             f.select_all(cx);
             f
         });
@@ -90,6 +136,7 @@ impl Workspace {
         self.zoom_sheet = Some(ZoomSheet {
             reader,
             field,
+            lines,
             serial: self.zoom_serial,
             _sub: sub,
         });
@@ -123,6 +170,14 @@ impl Workspace {
         let Some(sheet) = self.zoom_sheet.as_ref() else {
             return;
         };
+        if let Some(lines) = sheet.lines {
+            if let Ok(line) = parse_line(&sheet.field.read(cx).text(), lines) {
+                let reader = sheet.reader.clone();
+                self.close_zoom(window, cx);
+                reader.update(cx, |r, cx| r.editor_go_to_line(line, window, cx));
+            }
+            return;
+        }
         if let Ok(factor) = parse_percent(&sheet.field.read(cx).text()) {
             self.zoom_to(factor, window, cx);
         }
@@ -130,7 +185,12 @@ impl Workspace {
 
     pub(super) fn zoom_view(&mut self, st: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.zoom_sheet.as_ref()?;
-        let typed = parse_percent(&s.field.read(cx).text());
+        let text = s.field.read(cx).text();
+        let lines = s.lines;
+        let typed = match lines {
+            Some(n) => parse_line(&text, n).map(|_| ()),
+            None => parse_percent(&text).map(|_| ()),
+        };
         let note = typed.as_ref().err().cloned().unwrap_or_default();
         let bad = !note.is_empty();
         let ready = typed.is_ok();
@@ -164,15 +224,22 @@ impl Workspace {
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
-                    .child("Custom zoom"),
+                    .child(if lines.is_some() {
+                        "Go to line"
+                    } else {
+                        "Custom zoom"
+                    }),
             )
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.muted))
-                    .child(format!(
-                        "Type a zoom from {MIN_PERCENT:.0} % to {MAX_PERCENT:.0} %, or pick one. 100 % is the page's actual size."
-                    )),
+                    .child(match lines {
+                        Some(n) => format!("Type a line from 1 to {n}."),
+                        None => format!(
+                            "Type a zoom from {MIN_PERCENT:.0} % to {MAX_PERCENT:.0} %, or pick one. 100 % is the page's actual size."
+                        ),
+                    }),
             )
             .child(
                 div()
@@ -194,14 +261,16 @@ impl Workspace {
                             })
                             .child(s.field.clone()),
                     )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(st.c(|c| c.muted))
-                            .child("%"),
-                    ),
+                    .when(lines.is_none(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(st.c(|c| c.muted))
+                                .child("%"),
+                        )
+                    }),
             )
-            .child(segmented(presets, st))
+            .when(lines.is_none(), |d| d.child(segmented(presets, st)))
             .when(bad, |d| {
                 d.child(
                     div()
@@ -221,7 +290,12 @@ impl Workspace {
                         ),
                     )
                     .child(
-                        dialog_button(st, "zoom-ok", "Zoom", true)
+                        dialog_button(
+                            st,
+                            "zoom-ok",
+                            if lines.is_some() { "Go" } else { "Zoom" },
+                            true,
+                        )
                             .when(!ready, |b| b.opacity(0.45))
                             .on_click(cx.listener(|ws, _, window, cx| ws.apply_zoom(window, cx))),
                     ),
@@ -240,7 +314,17 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_percent;
+    use super::{parse_line, parse_percent};
+
+    #[test]
+    fn reads_a_line_number() {
+        assert_eq!(parse_line(" 12 ", 40), Ok(12));
+        assert_eq!(parse_line("1", 1), Ok(1));
+        assert_eq!(parse_line("", 40), Err(String::new()));
+        for t in ["0", "41", "x", "-3", "2.5"] {
+            assert_eq!(parse_line(t, 40), Err("A line from 1 to 40.".into()), "{t}");
+        }
+    }
 
     #[test]
     fn reads_a_percentage() {

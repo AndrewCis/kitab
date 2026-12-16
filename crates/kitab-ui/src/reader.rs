@@ -11,7 +11,10 @@ mod tiles;
 pub(crate) mod tint;
 pub(crate) use dock::note_toggle as note_dock_toggle;
 pub(crate) use dock::set_menu_open;
+mod code_menu;
+mod code_tools;
 mod editor;
+pub use code_menu::EditorMenuState;
 mod find;
 mod folding;
 mod footnote;
@@ -213,6 +216,8 @@ pub enum ReaderEvent {
     SignaturePlaced(Option<(u32, [f32; 4])>),
     /// Something went wrong that the reader should hear about (a toast).
     Message(String),
+    /// Ctrl+G in the editor: the workspace's Go to line dialog.
+    GoToLine,
     /// Something to know, not an error (a toast that goes by).
     Note(String),
     /// Asked to go on with the end of the document in view: the workspace
@@ -2381,6 +2386,12 @@ impl Reader {
 
     /// Start typing a page number (Ctrl+G, or a click on the number).
     pub fn edit_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // In the editor (a text or data file, or Markdown being edited):
+        // Go to line.
+        if self.md.as_ref().is_some_and(|m| m.edit.is_some()) {
+            cx.emit(ReaderEvent::GoToLine);
+            return;
+        }
         if self.status != Status::Open || self.md.is_some() {
             return;
         }

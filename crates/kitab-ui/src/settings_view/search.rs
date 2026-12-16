@@ -68,6 +68,11 @@ const INDEX: &[(Section, &str, &str)] = &[
         "sidebar hover peek slide auto hide autohide overlay pointer edge reveal",
     ),
     (
+        Section::RightClick,
+        "Right-click menu",
+        "context menu right click page menu items hide show customize remove json csv log env editor",
+    ),
+    (
         Section::Appearance,
         "Menu bar",
         "menubar file edit view go tools help classic alt menus",

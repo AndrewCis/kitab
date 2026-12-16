@@ -39,6 +39,32 @@ impl Workspace {
         })
     }
 
+    /// The chapter after the open comic, when it is one of a series.
+    pub(super) fn next_chapter(&self, cx: &gpui::App) -> Option<PathBuf> {
+        if !self.has_chapters(cx) {
+            return None;
+        }
+        let now = self.active_reader()?.read(cx).path.clone();
+        let list = &self.chapters.list;
+        let at = list.iter().position(|(p, _)| *p == now)?;
+        list.get(at + 1).map(|(p, _)| p.clone())
+    }
+
+    /// The sidebar open on the Chapters pane.
+    pub(super) fn show_chapters(&mut self, cx: &mut Context<Self>) {
+        self.side_pane = SidePane::Chapters;
+        let st = crate::style::Style::get(cx);
+        let shown = if st.minimal && st.minimal_hides.sidebar {
+            self.focus_sidebar
+        } else {
+            self.sidebar && !self.sidebar_closing
+        };
+        if !shown {
+            self.toggle_sidebar(cx);
+        }
+        cx.notify();
+    }
+
     /// The pane to show: Chapters falls back to Contents where there are
     /// none.
     pub(super) fn shown_pane(&self, cx: &gpui::App) -> SidePane {
@@ -165,9 +191,10 @@ impl Workspace {
                             .text_color(st.c(|c| c.text))
                     })
                     .when(!on, |d| {
-                        d.on_click(cx.listener(move |ws, _, window, cx| {
-                            ws.open_in_place(&reader, open.clone(), window, cx);
-                        }))
+                        d.cursor_pointer()
+                            .on_click(cx.listener(move |ws, _, window, cx| {
+                                ws.open_in_place(&reader, open.clone(), window, cx);
+                            }))
                     })
                     .child(
                         svg()

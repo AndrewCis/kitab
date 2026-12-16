@@ -1001,6 +1001,9 @@ pub struct Settings {
     pub lookup: bool,
     /// The sites listed (`lookup::Site` ids), in any order.
     pub lookup_sites: Vec<String>,
+    /// The page menu's items turned off (`menu_prefs::ENTRIES` ids). Empty:
+    /// everything shows, and so does any item a later release adds.
+    pub page_menu_hidden: Vec<String>,
     /// Wikipedia and Wiktionary show in a card inside Kitab (Kitab asks the
     /// wiki itself) instead of the browser. Off until turned on.
     pub lookup_in_kitab: bool,
@@ -1188,6 +1191,7 @@ impl Default for Settings {
             link_preview: true,
             lookup: true,
             lookup_sites: crate::lookup::default_sites(),
+            page_menu_hidden: Vec::new(),
             lookup_in_kitab: false,
             lookup_lang: String::new(),
             md_text: 100,
@@ -1311,6 +1315,7 @@ struct File {
     link_preview: bool,
     lookup: bool,
     lookup_sites: Vec<String>,
+    page_menu_hidden: Vec<String>,
     lookup_in_kitab: bool,
     lookup_lang: String,
     /// Percent.
@@ -1480,6 +1485,7 @@ impl From<Settings> for File {
             link_preview: s.link_preview,
             lookup: s.lookup,
             lookup_sites: s.lookup_sites,
+            page_menu_hidden: s.page_menu_hidden,
             lookup_in_kitab: s.lookup_in_kitab,
             lookup_lang: s.lookup_lang,
             md_text_size: s.md_text,
@@ -1599,6 +1605,11 @@ impl Settings {
                 .lookup_sites
                 .into_iter()
                 .filter(|id| crate::lookup::Site::from_id(id).is_some())
+                .collect(),
+            page_menu_hidden: f
+                .page_menu_hidden
+                .into_iter()
+                .filter(|id| crate::menu_prefs::known(id))
                 .collect(),
             lookup_in_kitab: f.lookup_in_kitab,
             lookup_lang: if crate::lookup::LANGUAGES
@@ -1783,6 +1794,7 @@ mod tests {
             link_preview: false,
             lookup: false,
             lookup_sites: vec!["bing".into(), "deepl".into()],
+            page_menu_hidden: vec!["merge".into(), "tools".into()],
             lookup_in_kitab: true,
             lookup_lang: "ja".into(),
             md_text: 175,
@@ -1825,6 +1837,16 @@ mod tests {
             }),
         };
         assert_eq!(Settings::from_json(&s.to_json()), Ok(s));
+    }
+
+    #[test]
+    fn the_page_menu_shows_everything_until_items_are_turned_off() {
+        assert!(Settings::default().page_menu_hidden.is_empty());
+        let s = Settings::from_json(r#"{"md_face": "serif"}"#).expect("parses");
+        assert!(s.page_menu_hidden.is_empty(), "a file from before it");
+        // Ids this Kitab doesn't know are dropped.
+        let s = Settings::from_json(r#"{"page_menu_hidden": ["merge", "gone"]}"#).expect("parses");
+        assert_eq!(s.page_menu_hidden, ["merge"]);
     }
 
     #[test]

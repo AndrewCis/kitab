@@ -35,8 +35,8 @@ const LINE_H: f32 = 22.0;
 /// sideways scroll bar's height and a little air.
 const REVEAL_MARGIN: f32 = BAR + 6.0;
 const GUTTER: f32 = 52.0;
-/// A place in the text: line and column, both from 1.
-type LineCol = (usize, usize);
+/// Where JSON stops being valid, and why.
+type JsonProblem = (usize, usize, &'static str);
 /// JSON's fold ranges, shared between frames.
 type FoldList = Rc<Vec<Fold>>;
 /// The lines that show while something is folded.
@@ -89,7 +89,10 @@ pub(super) struct Editor {
     /// Bumped when a fold opens or closes.
     fold_version: u64,
     /// Where JSON stops being valid, worked out once per edit.
-    json_check: RefCell<Option<(u64, Option<LineCol>)>>,
+    json_check: RefCell<Option<(u64, Option<JsonProblem>)>>,
+    /// A log keeps its newest line in view as it grows (its menu's Follow
+    /// the end).
+    pub follow: bool,
     /// Focus the editor when it next draws (it opened with the file).
     pub want_focus: Cell<bool>,
     /// Lines in the text at the last edit: when it changes, folds (kept
@@ -163,6 +166,7 @@ impl Editor {
             rows_cache: RefCell::new(None),
             fold_version: 0,
             json_check: RefCell::new(None),
+            follow: false,
             want_focus: Cell::new(false),
             line_total: 0,
             mini_cache: RefCell::new(None),
@@ -326,6 +330,18 @@ impl Editor {
         }
     }
 
+    /// The caret after the last line and that line in view, scrolled by
+    /// the list as it next lays out (it may have just grown: a log
+    /// followed).
+    pub(super) fn follow_end(&mut self) {
+        let end = self.buf.text().len();
+        self.buf.click(end, false);
+        let last = self.buf.line_count().saturating_sub(1);
+        self.show_line(last);
+        self.scroll
+            .scroll_to_item(self.row_of_line(last), ScrollStrategy::Bottom);
+    }
+
     /// Show `line` at the top (the editor just opened there).
     pub(super) fn scroll_to_line(&self, line: usize) {
         self.scroll
@@ -408,8 +424,9 @@ impl Editor {
         self.show_line(to);
     }
 
-    /// Where JSON stops being valid (line, column), for the toolbar.
-    fn json_error(&self) -> Option<(usize, usize)> {
+    /// Where JSON stops being valid (line, column) and why, for the
+    /// toolbar and the menu's Go to the error.
+    pub(super) fn json_error(&self) -> Option<JsonProblem> {
         if self.lang != Some(Lang::Json) {
             return None;
         }
@@ -418,7 +435,7 @@ impl Editor {
         {
             return err;
         }
-        let err = kitab_md::code::json_error(self.buf.text());
+        let err = kitab_md::code::json_problem(self.buf.text());
         *self.json_check.borrow_mut() = Some((self.generation, err));
         err
     }
@@ -985,18 +1002,6 @@ impl Reader {
         edit.lang.is_some() || edit.area.get().is_some_and(|a| a.contains(&p))
     }
 
-    /// What the editor's menu needs to know: (has a selection, can fold,
-    /// a text file from a book).
-    pub fn editor_menu_state(&self) -> (bool, bool, bool) {
-        let md = self.md.as_ref();
-        let edit = md.and_then(|m| m.edit.as_ref());
-        (
-            edit.is_some_and(|e| e.buf.has_selection()),
-            edit.is_some_and(|e| e.can_fold()),
-            md.is_some_and(|m| m.from_book),
-        )
-    }
-
     /// The editor's Copy (its menu): the selected text.
     pub fn editor_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.md.as_mut().and_then(|m| m.edit.as_mut()) else {
@@ -1561,6 +1566,9 @@ impl Reader {
         let folds = edit.folds();
         let gutter = edit.gutter();
         let json = edit.lang == Some(Lang::Json);
+        // Where the JSON breaks: that line is tinted and the spot underlined.
+        let bad = edit.json_error();
+        let bad_color = st.c(|c| c.bad);
         range
             .map(|row| {
                 let ix = edit.line_at_row(row);
@@ -1628,6 +1636,26 @@ impl Reader {
                             .h(px(1.0))
                             .bg(st.c(|c| c.accent))
                     });
+                let on_bad = bad.is_some_and(|(l, _, _)| l == ix + 1);
+                let squiggle = bad.filter(|_| on_bad).map(|(_, col, _)| {
+                    let at = text
+                        .char_indices()
+                        .nth(col.saturating_sub(1))
+                        .map_or(text.len(), |(b, _)| b);
+                    let end = at
+                        + text[at..]
+                            .find(|c: char| c.is_whitespace() || ",:{}[]".contains(c))
+                            .map_or(text.len() - at, |n| n.max(1));
+                    let (x0, x1) = (x_of(at), x_of(end));
+                    div()
+                        .absolute()
+                        .bottom(px(2.0))
+                        .left(px(PAD + x0))
+                        .w(px((x1 - x0).max(8.0)))
+                        .h(px(2.0))
+                        .rounded_full()
+                        .bg(bad_color)
+                });
                 // A closed fold: "…" after its first line; a click opens it.
                 let ellipsis = folded.then(|| {
                     let this = this.clone();
@@ -1691,6 +1719,7 @@ impl Reader {
                     .when(ix == caret_line && focused, |d| {
                         d.bg(st.c(|c| c.hover).opacity(0.6))
                     })
+                    .when(on_bad, |d| d.bg(bad_color.opacity(0.12)))
                     // The line number stays put while the text scrolls sideways.
                     .child(
                         div()
@@ -1707,7 +1736,9 @@ impl Reader {
                                     .justify_end()
                                     .pr(px(if json { 4.0 } else { 10.0 }))
                                     .text_size(px(12.0))
-                                    .text_color(if ix == caret_line {
+                                    .text_color(if on_bad {
+                                        bad_color
+                                    } else if ix == caret_line {
                                         st.c(|c| c.muted)
                                     } else {
                                         st.c(|c| c.ring)
@@ -1741,6 +1772,7 @@ impl Reader {
                             )
                             .children(ellipsis)
                             .children(marked)
+                            .children(squiggle)
                             .children(caret),
                     )
                     .into_any_element()
@@ -1916,13 +1948,13 @@ impl Reader {
             )
             // JSON that won't parse: where, so it can be put right (saving
             // still works).
-            .children(json_error.map(|(l, c)| {
+            .children(json_error.map(|(l, c, why)| {
                 div()
                     .id("editor-json-error")
                     .text_size(px(12.5))
-                    .text_color(st.c(|c| c.warn))
+                    .text_color(st.c(|c| c.bad))
                     .tip("Kitab still saves it as written")
-                    .child(format!("Not valid JSON at Ln {l}, Col {c}"))
+                    .child(format!("Not valid JSON at Ln {l}, Col {c}: {why}"))
             }))
             .children(note.map(|n| {
                 div()

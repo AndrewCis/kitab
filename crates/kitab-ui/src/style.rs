@@ -97,6 +97,8 @@ pub struct Style {
     pub lookup: bool,
     /// Shared, so copying the style (every page, every frame) doesn't copy it.
     pub lookup_sites: std::sync::Arc<Vec<String>>,
+    /// Settings › Right-click menu: the page menu's items turned off.
+    pub page_menu_hidden: std::sync::Arc<Vec<String>>,
     pub lookup_in_kitab: bool,
     pub lookup_lang: String,
     /// Markdown text size in percent (Settings › Reading).
@@ -278,6 +280,7 @@ impl Style {
             link_preview: s.link_preview,
             lookup: s.lookup,
             lookup_sites: std::sync::Arc::new(s.lookup_sites.clone()),
+            page_menu_hidden: std::sync::Arc::new(s.page_menu_hidden.clone()),
             lookup_in_kitab: s.lookup_in_kitab,
             lookup_lang: s.lookup_lang.clone(),
             md_text: s.md_text,
@@ -416,6 +419,7 @@ impl Style {
             link_preview: self.link_preview,
             lookup: self.lookup,
             lookup_sites: (*self.lookup_sites).clone(),
+            page_menu_hidden: (*self.page_menu_hidden).clone(),
             lookup_in_kitab: self.lookup_in_kitab,
             lookup_lang: self.lookup_lang.clone(),
             md_text: self.md_text,

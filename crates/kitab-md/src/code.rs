@@ -483,19 +483,31 @@ pub fn json_folds(text: &str) -> Vec<Fold> {
 /// Where JSON stops being valid, as (line, column), both 1-based; `None`
 /// when it parses. Only for the status line: Kitab never refuses to save.
 pub fn json_error(text: &str) -> Option<(usize, usize)> {
+    json_problem(text).map(|(line, col, _)| (line, col))
+}
+
+/// Where JSON stops being valid and why, in a few plain words ("a comma is
+/// missing"); `None` when it parses. One pass, like `json_error`.
+pub fn json_problem(text: &str) -> Option<(usize, usize, &'static str)> {
     let mut p = JsonCheck {
         b: text.as_bytes(),
         i: 0,
         depth: 0,
+        why: "",
     };
     p.ws();
     let ok = p.value() && {
         p.ws();
-        p.i == p.b.len()
+        p.i == p.b.len() || p.fail("extra text after the end")
     };
     if ok {
         return None;
     }
+    let why = if p.why.is_empty() {
+        "not valid here"
+    } else {
+        p.why
+    };
     let at = p.i.min(text.len());
     let before = &text.as_bytes()[..at];
     let line = before.iter().filter(|c| **c == b'\n').count() + 1;
@@ -507,7 +519,7 @@ pub fn json_error(text: &str) -> Option<(usize, usize)> {
         .chars()
         .count()
         + 1;
-    Some((line, col))
+    Some((line, col, why))
 }
 
 /// A strict JSON reader that only says where it fails (JSONC comments and
@@ -516,9 +528,30 @@ struct JsonCheck<'a> {
     b: &'a [u8],
     i: usize,
     depth: usize,
+    /// Why it failed, from the first (innermost) place that said so.
+    why: &'static str,
 }
 
 impl JsonCheck<'_> {
+    /// Note why, keeping the innermost reason; always false.
+    fn fail(&mut self, why: &'static str) -> bool {
+        if self.why.is_empty() {
+            self.why = why;
+        }
+        false
+    }
+
+    /// Why a value can't start here.
+    fn no_value(&mut self) -> bool {
+        let why = match self.b.get(self.i) {
+            None => "the file ends too soon",
+            Some(b'\'') => "use double quotes, not single",
+            Some(b',') => "an extra comma",
+            Some(c) if c.is_ascii_alphabetic() => "text needs double quotes",
+            Some(_) => "a value is missing",
+        };
+        self.fail(why)
+    }
     fn ws(&mut self) {
         loop {
             while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
@@ -554,7 +587,7 @@ impl JsonCheck<'_> {
     fn value(&mut self) -> bool {
         // Deep nesting can't overflow the stack.
         if self.depth > 512 {
-            return false;
+            return self.fail("nested too deeply");
         }
         match self.b.get(self.i) {
             Some(b'{') => self.container(b'}', true),
@@ -564,7 +597,7 @@ impl JsonCheck<'_> {
             Some(b'f') => self.word(b"false"),
             Some(b'n') => self.word(b"null"),
             Some(b'-' | b'0'..=b'9') => self.number(),
-            _ => false,
+            _ => self.no_value(),
         }
     }
 
@@ -578,12 +611,19 @@ impl JsonCheck<'_> {
         }
         loop {
             if object {
+                match self.b.get(self.i) {
+                    Some(b'"') => {}
+                    None => return self.fail("the file ends too soon"),
+                    Some(b'\'') => return self.fail("use double quotes, not single"),
+                    Some(b',') => return self.fail("an extra comma"),
+                    Some(_) => return self.fail("a name needs double quotes"),
+                }
                 if !self.string() {
                     return false;
                 }
                 self.ws();
                 if !self.eat(b':') {
-                    return false;
+                    return self.fail("a colon is missing after the name");
                 }
                 self.ws();
             }
@@ -603,7 +643,15 @@ impl JsonCheck<'_> {
                 self.depth -= 1;
                 return true;
             }
-            return false;
+            return match self.b.get(self.i) {
+                None if close == b'}' => self.fail("a closing } is missing"),
+                None => self.fail("a closing ] is missing"),
+                Some(b'"' | b'{' | b'[' | b'-' | b'0'..=b'9' | b't' | b'f' | b'n') => {
+                    self.fail("a comma is missing")
+                }
+                Some(b'}' | b']') => self.fail("the brackets don\u{2019}t match"),
+                Some(_) => self.fail("not valid here"),
+            };
         }
     }
 
@@ -618,11 +666,11 @@ impl JsonCheck<'_> {
                     return true;
                 }
                 b'\\' => self.i += 2,
-                b'\n' => return false,
+                b'\n' => return self.fail("a closing \" is missing"),
                 _ => self.i += 1,
             }
         }
-        false
+        self.fail("a closing \" is missing")
     }
 
     fn word(&mut self, w: &[u8]) -> bool {
@@ -630,7 +678,7 @@ impl JsonCheck<'_> {
             self.i += w.len();
             true
         } else {
-            false
+            self.fail("text needs double quotes")
         }
     }
 
@@ -645,7 +693,7 @@ impl JsonCheck<'_> {
         {
             self.i += 1;
         }
-        self.i > start && self.b[self.i - 1].is_ascii_digit()
+        (self.i > start && self.b[self.i - 1].is_ascii_digit()) || self.fail("not a number")
     }
 }
 
@@ -963,6 +1011,22 @@ mod tests {
         assert_eq!(json_error("{\n  \"a\": 1\n  \"b\": 2\n}"), Some((3, 3)));
         assert_eq!(json_error("[1, 2"), Some((1, 6)));
         assert!(json_error("").is_some());
+        let why = |t: &str| json_problem(t).map(|(_, _, w)| w);
+        assert_eq!(
+            why("{\n  \"a\": 1\n  \"b\": 2\n}"),
+            Some("a comma is missing")
+        );
+        assert_eq!(why("{\"a\": 1, , \"b\": 2}"), Some("an extra comma"));
+        assert_eq!(why("[1, , 2]"), Some("an extra comma"));
+        assert_eq!(why("{\"a: 1}"), Some("a closing \" is missing"));
+        assert_eq!(why("{a: 1}"), Some("a name needs double quotes"));
+        assert_eq!(why("{'a': 1}"), Some("use double quotes, not single"));
+        assert_eq!(why("{\"a\" 1}"), Some("a colon is missing after the name"));
+        assert_eq!(why("{\"a\": yes}"), Some("text needs double quotes"));
+        assert_eq!(why("[1, 2"), Some("a closing ] is missing"));
+        assert_eq!(why("{\"a\": [1}"), Some("the brackets don\u{2019}t match"));
+        assert_eq!(why("{} x"), Some("extra text after the end"));
+        assert_eq!(why(""), Some("the file ends too soon"));
         let deep = "[".repeat(100_000);
         assert!(
             json_error(&deep).is_some(),

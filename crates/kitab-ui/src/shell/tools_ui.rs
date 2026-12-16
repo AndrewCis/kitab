@@ -1267,51 +1267,66 @@ impl Workspace {
             reader.clone(),
             reader.clone(),
         );
-        let mut items = vec![
-            MenuItem::new(
-                "Page tools…",
-                self.on_ws(cx, |ws, window, cx| ws.open_page_tools(window, cx)),
-            )
-            .icon("pages")
-            .disabled(!is_pdf),
-            MenuItem::new(
-                "Save pages as a new PDF…",
-                self.on_ws(cx, move |ws, window, cx| {
-                    ws.open_extract(r1.clone(), window, cx)
-                }),
-            )
-            .icon("file")
-            .key("Ctrl+Shift+E")
-            .disabled(!is_pdf),
+        // The PDF-only tools are left out for other files: they could
+        // never be used there.
+        let mut items = Vec::new();
+        if is_pdf {
+            items.extend([
+                MenuItem::new(
+                    "Page tools…",
+                    self.on_ws(cx, |ws, window, cx| ws.open_page_tools(window, cx)),
+                )
+                .icon("pages")
+                .pref("page-tools"),
+                MenuItem::new(
+                    "Save pages as a new PDF…",
+                    self.on_ws(cx, move |ws, window, cx| {
+                        ws.open_extract(r1.clone(), window, cx)
+                    }),
+                )
+                .icon("file")
+                .key("Ctrl+Shift+E")
+                .pref("extract"),
+            ]);
+        }
+        items.push(
             MenuItem::new(
                 crate::i18n::tr("Export as Markdown…"),
                 self.on_ws(cx, move |ws, _, cx| {
                     ws.export_document(r4.clone(), crate::ExportKind::Markdown, cx)
                 }),
             )
-            .icon("file"),
-            MenuItem::new(crate::i18n::tr("Export as images…"), {
-                let r = reader.clone();
-                self.on_ws(cx, move |ws, window, cx| {
-                    ws.open_export_images(r.clone(), window, cx)
+            .icon("file")
+            .pref("export-md"),
+        );
+        if is_pdf {
+            items.extend([
+                MenuItem::new(crate::i18n::tr("Export as images…"), {
+                    let r = reader.clone();
+                    self.on_ws(cx, move |ws, window, cx| {
+                        ws.open_export_images(r.clone(), window, cx)
+                    })
                 })
-            })
-            .icon("image")
-            .disabled(!is_pdf),
-            MenuItem::new(
-                "Merge with other PDFs…",
-                self.on_ws(cx, move |ws, window, cx| {
-                    ws.merge_with(r2.clone(), window, cx)
-                }),
-            )
-            .icon("copy")
-            .disabled(!is_pdf),
+                .icon("image")
+                .pref("export-images"),
+                MenuItem::new(
+                    "Merge with other PDFs…",
+                    self.on_ws(cx, move |ws, window, cx| {
+                        ws.merge_with(r2.clone(), window, cx)
+                    }),
+                )
+                .icon("copy")
+                .pref("merge"),
+            ]);
+        }
+        items.push(
             MenuItem::new(
                 "Make a PDF from pictures…",
                 self.on_ws(cx, |ws, window, cx| ws.images_to_pdf(window, cx)),
             )
-            .icon("file"),
-        ];
+            .icon("file")
+            .pref("pictures-pdf"),
+        );
         items.push(MenuItem::Separator);
         if side {
             items.push(
@@ -1320,7 +1335,8 @@ impl Workspace {
                     self.on_ws(cx, |ws, _, cx| ws.close_split(cx)),
                 )
                 .icon("sidebar")
-                .key("Ctrl+\\"),
+                .key("Ctrl+\\")
+                .pref("side"),
             );
         } else {
             items.push(
@@ -1329,7 +1345,8 @@ impl Workspace {
                     self.on_ws(cx, move |ws, _, cx| ws.split_with(r3.clone(), cx)),
                 )
                 .icon("sidebar")
-                .disabled(self.active_reader() == Some(reader)),
+                .disabled(self.active_reader() == Some(reader))
+                .pref("side"),
             );
         }
         items

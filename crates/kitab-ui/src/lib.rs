@@ -19,6 +19,7 @@ pub mod keys_edit;
 pub mod library;
 pub mod lookup;
 pub mod menu;
+pub mod menu_prefs;
 pub mod motion;
 pub mod palette;
 pub mod reader;

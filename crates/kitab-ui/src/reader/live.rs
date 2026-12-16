@@ -118,6 +118,10 @@ impl Reader {
                             .filter(|e| e.lang.is_some() && !e.buf.dirty)
                         {
                             e.reload(text);
+                            // Following a log: its newest line in view.
+                            if e.follow {
+                                e.follow_end();
+                            }
                         }
                         r.show_parsed(doc, lines, cx);
                     }

@@ -63,6 +63,9 @@ pub enum MenuItem {
         /// Drawn at the row's end, the row made taller for it: a preview
         /// (Settings › File types › Icon style's icons).
         trail: Option<RowBuilder>,
+        /// Its switch in Settings › Appearance › Right-click menu
+        /// (`menu_prefs::ENTRIES`), for rows that can be turned off.
+        pref: Option<&'static str>,
     },
     Separator,
     /// A small heading over a group.
@@ -85,7 +88,16 @@ impl MenuItem {
             disabled: false,
             run: Rc::new(run),
             trail: None,
+            pref: None,
         }
+    }
+
+    /// The row's switch in Settings › Appearance › Right-click menu.
+    pub fn pref(mut self, id: &'static str) -> Self {
+        if let Self::Row { pref, .. } = &mut self {
+            *pref = Some(id);
+        }
+        self
     }
 
     pub fn trail(mut self, build: impl Fn(&Style, &mut App) -> AnyElement + 'static) -> Self {
@@ -192,32 +204,11 @@ pub fn tool_row(
             .bg(st.c(|c| c.hover))
             .shadow(st.well());
         for (i, t) in group.into_iter().enumerate() {
-            let run = t.run.clone();
-            let fg = if t.disabled {
-                st.c(|c| c.ring)
-            } else if t.on {
-                st.c(|c| c.accent)
-            } else {
-                st.c(|c| c.muted)
-            };
-            well = well.child(
-                div()
-                    .id(SharedString::from(format!("{key}-{g}-{i}")))
-                    .size(px(28.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .when(t.on, |d| d.bg(st.c(|c| c.raised)).shadow(st.elev()))
-                    .when(!t.disabled && !t.on, |d| {
-                        d.hover(|d| d.bg(st.c(|c| c.raised)))
-                    })
-                    .when(!t.disabled, |d| {
-                        d.on_click(move |_, window, cx| run(window, cx))
-                    })
-                    .tip(t.tip)
-                    .child(svg().path(icon(t.icon)).size(px(16.0)).text_color(fg)),
-            );
+            well = well.child(tool_button(
+                SharedString::from(format!("{key}-{g}-{i}")),
+                t,
+                st,
+            ));
         }
         row = row.child(well);
         if Some(g) == label_after
@@ -235,6 +226,81 @@ pub fn tool_row(
         }
     }
     row.into_any_element()
+}
+
+/// One of a tool row's buttons: an icon, lit when on.
+fn tool_button(id: SharedString, t: Tool, st: &Style) -> gpui::Stateful<gpui::Div> {
+    let run = t.run.clone();
+    let fg = if t.disabled {
+        st.c(|c| c.ring)
+    } else if t.on {
+        st.c(|c| c.accent)
+    } else {
+        st.c(|c| c.muted)
+    };
+    div()
+        .id(id)
+        .size(px(28.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .when(!t.disabled, |d| d.cursor_pointer())
+        .when(t.on, |d| d.bg(st.c(|c| c.raised)).shadow(st.elev()))
+        .when(!t.disabled && !t.on, |d| {
+            d.hover(|d| d.bg(st.c(|c| c.raised)))
+        })
+        .when(!t.disabled, |d| {
+            d.on_click(move |_, window, cx| run(window, cx))
+        })
+        .tip(t.tip)
+        .child(svg().path(icon(t.icon)).size(px(16.0)).text_color(fg))
+}
+
+/// A size stepper: − on the left, the value in the middle, + on the right,
+/// in one well as wide as the menu.
+pub fn stepper(
+    key: &'static str,
+    minus: Tool,
+    plus: Tool,
+    value: SharedString,
+    st: &Style,
+) -> AnyElement {
+    div()
+        .px(px(6.0))
+        .py(px(4.0))
+        .flex()
+        .child(
+            div()
+                .p(px(2.0))
+                .flex_1()
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .rounded(st.px(|m| m.control_radius))
+                .bg(st.c(|c| c.hover))
+                .shadow(st.well())
+                .child(tool_button(
+                    SharedString::from(format!("{key}-minus")),
+                    minus,
+                    st,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .justify_center()
+                        .text_size(px(12.5))
+                        .text_color(st.c(|c| c.text))
+                        .child(value),
+                )
+                .child(tool_button(
+                    SharedString::from(format!("{key}-plus")),
+                    plus,
+                    st,
+                )),
+        )
+        .into_any_element()
 }
 
 /// An open menu: where, what, and a serial so each opening animates afresh.
@@ -332,6 +398,7 @@ pub fn panel(
                 disabled,
                 run,
                 trail,
+                ..
             } => {
                 let run = run.clone();
                 let trail = trail.as_ref().map(|b| b(st, cx));

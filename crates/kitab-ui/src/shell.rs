@@ -22,6 +22,7 @@ use gpui::{
     WindowControlArea, anchored, deferred, div, point, prelude::FluentBuilder, px, svg,
 };
 use kitab_core::{OutlineItem, ZoomMode};
+use kitab_md::code::Lang;
 use kitab_theme::{Accent, AccentPreset, Theme};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1008,6 +1009,7 @@ impl Workspace {
                         this.save_picture(reader.clone(), *page, *index, cx)
                     }
                     ReaderEvent::Message(text) => this.toast(text.clone(), true, None, cx),
+                    ReaderEvent::GoToLine => this.open_go_to_line(window, cx),
                     ReaderEvent::Note(text) => this.toast(text.clone(), false, None, cx),
                     ReaderEvent::Password => this.open_password(window, cx),
                     ReaderEvent::SignaturePlaced(spot) => this.signature_placed(*spot, cx),
@@ -2493,6 +2495,7 @@ impl Workspace {
         let reader = reader.clone();
         let row = div()
             .id(("toc", ix))
+            .cursor_pointer()
             .relative()
             .on_mouse_down(
                 MouseButton::Right,
@@ -2534,6 +2537,7 @@ impl Workspace {
                 // Entries under it: a chevron that folds them away.
                 div()
                     .id(("toc-fold", ix))
+                    .cursor_pointer()
                     .size(px(16.0))
                     .ml(px(-3.0))
                     .mr(px(-3.0))
@@ -2643,6 +2647,7 @@ impl Workspace {
             let reader = reader.clone();
             div()
                 .id(id)
+                .cursor_pointer()
                 .px(px(8.0))
                 .h(px(24.0))
                 .flex()
@@ -2719,6 +2724,7 @@ impl Workspace {
                     // Shows when the row is pointed at, like Delete.
                     let edit = div()
                         .id(("mark-edit", ix))
+                        .cursor_pointer()
                         .size(px(22.0))
                         .flex_none()
                         .flex()
@@ -2745,6 +2751,7 @@ impl Workspace {
                     let revert = changed.then(|| {
                         div()
                             .id(("mark-revert", ix))
+                            .cursor_pointer()
                             .text_size(px(11.5))
                             .text_color(st.c(|c| c.accent))
                             .hover(|d| d.underline())
@@ -2771,6 +2778,7 @@ impl Workspace {
                 let r = reader.clone();
                 div()
                     .id(("mark-more", ix))
+                    .cursor_pointer()
                     .text_size(px(11.5))
                     .text_color(st.c(|c| c.accent))
                     .hover(|d| d.underline())
@@ -2786,6 +2794,7 @@ impl Workspace {
                     Some(
                         div()
                             .id(("mark-del", ix))
+                            .cursor_pointer()
                             .size(px(22.0))
                             .flex_none()
                             .flex()
@@ -2815,6 +2824,7 @@ impl Workspace {
                     Some(
                         div()
                             .id(("mark-del", ix))
+                            .cursor_pointer()
                             .size(px(22.0))
                             .flex_none()
                             .flex()
@@ -2851,6 +2861,7 @@ impl Workspace {
             col = col.child(
                 div()
                     .id(("mark-row", ix))
+                    .cursor_pointer()
                     .group("mark-row")
                     .flex()
                     .items_start()
@@ -6147,6 +6158,7 @@ impl Workspace {
             })
             .key(key)
             .checked(mode == m)
+            .pref("zoom")
         };
         // With text selected, the menu is about the selection: copy, find
         // and mark it. Zoom, pages and the file stay in the plain menu.
@@ -6155,9 +6167,26 @@ impl Workspace {
             Vec::new()
         } else {
             // The toolbar row stays at the top (DESIGN.md § Menus).
-            let mut first = vec![tool_row, MenuItem::Separator];
+            let shows = |id| crate::menu_prefs::shows(&Style::get(cx).page_menu_hidden, id);
+            let mut first = if shows("tools") {
+                vec![tool_row, MenuItem::Separator]
+            } else {
+                Vec::new()
+            };
             if let Some(t) = target {
-                first.extend(self.media_items(&reader, t, cx));
+                use crate::reader::MenuTarget;
+                // Pictures have a switch for each row; the rest one for all.
+                let id = match &t {
+                    MenuTarget::Diagram { .. } => Some("diagram"),
+                    MenuTarget::Image(_) => Some("image"),
+                    MenuTarget::Link { .. } => Some("link"),
+                    MenuTarget::Picture { .. } => None,
+                };
+                let media = self.media_items(&reader, t, cx);
+                first.extend(match id {
+                    Some(id) => crate::menu_prefs::tag(media, id),
+                    None => media,
+                });
             }
             first
         };
@@ -6171,7 +6200,8 @@ impl Workspace {
                     self.on_ws(cx, |ws, window, cx| ws.open_zoom(window, cx)),
                 )
                 .key("Ctrl+Shift+Y")
-                .checked(matches!(mode, ZoomMode::Custom(_))),
+                .checked(matches!(mode, ZoomMode::Custom(_)))
+                .pref("zoom"),
                 MenuItem::Separator,
             ]);
             if reader.read(cx).can_spread() {
@@ -6183,6 +6213,7 @@ impl Workspace {
                     })
                     .key(key)
                     .checked(now == s)
+                    .pref("spread")
                 };
                 items.extend([
                     spread("Single page", "Ctrl+6", crate::reader::Spread::Single),
@@ -6198,7 +6229,8 @@ impl Workspace {
                 }
             })
             .icon("hash")
-            .key("Ctrl+G")]);
+            .key("Ctrl+G")
+            .pref("go-to-page")]);
         }
         if !selecting {
             items.extend([{
@@ -6220,6 +6252,7 @@ impl Workspace {
                 .icon("bookmark")
                 .key("Ctrl+D")
                 .disabled(!reader.read(cx).can_bookmark())
+                .pref("bookmark")
             }]);
             // A note pinned where the page was right-clicked (where markup
             // is on and the file can take it).
@@ -6231,7 +6264,8 @@ impl Workspace {
                             reader.update(cx, |r, cx| r.add_note_at(at, window, cx))
                         }
                     })
-                    .icon("note"),
+                    .icon("note")
+                    .pref("note-here"),
                 );
             }
             items.push(MenuItem::Separator);
@@ -6244,7 +6278,8 @@ impl Workspace {
                         move |_, cx: &mut App| reader.update(cx, |r, cx| r.read_aloud_at(at, cx))
                     })
                     .icon("speaker")
-                    .key("Ctrl+Shift+U"),
+                    .key("Ctrl+Shift+U")
+                    .pref("read-aloud"),
                 ),
                 Some(paused) => {
                     items.push(
@@ -6262,14 +6297,16 @@ impl Workspace {
                             },
                         )
                         .icon(if paused { "play" } else { "pause" })
-                        .key("Ctrl+Shift+U"),
+                        .key("Ctrl+Shift+U")
+                        .pref("read-aloud"),
                     );
                     items.push(
                         MenuItem::new("Stop reading", {
                             let reader = reader.clone();
                             move |_, cx: &mut App| reader.update(cx, |r, cx| r.stop_read_aloud(cx))
                         })
-                        .icon("stop"),
+                        .icon("stop")
+                        .pref("read-aloud"),
                     );
                 }
             }
@@ -6283,7 +6320,8 @@ impl Workspace {
                 })
                 .icon("copy")
                 .key("Ctrl+C")
-                .disabled(!may_copy),
+                .disabled(!may_copy)
+                .pref("copy"),
             );
             items.push(
                 MenuItem::new(
@@ -6298,7 +6336,8 @@ impl Workspace {
                     },
                 )
                 .icon("copy")
-                .disabled(!may_copy),
+                .disabled(!may_copy)
+                .pref("copy-cited"),
             );
             // Headings, lists and bold or italic words, from the fonts. A
             // Markdown document's selection is its text already.
@@ -6311,7 +6350,8 @@ impl Workspace {
                         }
                     })
                     .icon("markdown")
-                    .disabled(!may_copy),
+                    .disabled(!may_copy)
+                    .pref("copy-markdown"),
                 );
             }
             items.push(
@@ -6322,7 +6362,8 @@ impl Workspace {
                     }
                 })
                 .icon("search")
-                .key("Ctrl+F"),
+                .key("Ctrl+F")
+                .pref("find"),
             );
             if reader.read(cx).can_read_aloud() {
                 items.push(
@@ -6330,7 +6371,8 @@ impl Workspace {
                         let reader = reader.clone();
                         move |_, cx: &mut App| reader.update(cx, |r, cx| r.read_selection_aloud(cx))
                     })
-                    .icon("speaker"),
+                    .icon("speaker")
+                    .pref("read-selection"),
                 );
             }
             // Text markup from the selection (when markup is on here).
@@ -6344,7 +6386,8 @@ impl Workspace {
                         let reader = reader.clone();
                         move |_, cx: &mut App| reader.update(cx, |r, cx| r.mark_selection(kind, cx))
                     })
-                    .icon(icon_name);
+                    .icon(icon_name)
+                    .pref("markup");
                     items.push(match key {
                         Some(k) => item.key(k),
                         None => item,
@@ -6357,7 +6400,8 @@ impl Workspace {
                             reader.update(cx, |r, cx| r.add_note_at(at, window, cx))
                         }
                     })
-                    .icon("note"),
+                    .icon("note")
+                    .pref("note-selection"),
                 );
             }
             // Look up: each site turned on in Settings opens in the browser
@@ -6391,10 +6435,24 @@ impl Workspace {
                     );
                 }
             }
-            self.open_menu(at, false, 300.0, items, window, cx);
+            self.open_page_menu(at, items, window, cx);
             return;
         }
         if md {
+            {
+                let editing = reader.read(cx).editor_lines().is_some();
+                items.push(
+                    MenuItem::new(if editing { "Done editing" } else { "Edit" }, {
+                        let reader = reader.clone();
+                        move |window: &mut Window, cx: &mut App| {
+                            reader.update(cx, |r, cx| r.toggle_edit(window, cx))
+                        }
+                    })
+                    .icon("edit")
+                    .key("Ctrl+E")
+                    .pref("edit"),
+                );
+            }
             items.push(
                 MenuItem::new("Print…", {
                     let reader = reader.clone();
@@ -6403,7 +6461,8 @@ impl Workspace {
                     self.on_ws(cx, move |ws, window, cx| ws.open_print(window, cx))
                 })
                 .icon("print")
-                .key("Ctrl+P"),
+                .key("Ctrl+P")
+                .pref("print-md"),
             );
             items.push(
                 MenuItem::new("Save as PDF…", {
@@ -6412,13 +6471,14 @@ impl Workspace {
                         ws.save_markdown_pdf(reader.clone(), cx)
                     })
                 })
-                .icon("download"),
+                .icon("download")
+                .pref("print-md"),
             );
             items.push(MenuItem::Separator);
             items.push(self.doc_info_item(&reader, cx));
             items.push(file_item_copy(&path));
             items.push(file_item_reveal(&path));
-            self.open_menu(at, false, 300.0, items, window, cx);
+            self.open_page_menu(at, items, window, cx);
             return;
         }
         items.extend([
@@ -6427,13 +6487,15 @@ impl Workspace {
                 move |_, cx: &mut App| reader.update(cx, |r, cx| r.copy_page_text(page, cx))
             })
             .icon("text")
-            .disabled(!has_doc),
+            .disabled(!has_doc)
+            .pref("page-text"),
             MenuItem::new(format!("Copy page {} as image", page + 1), {
                 let reader = reader.clone();
                 move |_, cx: &mut App| reader.update(cx, |r, cx| r.copy_page_image(page, cx))
             })
             .icon("image")
-            .disabled(!has_doc),
+            .disabled(!has_doc)
+            .pref("page-image"),
             MenuItem::Separator,
             MenuItem::new("Save page as…", {
                 let reader = reader.clone();
@@ -6442,7 +6504,8 @@ impl Workspace {
                 })
             })
             .icon("file")
-            .disabled(!has_doc),
+            .disabled(!has_doc)
+            .pref("save-page"),
             MenuItem::new("Save page as image…", {
                 let reader = reader.clone();
                 self.on_ws(cx, move |ws, _, cx| {
@@ -6450,13 +6513,94 @@ impl Workspace {
                 })
             })
             .icon("image")
-            .disabled(!has_doc),
+            .disabled(!has_doc)
+            .pref("save-page-image"),
         ]);
+        // A .txt reading as a book: edit it as text.
+        if reader.read(cx).is_text_book() {
+            items.extend([
+                MenuItem::Separator,
+                MenuItem::new("Edit", {
+                    let reader = reader.clone();
+                    move |window: &mut Window, cx: &mut App| {
+                        reader.update(cx, |r, cx| r.toggle_edit(window, cx))
+                    }
+                })
+                .icon("edit")
+                .key("Ctrl+E")
+                .pref("edit"),
+            ]);
+        }
+        if let Some(next) = self.next_chapter(cx) {
+            items.extend([
+                MenuItem::Separator,
+                MenuItem::new("Next chapter", {
+                    let reader = reader.clone();
+                    self.on_ws(cx, move |ws, window, cx| {
+                        ws.open_in_place(&reader, next.clone(), window, cx)
+                    })
+                })
+                .icon("skip-forward")
+                .pref("next-chapter"),
+            ]);
+        }
+        if self.has_chapters(cx) {
+            items.push(
+                MenuItem::new("Chapters", self.on_ws(cx, |ws, _, cx| ws.show_chapters(cx)))
+                    .icon("outline")
+                    .pref("chapters"),
+            );
+        }
         items.extend(self.pdf_tool_items(&reader, cx));
+        if reader.read(cx).is_pdf() {
+            items.extend([
+                MenuItem::new(
+                    "Sign…",
+                    self.on_ws(cx, |ws, window, cx| ws.open_sign(window, cx)),
+                )
+                .icon("shield")
+                .pref("sign"),
+                MenuItem::new(
+                    "Password…",
+                    self.on_ws(cx, |ws, window, cx| ws.open_password(window, cx)),
+                )
+                .icon("lock")
+                .pref("password"),
+            ]);
+        }
         items.push(MenuItem::Separator);
         items.push(self.doc_info_item(&reader, cx));
         items.push(file_item_copy(&path));
         items.push(file_item_reveal(&path));
+        self.open_page_menu(at, items, window, cx);
+    }
+
+    /// The page menu, opened: "Customize this menu…" last, then the items
+    /// turned off in Settings › Right-click menu taken out.
+    fn open_page_menu(
+        &mut self,
+        at: Point<Pixels>,
+        mut items: Vec<MenuItem>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        items.push(MenuItem::Separator);
+        items.push(
+            MenuItem::new(
+                "Customize this menu…",
+                self.on_ws(cx, |ws, window, cx| {
+                    let section = crate::settings_view::Section::RightClick;
+                    ws.open_settings_at(section, window, cx);
+                }),
+            )
+            .icon("settings")
+            .pref("customize"),
+        );
+        let hidden = Style::get(cx).page_menu_hidden.clone();
+        let items = crate::menu_prefs::prune(items, &hidden);
+        if items.is_empty() {
+            return;
+        }
         self.open_menu(at, false, 300.0, items, window, cx);
     }
 
@@ -6472,6 +6616,7 @@ impl Workspace {
         )
         .icon("info")
         .disabled(!open)
+        .pref("doc-info")
     }
 
     /// Hide the dock, or show it again (Ctrl+., its arrow, its handle).
@@ -6496,7 +6641,8 @@ impl Workspace {
     ) {
         let r = reader.read(cx);
         let path = r.path.clone();
-        let (selected, can_fold, from_book) = r.editor_menu_state();
+        let m = r.editor_menu_state();
+        let selected = m.selected;
         let on = |f: fn(&mut Reader, &mut Window, &mut Context<Reader>)| {
             let reader = reader.clone();
             move |window: &mut Window, cx: &mut App| reader.update(cx, |r, cx| f(r, window, cx))
@@ -6523,8 +6669,125 @@ impl Workspace {
             MenuItem::new("Select all", on(|r, w, cx| r.select_all(w, cx)))
                 .icon("select-all")
                 .key("Ctrl+A"),
+            MenuItem::Separator,
+            MenuItem::new("Find…", on(|r, w, cx| r.open_find(w, cx)))
+                .icon("search")
+                .key("Ctrl+F")
+                .pref("ed-find"),
+            MenuItem::new(
+                "Go to line…",
+                self.on_ws(cx, |ws, window, cx| ws.open_go_to_line(window, cx)),
+            )
+            .icon("hash")
+            .key("Ctrl+G")
+            .pref("go-to-line"),
         ];
-        if can_fold {
+        // What this kind of file has of its own.
+        let mut own: Vec<MenuItem> = Vec::new();
+        match m.lang {
+            Some(Lang::Json) => {
+                own.extend([
+                    MenuItem::new("Format JSON", on(|r, _, cx| r.editor_json_layout(true, cx)))
+                        .icon("braces")
+                        .disabled(m.json_error)
+                        .pref("json-format"),
+                    MenuItem::new(
+                        "Minify JSON",
+                        on(|r, _, cx| r.editor_json_layout(false, cx)),
+                    )
+                    .icon("minus")
+                    .disabled(m.json_error)
+                    .pref("json-format"),
+                    MenuItem::new(
+                        "Copy path to here",
+                        on(|r, _, cx| r.editor_copy_json_path(cx)),
+                    )
+                    .icon("copy")
+                    .pref("json-path"),
+                ]);
+                if m.json_error {
+                    own.push(
+                        MenuItem::new(
+                            "Go to the error",
+                            on(|r, w, cx| r.editor_go_to_json_error(w, cx)),
+                        )
+                        .icon("alert")
+                        .pref("json-error"),
+                    );
+                }
+            }
+            Some(Lang::Csv | Lang::Tsv) => {
+                let sep = m.separator().unwrap_or(',');
+                own.push(
+                    MenuItem::new("Copy as Markdown table", {
+                        let reader = reader.clone();
+                        move |_: &mut Window, cx: &mut App| {
+                            reader.update(cx, |r, cx| r.editor_copy_table(sep, cx))
+                        }
+                    })
+                    .icon("copy")
+                    .pref("csv-table"),
+                );
+            }
+            Some(Lang::Log) if m.is_subtitles() => own.push(
+                MenuItem::new(
+                    "Copy text without timings",
+                    on(|r, _, cx| r.editor_copy_subtitle_text(cx)),
+                )
+                .icon("copy")
+                .pref("subtitle-text"),
+            ),
+            Some(Lang::Log) => own.extend([
+                MenuItem::new("Follow the end", on(|r, _, cx| r.editor_follow(cx)))
+                    .icon("arrow-down")
+                    .checked(m.follow)
+                    .pref("log-follow"),
+                MenuItem::new(
+                    "Next error",
+                    on(|r, w, cx| r.editor_next_problem(false, w, cx)),
+                )
+                .icon("alert")
+                .pref("log-next"),
+                MenuItem::new(
+                    "Next error or warning",
+                    on(|r, w, cx| r.editor_next_problem(true, w, cx)),
+                )
+                .icon("alert")
+                .pref("log-next"),
+            ]),
+            _ => {}
+        }
+        if m.lang == Some(Lang::Env) {
+            own.push(
+                MenuItem::new("Copy keys only", on(|r, _, cx| r.editor_copy_env_keys(cx)))
+                    .icon("copy")
+                    .pref("env-keys"),
+            );
+        }
+        if let Some(mark) = m.comment_mark() {
+            own.push(
+                MenuItem::new(
+                    if selected {
+                        "Comment or uncomment lines"
+                    } else {
+                        "Comment or uncomment line"
+                    },
+                    {
+                        let reader = reader.clone();
+                        move |_: &mut Window, cx: &mut App| {
+                            reader.update(cx, |r, cx| r.editor_toggle_comment(mark, cx))
+                        }
+                    },
+                )
+                .icon("hash")
+                .pref("comment"),
+            );
+        }
+        if !own.is_empty() {
+            items.push(MenuItem::Separator);
+            items.extend(own);
+        }
+        if m.can_fold {
             items.push(MenuItem::Separator);
             items.push(
                 MenuItem::new("Fold all", on(|r, _, cx| r.editor_fold_all(true, cx)))
@@ -6541,17 +6804,47 @@ impl Workspace {
                 .icon("save")
                 .key("Ctrl+S"),
         );
-        if from_book {
+        if m.from_book {
             items.push(
                 MenuItem::new("Back to book", on(|r, w, cx| r.editor_back_to_book(w, cx)))
                     .icon("book")
                     .key("Ctrl+E"),
             );
+        } else if m.lang.is_none() {
+            // The Markdown editor: back to the page as it reads.
+            items.push(
+                MenuItem::new("Done editing", on(|r, w, cx| r.toggle_edit(w, cx)))
+                    .icon("book")
+                    .key("Ctrl+E")
+                    .pref("edit"),
+            );
+        }
+        if m.lang.is_some() {
+            items.push(
+                MenuItem::new("Reload from disk", on(|r, _, cx| r.editor_reload(cx)))
+                    .icon("refresh")
+                    .disabled(m.dirty)
+                    .pref("reload"),
+            );
+            let open = path.clone();
+            items.push(
+                MenuItem::new(
+                    if m.separator().is_some() {
+                        "Open in spreadsheet app"
+                    } else {
+                        "Open with default app"
+                    },
+                    move |_: &mut Window, cx: &mut App| cx.open_with_system(&open),
+                )
+                .icon("external")
+                .pref("open-default"),
+            );
         }
         items.push(MenuItem::Separator);
+        items.push(self.doc_info_item(&reader, cx));
         items.push(file_item_copy(&path));
         items.push(file_item_reveal(&path));
-        self.open_menu(at, false, 260.0, items, window, cx);
+        self.open_page_menu(at, items, window, cx);
     }
 
     /// Markdown's typography panel from the dock: the typeface (System,
@@ -6609,7 +6902,7 @@ impl Workspace {
                 .px(px(6.0))
                 .py(px(4.0))
                 .flex()
-                .child(crate::settings_view::segmented(choices, st))
+                .child(crate::settings_view::segmented_fill(choices, st))
                 .into_any_element()
         }));
         let size = {
@@ -6622,14 +6915,11 @@ impl Workspace {
                         reader.update(cx, |r, cx| r.zoom_step(up, cx))
                     }
                 };
-                menu::tool_row(
+                menu::stepper(
                     "type-size",
-                    vec![vec![
-                        Tool::new("minus", "Smaller text (Ctrl+-)", go(false)),
-                        Tool::new("plus", "Bigger text (Ctrl+=)", go(true)),
-                    ]],
-                    Some(0),
-                    Some(format!("{percent} %").into()),
+                    Tool::new("minus", "Smaller text (Ctrl+-)", go(false)),
+                    Tool::new("plus", "Bigger text (Ctrl+=)", go(true)),
+                    format!("{percent} %").into(),
                     st,
                 )
             }))
@@ -6994,14 +7284,11 @@ impl Workspace {
                     });
                 }
             };
-            menu::tool_row(
+            menu::stepper(
                 "text-size",
-                vec![vec![
-                    Tool::new("minus", "Smaller text", go(false)),
-                    Tool::new("plus", "Bigger text", go(true)),
-                ]],
-                Some(0),
-                Some(format!("{:.0} px", st.text_size).into()),
+                Tool::new("minus", "Smaller text", go(false)),
+                Tool::new("plus", "Bigger text", go(true)),
+                format!("{:.0} px", st.text_size).into(),
                 st,
             )
         }));
@@ -8067,14 +8354,16 @@ impl Workspace {
                         reader.update(cx, |r, cx| r.open_picture(page, index, window, cx))
                     }
                 })
-                .icon("expand"),
+                .icon("expand")
+                .pref("picture-view"),
                 MenuItem::new("Copy picture", {
                     let reader = reader.clone();
                     move |_, cx: &mut App| {
                         reader.update(cx, |r, cx| r.copy_picture(page, index, cx))
                     }
                 })
-                .icon("copy"),
+                .icon("copy")
+                .pref("picture-copy"),
                 MenuItem::new("Save picture as…", {
                     let reader = reader.clone();
                     move |_: &mut Window, cx: &mut App| {
@@ -8083,7 +8372,8 @@ impl Workspace {
                         });
                     }
                 })
-                .icon("download"),
+                .icon("download")
+                .pref("picture-save"),
                 MenuItem::Separator,
             ],
             MenuTarget::Image(path) => vec![
@@ -8185,6 +8475,7 @@ fn file_item_copy(path: &Path) -> MenuItem {
         copy_path(&path, cx)
     })
     .icon("copy")
+    .pref("copy-path")
 }
 
 fn file_item_reveal(path: &Path) -> MenuItem {
@@ -8198,6 +8489,7 @@ fn file_item_reveal(path: &Path) -> MenuItem {
         move |_, cx: &mut App| reveal_in_folder(path.clone(), cx),
     )
     .icon("folder-open")
+    .pref("reveal")
 }
 
 /// The tab's icon for a file's format (PDF, Markdown, books, comics, text, XPS).

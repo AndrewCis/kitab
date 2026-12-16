@@ -16,6 +16,7 @@ use gpui::{
 };
 use kitab_theme::{Accent, AccentPreset, Appearance, Density, Theme, hue_swatch};
 
+mod right_click;
 mod search;
 mod shortcuts_ui;
 mod system;
@@ -45,6 +46,7 @@ pub enum Section {
     #[default]
     Appearance,
     Reading,
+    RightClick,
     Home,
     Library,
     FileTypes,
@@ -55,9 +57,10 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 9] = [
+    const ALL: [Section; 10] = [
         Section::Appearance,
         Section::Reading,
+        Section::RightClick,
         Section::Home,
         Section::Library,
         Section::FileTypes,
@@ -76,6 +79,7 @@ impl Section {
         match self {
             Section::Appearance => "Appearance",
             Section::Reading => "Reading",
+            Section::RightClick => "Right-click menu",
             Section::Home => "Home",
             Section::Library => "Library",
             Section::FileTypes => "File types",
@@ -90,6 +94,7 @@ impl Section {
         match self {
             Section::Appearance => "sun",
             Section::Reading => "book",
+            Section::RightClick => "menu",
             Section::Home => "home",
             Section::Library => "folder-open",
             Section::FileTypes => "file",
@@ -319,6 +324,7 @@ pub fn panel(
             appearance(&ws, st, themes, theme_problems, hex, toolbar_sel, window)
         }
         Section::Reading => reading(&ws, st, hex, window),
+        Section::RightClick => right_click::section(&ws, st),
         Section::Home => home_section(&ws, st),
         Section::Library => system::library(&ws, sys, st),
         Section::FileTypes => system::file_types(&ws, sys, st),
@@ -2162,9 +2168,20 @@ fn ided(id: &'static str, control: AnyElement) -> AnyElement {
 /// at the same position (Book's own, say) need a parent with its own id:
 /// without one they share click and focus state, and only the first works.
 pub(crate) fn segmented(choices: Vec<(SharedString, bool, Click)>, st: &Style) -> AnyElement {
+    segmented_row(choices, false, st)
+}
+
+/// The same row, stretched across its parent, choices sharing the width
+/// (a menu's typeface row).
+pub(crate) fn segmented_fill(choices: Vec<(SharedString, bool, Click)>, st: &Style) -> AnyElement {
+    segmented_row(choices, true, st)
+}
+
+fn segmented_row(choices: Vec<(SharedString, bool, Click)>, fill: bool, st: &Style) -> AnyElement {
     let mut row = div()
         .flex()
-        .flex_none()
+        .when(fill, |d| d.flex_1())
+        .when(!fill, |d| d.flex_none())
         .p(px(2.0))
         .gap(px(2.0))
         .rounded(px(8.0))
@@ -2185,6 +2202,7 @@ pub(crate) fn segmented(choices: Vec<(SharedString, bool, Click)>, st: &Style) -
             .px(px(10.0))
             .flex()
             .items_center()
+            .when(fill, |d| d.flex_1().justify_center())
             .rounded(px(6.0))
             .text_size(px(12.5))
             .cursor_pointer()
