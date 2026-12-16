@@ -1033,7 +1033,7 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style, hex: &HexState, window: &Wind
         ))
         .child(group(
             "New documents open at",
-            Some("How a PDF, comic or XPS file is sized the first time you open it. One you\u{2019}ve read before comes back the way you left it."),
+            Some("How a PDF, comic or XPS file is sized the first time you open it. With Fit width, comics open whole, except webtoon strips. One you\u{2019}ve read before comes back the way you left it."),
             div()
                 .id("open-zoom")
                 .flex()

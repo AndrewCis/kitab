@@ -39,6 +39,8 @@ pub(super) struct ShelfState {
     /// The Series shelf's series by the chapter each card opens: its cover
     /// (the first chapter) and folder, for the card and its menu.
     pub series: std::collections::HashMap<PathBuf, super::series::Series>,
+    /// The same for the series Recent shows as one card each (GitHub #86).
+    pub recent_series: std::collections::HashMap<PathBuf, super::series::Series>,
     /// The library has a series: Home shows the Series chip. `None` until
     /// looked for (again after a scan finds new documents).
     pub has_series: Option<bool>,

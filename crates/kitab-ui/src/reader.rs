@@ -1274,7 +1274,11 @@ impl Reader {
                         | kitab_core::Format::Djvu
                 ) {
                     // Opened for the first time: sized as Settings › Reading says.
-                    self.zoom = Style::get(cx).open_zoom.mode();
+                    self.zoom = first_zoom(
+                        Style::get(cx).open_zoom,
+                        info.format,
+                        info.page_sizes.first().copied(),
+                    );
                 }
                 self.list.reset(info.page_count as usize);
                 self.doc = Some(doc);
@@ -1551,12 +1555,13 @@ impl Reader {
     }
 
     /// The wheel pushes on by `by` px with the end in view: whether the
-    /// push is now firm enough to go on (four notches of three lines, or as
+    /// push is now firm enough to go on (six notches of three lines, or as
     /// far on a touchpad). A pause starts it over. A push starts only with the pages
     /// at rest (`at_rest`), so a flick that reaches the end doesn't go on.
+    /// A comic shows how far the push has got (`end_pull_view`).
     fn push_past_end(&mut self, by: f32, at_rest: bool) -> bool {
-        const FIRM: f32 = 480.0;
-        const PAUSE: Duration = Duration::from_millis(400);
+        const FIRM: f32 = PUSH_FIRM;
+        const PAUSE: Duration = PUSH_PAUSE;
         let now = std::time::Instant::now();
         let (mut sum, last) = self.end_push;
         if last.is_none_or(|t| now.duration_since(t) > PAUSE) {
@@ -1573,6 +1578,83 @@ impl Reader {
         }
         self.end_push = (sum, Some(now));
         false
+    }
+
+    /// How far a push past the end of a comic has got, 0 to 1, while it
+    /// goes on: what `end_pull_view` shows. `None` for other files (a push
+    /// opens nothing there) and once the push has paused.
+    fn end_pull(&self, cx: &App) -> Option<f32> {
+        let (sum, last) = self.end_push;
+        let live = last.is_some_and(|t| t.elapsed() <= PUSH_PAUSE);
+        (live && sum > 0.0 && self.is_comic() && Style::get(cx).next_chapter)
+            .then(|| (sum / PUSH_FIRM).clamp(0.0, 1.0))
+    }
+
+    /// A pill over the foot of the pages while the wheel pushes past the end
+    /// of a comic, filling as the push goes on, so the next chapter doesn't
+    /// open unannounced (GitHub #85). It goes when the push pauses.
+    fn end_pull_view(&self, st: &Style, cx: &App) -> Option<AnyElement> {
+        let pull = self.end_pull(cx)?;
+        let bar = if self.status_bar_shown(st) {
+            info::BAR_H
+        } else {
+            0.0
+        };
+        let dock = st.shows_dock() && st.dock == crate::settings::DockAt::Bottom;
+        let bottom = bar + if dock { 92.0 } else { 24.0 };
+        Some(
+            div()
+                .absolute()
+                .bottom(px(bottom))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(260.0))
+                        .px(px(14.0))
+                        .py(px(9.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(7.0))
+                        .rounded(px(12.0))
+                        .bg(st.c(|c| c.raised))
+                        .shadow(st.float())
+                        .border_1()
+                        .border_color(st.c(|c| c.line))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .text_size(px(13.0))
+                                .text_color(st.c(|c| c.text))
+                                .child(
+                                    svg()
+                                        .path(icon("chevron-down"))
+                                        .size(px(14.0))
+                                        .text_color(st.c(|c| c.accent)),
+                                )
+                                .child(crate::i18n::tr("Keep scrolling for the next chapter")),
+                        )
+                        .child(
+                            div()
+                                .h(px(4.0))
+                                .w_full()
+                                .rounded_full()
+                                .bg(st.c(|c| c.hover))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative(pull))
+                                        .rounded_full()
+                                        .bg(st.c(|c| c.accent)),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Which side of its spread page `ix` is on: `Some(true)` on the left,
@@ -4250,6 +4332,18 @@ impl Reader {
                         {
                             cx.emit(ReaderEvent::PushedPastEnd);
                         }
+                        // The pull pill: drawn now, and gone once the push
+                        // has paused.
+                        if r.end_pull(cx).is_some() {
+                            cx.notify();
+                            cx.spawn(async move |r, cx| {
+                                cx.background_executor()
+                                    .timer(PUSH_PAUSE + Duration::from_millis(30))
+                                    .await;
+                                let _ = r.update(cx, |_, cx| cx.notify());
+                            })
+                            .detach();
+                        }
                         // A mouse wheel turns in notches: glide to where it
                         // scrolls instead of jumping there. A touchpad sends
                         // its own fine steps, which go to the list as they are.
@@ -4293,6 +4387,7 @@ impl Reader {
             .children(self.link_preview_view(&st, cx))
             .children(self.diagram_box_view(&st, window, cx))
             .children(self.back_hint_view(&st, cx))
+            .children(self.end_pull_view(&st, cx))
             .into_any_element()
     }
 }
@@ -4816,6 +4911,77 @@ mod wheel_tests {
         assert_eq!(track_notch_pages(40), 1);
         assert_eq!(track_notch_pages(199), 1);
         assert_eq!(track_notch_pages(600), 6);
+    }
+}
+
+/// How far the wheel pushes past the end before the next comic chapter
+/// opens (`push_past_end`), and the pause that starts the push over.
+const PUSH_FIRM: f32 = 720.0;
+const PUSH_PAUSE: Duration = Duration::from_millis(400);
+
+/// The zoom a document new to Kitab opens at. Settings › Reading's
+/// choice, except that a comic left at Fit width (the default) opens with
+/// its whole page in the window: a comic page as wide as the window is far
+/// taller than it, and its scans' sizes made it open at 200 % and more
+/// (GitHub #87). A webtoon's strips, much taller than wide, still fit the
+/// width.
+fn first_zoom(
+    open: crate::settings::OpenZoom,
+    format: kitab_core::Format,
+    first_page: Option<SizePt>,
+) -> ZoomMode {
+    let comic = matches!(
+        format,
+        kitab_core::Format::Cbz | kitab_core::Format::Cbr | kitab_core::Format::Cb7
+    );
+    let strip = first_page.is_some_and(|s| s.w > 0.0 && s.h > 2.0 * s.w);
+    if comic && !strip && open == crate::settings::OpenZoom::FitWidth {
+        ZoomMode::FitPage
+    } else {
+        open.mode()
+    }
+}
+
+#[cfg(test)]
+mod first_zoom_tests {
+    use super::{SizePt, ZoomMode, first_zoom};
+    use crate::settings::OpenZoom;
+    use kitab_core::Format;
+
+    #[test]
+    fn a_comic_opens_whole_unless_it_is_a_strip_or_asked_otherwise() {
+        let page = Some(SizePt { w: 600.0, h: 900.0 });
+        let strip = Some(SizePt {
+            w: 600.0,
+            h: 4000.0,
+        });
+        assert_eq!(
+            first_zoom(OpenZoom::FitWidth, Format::Cbz, page),
+            ZoomMode::FitPage
+        );
+        assert_eq!(
+            first_zoom(OpenZoom::FitWidth, Format::Cbr, page),
+            ZoomMode::FitPage
+        );
+        assert_eq!(
+            first_zoom(OpenZoom::FitWidth, Format::Cb7, None),
+            ZoomMode::FitPage
+        );
+        // A webtoon's strip still fits the width.
+        assert_eq!(
+            first_zoom(OpenZoom::FitWidth, Format::Cbz, strip),
+            ZoomMode::FitWidth
+        );
+        // A choice other than the default is kept.
+        assert_eq!(
+            first_zoom(OpenZoom::ActualSize, Format::Cbz, page),
+            ZoomMode::ActualSize
+        );
+        // Other files as before.
+        assert_eq!(
+            first_zoom(OpenZoom::FitWidth, Format::Pdf, page),
+            ZoomMode::FitWidth
+        );
     }
 }
 

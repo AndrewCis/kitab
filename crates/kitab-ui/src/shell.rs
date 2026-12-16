@@ -30,8 +30,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod arrange_ui;
+mod chapters_pane;
 mod combine;
 pub mod export_images;
+mod home_pick;
 mod home_ui;
 mod library_ui;
 mod lookup_card;
@@ -88,6 +90,8 @@ pub struct Workspace {
     next_book: Option<next_book::Offer>,
     /// The next chapter looked for at the end of a comic (`series.rs`).
     chapter_hunt: Option<next_book::Hunt>,
+    /// The open comic's series' chapters, for the sidebar.
+    chapters: chapters_pane::Chapters,
     /// Del pressed once on a book: pressed again, it goes to the trash (`trash_file.rs`).
     trash_armed: Option<trash_file::Armed>,
     /// The menu bar's menu that is open (see `menu_bar.rs`).
@@ -130,6 +134,8 @@ pub struct Workspace {
     welcome_pending: bool,
     /// Home's list, covers and scroll bar (home_ui.rs).
     home: home_ui::HomeView,
+    /// The cards picked on Home (GitHub #84).
+    home_pick: home_pick::Picked,
     /// Focus mode with the sidebar called back (Ctrl+B or the corner
     /// button); focus mode itself stays on.
     focus_sidebar: bool,
@@ -325,6 +331,8 @@ pub enum SidePane {
     Marks,
     Bookmarks,
     Signatures,
+    /// A comic's series' chapters (GitHub #86).
+    Chapters,
 }
 
 impl SidePane {
@@ -335,6 +343,7 @@ impl SidePane {
             SidePane::Marks => "Marks",
             SidePane::Bookmarks => "Bookmarks",
             SidePane::Signatures => "Signatures",
+            SidePane::Chapters => "Chapters",
         }
     }
 }
@@ -370,6 +379,7 @@ impl Workspace {
                 .map(|_| std::cell::Cell::new(std::time::Instant::now())),
             next_book: None,
             chapter_hunt: None,
+            chapters: Default::default(),
             trash_armed: None,
             bar_open: None,
             bar_bounds: Rc::default(),
@@ -377,6 +387,7 @@ impl Workspace {
             focus_check: false,
             focus_sidebar: false,
             home: home_ui::HomeView::new(),
+            home_pick: Default::default(),
             tab_ghost: None,
             tab_ghost_serial: 0,
             welcome_pending: false,
@@ -818,7 +829,23 @@ impl Workspace {
         self.refresh_shelves(cx);
         let library = self.library.clone();
         cx.spawn(async move |this, cx| {
-            let recent = cx.background_spawn(async move { library.recent(24) }).await;
+            // A series' chapters as one card (GitHub #86): where each is
+            // read up to comes from every document, so only with a comic
+            // among them.
+            let (recent, recent_series) = cx
+                .background_spawn(async move {
+                    let recent = library.recent(24);
+                    if recent.iter().any(|i| series::is_comic(&i.path)) {
+                        let all = library.shelf(
+                            crate::library::ShelfKind::All,
+                            crate::library::ShelfSort::Opened,
+                        );
+                        series::group_recent(recent, &all)
+                    } else {
+                        (recent, Default::default())
+                    }
+                })
+                .await;
             let paths: Vec<PathBuf> = recent.iter().map(|i| i.path.clone()).collect();
             let _ = this.update(cx, |ws, cx| {
                 // A comic opened that may start a series: look again, so
@@ -833,6 +860,7 @@ impl Workspace {
                     ws.refresh_shelves(cx);
                 }
                 ws.recent = recent;
+                ws.shelves.recent_series = recent_series;
                 cx.notify();
             });
             // Then look for the files on disk, as the other shelves do, so a
@@ -2266,6 +2294,14 @@ impl Workspace {
             let pane = self.signatures_pane(&reader, st, cx);
             return self.sidebar_frame(tabs_panel, Some(pane), st, cx);
         }
+        // A comic: its series' chapters, looked up once.
+        let path = reader.read(cx).path.clone();
+        self.look_up_chapters(&path, cx);
+        if self.side_pane == SidePane::Chapters && self.has_chapters(cx) {
+            let pane = self.chapters_pane(&reader, st, cx);
+            let pane = self.with_side_search(pane, st);
+            return self.sidebar_frame(tabs_panel, Some(pane), st, cx);
+        }
         // Contents: reused from the last frame while what it shows is the
         // same (the page it's on decides the ringed entry).
         let r = reader.read(cx);
@@ -3072,6 +3108,7 @@ impl Workspace {
             .active_reader()
             .and_then(|r| r.read(cx).signatures().map(|s| !s.is_empty()))
             .unwrap_or(false);
+        let chapters = self.has_chapters(cx);
         div()
             .id("sidebar")
             .w(px(self.sidebar_w))
@@ -3120,7 +3157,7 @@ impl Workspace {
             .when_some(contents, |d, col| {
                 // With tabs on top, the Contents header carries the hide
                 // button (with tabs in the sidebar it's in the sidebar's head).
-                let pane = self.side_pane;
+                let pane = self.shown_pane(cx);
                 let pane_tab = |p: SidePane, icon_name: &'static str, tip: &'static str| {
                     icon_button(icon_name, icon_name, pane == p, st)
                         .tip(tip)
@@ -3150,6 +3187,9 @@ impl Workspace {
                             .flex_none()
                             .gap(px(2.0))
                             .ml_auto()
+                            .when(chapters, |d| {
+                                d.child(pane_tab(SidePane::Chapters, "book", "Chapters"))
+                            })
                             .child(pane_tab(SidePane::Contents, "outline", "Contents"))
                             .child(pane_tab(
                                 SidePane::Marks,
@@ -3790,6 +3830,7 @@ impl Workspace {
         let path = item.path.clone();
         let menu_path = item.path.clone();
         let missing = item.missing;
+        let picked = self.is_picked(&item.path);
         crate::kbd::stop(div().id(("recent", i)), st)
             .cursor_pointer()
             .on_mouse_down(
@@ -3803,16 +3844,45 @@ impl Workspace {
             .gap(px(8.0))
             .w(px(st.cover_size.width()))
             .when(missing, |d| d.opacity(0.5))
-            .when(!missing, |d| {
-                d.on_click(
-                    cx.listener(move |ws, _, window, cx| ws.open_tab(path.clone(), window, cx)),
-                )
-            })
+            .on_click(cx.listener(move |ws, e: &gpui::ClickEvent, window, cx| {
+                if !ws.pick_click(&path, e, cx) && !missing {
+                    ws.open_tab(path.clone(), window, cx)
+                }
+            }))
             .on_hover(cx.listener(move |ws, over: &bool, _, cx| ws.card_hover(i, *over, cx)))
             .child(
                 div()
                     .relative()
                     .child(self.book_cover(i, &item, st.cover_size.width(), st, cx))
+                    // Picked (GitHub #84): ringed, with a tick.
+                    .when(picked, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .rounded(px(8.0))
+                                .border_2()
+                                .border_color(st.c(|c| c.accent)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom(px(8.0))
+                                .left(px(8.0))
+                                .size(px(22.0))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(st.c(|c| c.accent))
+                                .child(
+                                    svg()
+                                        .path(icon("check"))
+                                        .size(px(13.0))
+                                        .text_color(st.c(|c| c.bg)),
+                                ),
+                        )
+                    })
                     // A favourite wears a ribbon over the cover's top edge.
                     .when(item.favourite, |d| {
                         d.child(
@@ -3899,6 +3969,7 @@ impl Workspace {
         let menu_path = item.path.clone();
         let missing = item.missing;
         let percent = (item.progress * 100.0).round() as u32;
+        let picked = self.is_picked(&item.path);
         crate::kbd::stop(div().id(("recent-row", i)), st)
             .flex()
             .items_center()
@@ -3908,12 +3979,17 @@ impl Workspace {
             .rounded(px(10.0))
             .cursor_pointer()
             .hover(|d| d.bg(st.hover_bg()))
-            .when(missing, |d| d.opacity(0.5))
-            .when(!missing, |d| {
-                d.on_click(
-                    cx.listener(move |ws, _, window, cx| ws.open_tab(path.clone(), window, cx)),
-                )
+            .when(picked, |d| {
+                d.bg(st.c(|c| c.raised))
+                    .border_1()
+                    .border_color(st.c(|c| c.accent))
             })
+            .when(missing, |d| d.opacity(0.5))
+            .on_click(cx.listener(move |ws, e: &gpui::ClickEvent, window, cx| {
+                if !ws.pick_click(&path, e, cx) && !missing {
+                    ws.open_tab(path.clone(), window, cx)
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |ws, e: &MouseDownEvent, window, cx| {
@@ -4613,6 +4689,7 @@ impl Workspace {
             // show while Alt is held.
             .on_key_down(cx.listener(Self::bar_key))
             .on_key_down(cx.listener(Self::keep_from_os_menu))
+            .on_key_down(cx.listener(Self::home_pick_key))
             .on_action(cx.listener(|ws, _: &menu_bar::Quit, window, cx| ws.quit(window, cx)))
             // Esc that nothing on the page wanted: out of Focus mode.
             .on_action(
@@ -7299,10 +7376,21 @@ impl Workspace {
             .disabled(!exists || self.tabs.is_empty()),
         ];
         let mut items = items;
-        // A series on the Series shelf: from its start, and its folder.
-        if self.shelves.kind == crate::library::ShelfKind::Series
-            && let Some(series) = self.shelves.series.get(&path)
-        {
+        // GitHub #84: the way into picking several without Ctrl+click.
+        let pick = path.clone();
+        items.push(
+            MenuItem::new(
+                if self.is_picked(&path) {
+                    "Unselect"
+                } else {
+                    "Select"
+                },
+                self.on_ws(cx, move |ws, _, cx| ws.pick_toggle(&pick, cx)),
+            )
+            .icon("select-all"),
+        );
+        // A series' card (Series and Recent): from its start, and its folder.
+        if let Some(series) = self.series_card(&path) {
             let first = series.first.clone();
             items.push(
                 MenuItem::new(

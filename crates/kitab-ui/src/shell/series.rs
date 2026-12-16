@@ -42,18 +42,17 @@ pub(crate) fn find_series(items: &[RecentItem]) -> Vec<Series> {
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut seen_dirs: HashMap<String, ()> = HashMap::new();
     for item in items {
-        if item.missing || !is_comic(&item.path) || chapter_number(&stem(&item.path)).is_none() {
+        if item.missing {
             continue;
         }
         let Some(dir) = item.path.parent() else {
             continue;
         };
-        if seen_dirs.insert(key(dir), ()).is_some() {
+        if !may_be_chapter(&item.path) || seen_dirs.insert(key(dir), ()).is_some() {
             continue;
         }
-        let root = match dir.parent() {
-            Some(parent) if seasons(dir).len() >= 2 => parent.to_path_buf(),
-            _ => dir.to_path_buf(),
+        let Some(root) = series_root(&item.path) else {
+            continue;
         };
         if !roots.iter().any(|r| key(r) == key(&root)) {
             roots.push(root);
@@ -72,13 +71,71 @@ pub(crate) fn find_series(items: &[RecentItem]) -> Vec<Series> {
     out
 }
 
-/// The series in `root` (its own chapters, or its season folders' in
-/// order), if it is one.
-fn series_at(
-    root: &Path,
-    known: &HashMap<String, &RecentItem>,
-    key: impl Fn(&Path) -> String,
-) -> Option<Series> {
+/// A numbered comic: perhaps a chapter of a series.
+fn may_be_chapter(path: &Path) -> bool {
+    is_comic(path) && chapter_number(&stem(path)).is_some()
+}
+
+/// The folder of the series a numbered comic would be a chapter of: its
+/// own folder, or the one above when that holds season folders.
+fn series_root(path: &Path) -> Option<PathBuf> {
+    let dir = path.parent()?;
+    Some(match dir.parent() {
+        Some(parent) if seasons(dir).len() >= 2 => parent.to_path_buf(),
+        _ => dir.to_path_buf(),
+    })
+}
+
+/// Home's Recent shelf with each series' chapters as one card (GitHub #86):
+/// the series' card where its most recently read chapter was, the others
+/// left out. `all` is every document with its progress, for where you are
+/// in each series. Also the series, by the chapter each card opens.
+pub(crate) fn group_recent(
+    recent: Vec<RecentItem>,
+    all: &[RecentItem],
+) -> (Vec<RecentItem>, HashMap<PathBuf, Series>) {
+    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+    let known: HashMap<String, &RecentItem> = all.iter().map(|i| (key(&i.path), i)).collect();
+    let mut out = Vec::with_capacity(recent.len());
+    let mut series = HashMap::new();
+    // Each folder looked at, and the series it is in (`None`: not one).
+    let mut roots: HashMap<String, Option<String>> = HashMap::new();
+    let mut shown: HashMap<String, ()> = HashMap::new();
+    for item in recent {
+        let root = (!item.missing && may_be_chapter(&item.path))
+            .then(|| series_root(&item.path))
+            .flatten();
+        let Some(root) = root else {
+            out.push(item);
+            continue;
+        };
+        let at = roots.entry(key(&root)).or_insert_with(|| {
+            series_at(&root, &known, key).map(|s| {
+                let k = key(&root);
+                series.insert(s.card.path.clone(), s);
+                k
+            })
+        });
+        match at.clone() {
+            // A chapter of a series already on the shelf.
+            Some(k) if shown.contains_key(&k) => {}
+            Some(k) => {
+                shown.insert(k.clone(), ());
+                let card = series
+                    .values()
+                    .find(|s| key(&s.root) == k)
+                    .map(|s| s.card.clone());
+                out.push(card.unwrap_or(item));
+            }
+            None => out.push(item),
+        }
+    }
+    (out, series)
+}
+
+/// The chapters of the series in `root`, in order (its own, then its
+/// season folders'), if it is one.
+fn chapters_at(root: &Path) -> Option<Vec<PathBuf>> {
     let season_dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .ok()?
         .flatten()
@@ -95,9 +152,31 @@ fn series_at(
         .iter()
         .filter(|p| chapter_number(&stem(p)).is_some())
         .count();
-    if numbered < 2 && season_dirs.len() < 2 {
+    (numbered >= 2 || season_dirs.len() >= 2).then_some(chapters)
+}
+
+/// Every chapter of the series `current` is a chapter of, in order, for
+/// the sidebar's Chapters pane (GitHub #86). `None` when it isn't one.
+pub(crate) fn series_chapters(current: &Path) -> Option<Vec<PathBuf>> {
+    if !may_be_chapter(current) {
         return None;
     }
+    let chapters = chapters_at(&series_root(current)?)?;
+    let name = current.to_string_lossy().to_lowercase();
+    chapters
+        .iter()
+        .any(|p| p.to_string_lossy().to_lowercase() == name)
+        .then_some(chapters)
+}
+
+/// The series in `root` (its own chapters, or its season folders' in
+/// order), if it is one.
+fn series_at(
+    root: &Path,
+    known: &HashMap<String, &RecentItem>,
+    key: impl Fn(&Path) -> String,
+) -> Option<Series> {
+    let chapters = chapters_at(root)?;
     let first = chapters.first()?.clone();
     let read = |p: &Path| known.get(&key(p)).copied();
     // The chapter read last; on to the next once it's finished.
@@ -524,6 +603,57 @@ mod tests {
         assert_eq!(found[1].card.path, a.join("Season 2").join("Ch 3.cbz"));
         assert_eq!(found[1].card.author.as_deref(), Some("Chapter 3 of 3"));
         assert_eq!(found[1].root, a);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn recent_shows_a_series_once_where_it_was_read_last() {
+        let tmp = std::env::temp_dir().join(format!("kitab-recent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let b = tmp.join("Beta");
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::create_dir_all(tmp.join("Loose")).unwrap();
+        for p in [
+            b.join("Beta 01.cbz"),
+            b.join("Beta 02.cbz"),
+            b.join("Beta 03.cbz"),
+            tmp.join("Loose").join("One shot 1.cbz"),
+            tmp.join("Book.pdf"),
+        ] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        let item = |p: PathBuf, progress: f32, at: i64| RecentItem {
+            path: p,
+            title: String::new(),
+            author: None,
+            format: Format::Cbz,
+            progress,
+            last_opened_ms: at,
+            missing: false,
+            favourite: false,
+        };
+        let recent = vec![
+            item(b.join("Beta 02.cbz"), 0.5, 500),
+            item(tmp.join("Book.pdf"), 0.1, 400),
+            item(b.join("Beta 01.cbz"), 1.0, 300),
+            item(tmp.join("Loose").join("One shot 1.cbz"), 0.2, 200),
+        ];
+        let (shown, series) = group_recent(recent.clone(), &recent);
+        let paths: Vec<&Path> = shown.iter().map(|i| i.path.as_path()).collect();
+        // The series once, in its first chapter's place; the rest as they were
+        // (a lone numbered comic isn't a series).
+        assert_eq!(
+            paths,
+            [
+                b.join("Beta 02.cbz").as_path(),
+                tmp.join("Book.pdf").as_path(),
+                tmp.join("Loose").join("One shot 1.cbz").as_path(),
+            ]
+        );
+        assert_eq!(shown[0].title, "Beta");
+        assert_eq!(shown[0].author.as_deref(), Some("Chapter 2 of 3"));
+        assert_eq!(series.len(), 1);
+        assert_eq!(series[&b.join("Beta 02.cbz")].first, b.join("Beta 01.cbz"));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

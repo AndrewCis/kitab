@@ -161,7 +161,7 @@ impl Workspace {
 
     /// `next` opens in `reader`'s tab, which closes; a presentation goes on
     /// into it, still full screen.
-    fn open_in_place(
+    pub(super) fn open_in_place(
         &mut self,
         reader: &Entity<Reader>,
         next: PathBuf,

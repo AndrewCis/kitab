@@ -195,7 +195,17 @@ fn thumb(h: f32, shown: f32, at: f32) -> (f32, f32) {
 }
 
 impl Workspace {
-    fn home_slice(&self) -> &[RecentItem] {
+    /// The series a card on the shown shelf stands for: on Series, and on
+    /// Recent, where a series' chapters are one card.
+    pub(super) fn series_card(&self, path: &std::path::Path) -> Option<&super::series::Series> {
+        match self.shelves.kind {
+            crate::library::ShelfKind::Series => self.shelves.series.get(path),
+            crate::library::ShelfKind::Recent => self.shelves.recent_series.get(path),
+            _ => None,
+        }
+    }
+
+    pub(super) fn home_slice(&self) -> &[RecentItem] {
         if self.shelves.kind == crate::library::ShelfKind::Recent {
             &self.recent
         } else {
@@ -203,7 +213,7 @@ impl Workspace {
         }
     }
 
-    fn shelf_key(&self) -> u64 {
+    pub(super) fn home_shelf_key(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         format!("{:?}", self.shelves.kind).hash(&mut h);
@@ -231,7 +241,7 @@ impl Workspace {
         };
         let rows = n.div_ceil(cols);
         // A new layout or size starts from the top, like another shelf.
-        let key = self.shelf_key()
+        let key = self.home_shelf_key()
             ^ ((list_layout as u64) << 60)
             ^ ((st.cover_size as u64) << 56)
             ^ ((st.home_stats as u64) << 54)
@@ -317,6 +327,7 @@ impl Workspace {
             )
             .child(list)
             .children(bar)
+            .children(self.pick_bar(st, cx))
             .into_any_element()
     }
 
@@ -538,9 +549,7 @@ impl Workspace {
     ) -> AnyElement {
         // A series' card wears its first chapter's cover, whichever
         // chapter it opens.
-        let series_cover = (self.shelves.kind == crate::library::ShelfKind::Series)
-            .then(|| self.shelves.series.get(&item.path).map(|s| s.first.clone()))
-            .flatten();
+        let series_cover = self.series_card(&item.path).map(|s| s.first.clone());
         let cover_path = series_cover.as_deref().unwrap_or(&item.path).to_path_buf();
         let state = if item.missing {
             CoverState::Generated
