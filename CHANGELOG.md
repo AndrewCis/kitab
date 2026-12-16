@@ -7,15 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.50.0] - 2026-12-16
+
+Text files open in an editor of their own, a right-click menu you can trim to what you use, pictures you can view on their own, pages that fill the window, comics read as series from one card on Home, a sidebar you can resize, and picking several books at once.
+
+Closes GitHub #79, #80, #81, #82, #83, #84, #85, #86, #87 and #88.
+
 ### Added
-- **Export as images…** for PDFs (File menu, the page menu, Ctrl+K, and Kitab's right-click tools in File Explorer, Finder and Linux file managers): each page becomes a PNG or JPEG picture in a new folder inside the one you choose. Pick the pages in a grid of page previews (click to leave one in or out, Shift+click for a run) or type them ("1-5, 8"). Resolution: **Original** draws a scanned page at the resolution it was scanned at, so nothing is lost or blown up (pages that aren't scans get 150 dpi), or 300, 150 or 96 dpi. JPEG offers High, Medium or Small quality.
-- **Save page as image…** on the page menu: that page straight to a picture, at the resolution it was scanned at.
-- **View picture** (GitHub #81): right-click a picture in an EPUB or any other book, or a figure in a PDF, to see it on its own at its full resolution, where the wheel zooms and a drag moves it. **Copy picture** and **Save picture as…** sit beside it in the menu and in the viewer.
-- **Fit page fills the window** (Settings › Reading › Turning pages, off by default, GitHub #80): at Fit page, a PDF's, comic's, DjVu's or XPS's page fills the window's height with no space round it and nothing of the next page showing, so each turn of the wheel, Space or Page Down shows one whole page.
+- **Text and data files open in an editor** (GitHub #88): .txt, .json, .csv, .log, .ini, .env, .srt and more, including files with an unknown extension or none, when what's inside is text. Line numbers, find, go to line (Ctrl+G), folding for JSON, and Save. A file that grows on disk (a log) reloads by itself.
+- **JSON that won't parse says why** (GitHub #88): "a comma is missing", "an extra comma", "use double quotes, not single", "a closing } is missing" and more, in red, with the line marked and the spot underlined. Saving still works, and comments and trailing commas are allowed.
+- **A right-click menu you can trim** (Settings › Right-click menu): a switch for every row, all on by default, with filters by kind of file. "Customize this menu…" at the foot of a menu goes straight there. Rows that only work on PDFs are hidden on other files.
+- **Right-click rows for each kind of file**: JSON Format, Minify, Copy path to here and Go to the error; CSV and TSV Copy as Markdown table and Open in spreadsheet app; logs Follow the end and Next error; Comment or uncomment line in config files; .env Copy keys only; subtitles Copy text without timings; Reload from disk and Open with default app for every text file. Edit on Markdown and .txt books, Sign and Password on PDFs, Next chapter and Chapters on comics.
+- **Resize the sidebar**: drag its right edge, from 200 to 480 px and never more than half the window; double-click the edge for the usual 260 px. Kitab keeps the width. When it is narrow, the pane title goes first, then pane buttons fold into a ⋯ menu; the pane on show always stays.
+- **View picture** (GitHub #81): right-click a picture in an EPUB or any other book, or a figure in a PDF, to see it on its own at full resolution, where the wheel zooms and a drag moves it. Copy picture and Save picture as… sit beside it.
+- **Fit page fills the window** (Settings › Reading › Turning pages, off by default, GitHub #80): at Fit page, each page fills the window's height with nothing of the next page showing, so each turn shows one whole page.
+- **Comics as one card on Home** (GitHub #86): Recent and Continue reading show a series once, with its first chapter's cover. The sidebar's new Chapters pane lists every chapter and opens one in the same tab.
+- **Pick several books on Home** (GitHub #84): Ctrl+click, Shift+click or a card's Select, then favourite, finish, file, remove or bin them all at once.
+- **A menu button instead of the menu bar** (Settings › Appearance › Menu bar: Off, Row or Button, GitHub #83): Button puts one menu button before Home that unfolds File to Help.
+- **A reading page colour of its own** (GitHub #82): a theme can give books, Markdown and reflowed pages their own page colour, apart from the window around them. The built-in themes keep things as they were.
+- **Export as images…** for PDFs (File menu, the page menu, Ctrl+K, and Kitab's right-click tools in File Explorer, Finder and Linux file managers): each page becomes a PNG or JPEG in a new folder. Pick the pages in a grid of previews or type them ("1-5, 8"), at Original, 300, 150 or 96 dpi. Exporting shows a progress bar.
+- **Save page as image…** on the page menu, at the resolution the page was scanned at.
+
+### Changed
+- **Comics open at Fit page** instead of a large zoom (GitHub #87); webtoon strips still fill the width.
+- **The end of a comic chapter says what comes next** (GitHub #85): pushing past the last page shows "Keep scrolling for the next chapter" with a bar that fills, and a firmer push opens it.
+- **Text size is a full-width − size + stepper**, and the Typeface choices fill the panel.
+- **Contents, Bookmarks and Chapters rows show the hand pointer.**
+- **Pages exported as PNG are about an eighth smaller** (no transparency layer).
 
 ### Fixed
 - **Dragging the scroll bar keeps working when the pointer leaves the window**, and ends wherever the button is let go (GitHub #79).
-- **Kitab's right-click tools in File Explorer open their window** when Kitab is also putting back the last session's tabs; before, Page tools and the rest could give up with "The document isn't open yet."
+- **Pointing at a picture shows the arrow, and pressing on one no longer starts a text selection** (GitHub #81).
+- **Kitab's right-click tools in File Explorer open their window** while Kitab is still putting back the last session's tabs, instead of giving up with "The document isn't open yet."
+- **A recovered draft of a data file reopens in its own editor**, not the Markdown one.
 
 ## [1.40.0] - 2026-12-14
 
