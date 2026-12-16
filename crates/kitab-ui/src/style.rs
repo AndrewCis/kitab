@@ -123,6 +123,8 @@ pub struct Style {
     pub text_font: String,
     /// Their size in points.
     pub text_size: f32,
+    /// The sidebar's width in px, as the reader dragged it.
+    pub sidebar_width: f32,
     /// The interface's language setting ("system" or a code).
     pub language: String,
     pub comic_rtl: bool,
@@ -297,6 +299,7 @@ impl Style {
             code_font: s.code_font.clone(),
             text_font: s.text_font.clone(),
             text_size: s.text_size,
+            sidebar_width: s.sidebar_width,
             language: s.language.clone(),
             comic_rtl: s.comic_rtl,
             next_book: s.next_book,
@@ -436,6 +439,7 @@ impl Style {
             code_font: self.code_font.clone(),
             text_font: self.text_font.clone(),
             text_size: self.text_size,
+            sidebar_width: self.sidebar_width,
             language: self.language.clone(),
             comic_rtl: self.comic_rtl,
             next_book: self.next_book,

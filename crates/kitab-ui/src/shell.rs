@@ -53,6 +53,7 @@ mod save_page;
 mod shelves_ui;
 mod side_peek;
 mod side_search;
+mod sidebar_size;
 mod sign_ui;
 mod signatures_ui;
 mod system;
@@ -257,6 +258,8 @@ pub struct Workspace {
     /// The sidebar's width this frame: its full width, or less in a narrow
     /// window so the page keeps most of it.
     sidebar_w: f32,
+    /// The sidebar's edge being dragged (`sidebar_size.rs`).
+    side_drag: Option<sidebar_size::SideDrag>,
     /// When the window opened: the splash goes after a few seconds whatever
     /// the tabs are doing.
     born: std::time::Instant,
@@ -444,6 +447,7 @@ impl Workspace {
             focus_fullscreen: false,
             present_carried: false,
             sidebar_w: crate::layout::SIDEBAR_W,
+            side_drag: None,
             born: std::time::Instant::now(),
             restoring: false,
             restore_staging: false,
@@ -3127,9 +3131,11 @@ impl Workspace {
             .h_full()
             .flex()
             .flex_col()
+            .relative()
             .bg(st.c(|c| c.panel))
             .border_r_1()
             .border_color(st.c(|c| c.line))
+            .child(self.sidebar_edge(st, cx))
             .when(has_tabs, |d| {
                 d.child(
                     div()
@@ -3172,23 +3178,38 @@ impl Workspace {
                 let pane_tab = |p: SidePane, icon_name: &'static str, tip: &'static str| {
                     icon_button(icon_name, icon_name, pane == p, st)
                         .tip(tip)
-                        .on_click(cx.listener(move |ws, _, _, cx| {
-                            ws.side_pane = p;
-                            if p == SidePane::Pages
-                                && let Some(r) = ws.active.and_then(|i| ws.tabs.get(i)).cloned()
-                            {
-                                r.update(cx, |r, _| r.reveal_in_pages());
-                            }
-                            cx.notify();
+                        .on_click(cx.listener(move |ws, _, _, cx| ws.show_pane(p, cx)))
+                };
+                // Every pane this document has, in the header's order.
+                let mut panes: Vec<(SidePane, &'static str, &'static str)> = Vec::new();
+                if chapters {
+                    panes.push((SidePane::Chapters, "book", "Chapters"));
+                }
+                panes.push((SidePane::Contents, "outline", "Contents"));
+                panes.push((SidePane::Marks, "highlight", "Marks and annotations"));
+                panes.push((SidePane::Pages, "pages", "Page thumbnails"));
+                panes.push((SidePane::Bookmarks, "bookmark", "Bookmarks  Ctrl+D"));
+                if signed {
+                    panes.push((SidePane::Signatures, "shield", "Signatures"));
+                }
+                // As the sidebar narrows the title goes first, then the
+                // buttons fold into ⋯ from the right; the pane on show stays.
+                let step = f32::from(st.px(|m| m.icon_button)) + 2.0;
+                let hide_w = if has_tabs { 0.0 } else { step };
+                let avail = self.sidebar_w - 24.0 - hide_w;
+                let title_w = pane.label().chars().count() as f32 * 7.0 + 12.0;
+                let active = panes.iter().position(|(p, _, _)| *p == pane);
+                let (show_title, shown, folded) =
+                    sidebar_size::header_fit(avail, title_w, step, panes.len(), active);
+                let title = if show_title { pane.label() } else { "" };
+                let folded: Vec<_> = folded.iter().map(|i| panes[*i]).collect();
+                let more = (!folded.is_empty()).then(|| {
+                    icon_button("side-more", "more", false, st)
+                        .tip("More panes")
+                        .on_click(cx.listener(move |ws, e: &gpui::ClickEvent, window, cx| {
+                            ws.folded_panes_menu(e.position(), folded.clone(), window, cx)
                         }))
-                };
-                // A narrow sidebar keeps its buttons and drops the title (the
-                // ringed button says which pane it is).
-                let title = if self.sidebar_w < 236.0 {
-                    ""
-                } else {
-                    pane.label()
-                };
+                });
                 let contents_head = heading(title)
                     .justify_between()
                     .pr(px(8.0))
@@ -3198,24 +3219,11 @@ impl Workspace {
                             .flex_none()
                             .gap(px(2.0))
                             .ml_auto()
-                            .when(chapters, |d| {
-                                d.child(pane_tab(SidePane::Chapters, "book", "Chapters"))
-                            })
-                            .child(pane_tab(SidePane::Contents, "outline", "Contents"))
-                            .child(pane_tab(
-                                SidePane::Marks,
-                                "highlight",
-                                "Marks and annotations",
-                            ))
-                            .child(pane_tab(SidePane::Pages, "pages", "Page thumbnails"))
-                            .child(pane_tab(
-                                SidePane::Bookmarks,
-                                "bookmark",
-                                "Bookmarks  Ctrl+D",
-                            ))
-                            .when(signed, |d| {
-                                d.child(pane_tab(SidePane::Signatures, "shield", "Signatures"))
-                            }),
+                            .children(shown.iter().map(|i| {
+                                let (p, icon_name, tip) = panes[*i];
+                                pane_tab(p, icon_name, tip)
+                            }))
+                            .children(more),
                     )
                     .when(!has_tabs, |h| {
                         h.child(
@@ -4450,10 +4458,11 @@ impl Workspace {
         {
             crate::fire_first_paint(window, cx);
         }
-        // In a narrow window the sidebar gives way: 40 % of the width, at
-        // least 180 px, never more than its full width.
+        // The width the reader gave the sidebar (or is dragging it to); in a
+        // narrow window it gives way, to half the width, at least 180 px.
         let win_w = f32::from(window.viewport_size().width);
-        self.sidebar_w = (win_w * 0.4).clamp(180.0, crate::layout::SIDEBAR_W);
+        let want = self.side_drag.map_or(st.sidebar_width, |d| d.width);
+        self.sidebar_w = want.min(sidebar_size::cap(win_w));
         // Presenting: the page alone, full screen.
         if let Some(reader) = self
             .active_reader()
@@ -4892,6 +4901,8 @@ impl Workspace {
             .children(menu_bar)
             .child(body)
             .children(overlays)
+            // Over everything while the sidebar's edge is dragged.
+            .children(self.sidebar_drag_cover(&st, cx))
             .into_any_element()
     }
 }

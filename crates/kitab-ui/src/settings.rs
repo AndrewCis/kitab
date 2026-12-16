@@ -1040,6 +1040,8 @@ pub struct Settings {
     pub text_font: String,
     /// Their text size, in points.
     pub text_size: f32,
+    /// The sidebar's width in px, as the reader dragged it.
+    pub sidebar_width: f32,
     /// The interface's language: a code from `i18n::languages()`, or "system".
     pub language: String,
     /// Comics read right to left (manga): the first page on the right.
@@ -1208,6 +1210,7 @@ impl Default for Settings {
             code_font: String::new(),
             text_font: String::new(),
             text_size: TEXT_SIZE,
+            sidebar_width: SIDEBAR_WIDTH,
             language: crate::i18n::SYSTEM.into(),
             comic_rtl: false,
             next_book: true,
@@ -1334,6 +1337,8 @@ struct File {
     /// Newer than 1.8.3: an older Kitab ignores them.
     text_font: String,
     text_size: f32,
+    /// Newer than 1.40: an older Kitab ignores it.
+    sidebar_width: f32,
     /// "system" or a language code ("zh-CN").
     language: String,
     comic_rtl: bool,
@@ -1400,6 +1405,10 @@ fn book_style_from(face: &str, line: Option<f32>, margin: Option<f32>) -> kitab_
 
 /// Text and data files' size in the editor, in points, and its range.
 pub const TEXT_SIZE: f32 = 14.0;
+/// The sidebar's width: as it opens, and how far a drag can take it.
+pub const SIDEBAR_WIDTH: f32 = 260.0;
+pub const SIDEBAR_WIDTH_MIN: f32 = 200.0;
+pub const SIDEBAR_WIDTH_MAX: f32 = 480.0;
 pub const TEXT_SIZE_MIN: f32 = 9.0;
 pub const TEXT_SIZE_MAX: f32 = 32.0;
 
@@ -1502,6 +1511,7 @@ impl From<Settings> for File {
             code_font: s.code_font,
             text_font: s.text_font,
             text_size: s.text_size,
+            sidebar_width: s.sidebar_width,
             language: s.language,
             comic_rtl: s.comic_rtl,
             next_book: s.next_book,
@@ -1642,6 +1652,11 @@ impl Settings {
                 f.text_size.clamp(TEXT_SIZE_MIN, TEXT_SIZE_MAX)
             } else {
                 TEXT_SIZE
+            },
+            sidebar_width: if f.sidebar_width.is_finite() {
+                f.sidebar_width.clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX)
+            } else {
+                SIDEBAR_WIDTH
             },
             // A language Kitab doesn't have (hand-edited, a newer file)
             // follows the system.
@@ -1811,6 +1826,7 @@ mod tests {
             code_font: "Cascadia Code".into(),
             text_font: "Consolas".into(),
             text_size: 17.0,
+            sidebar_width: 320.0,
             language: "zh-TW".into(),
             comic_rtl: true,
             next_book: false,
