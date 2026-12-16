@@ -11,7 +11,7 @@ use crate::style::Style;
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, canvas, div, point, px,
+    StatefulInteractiveElement, Styled, canvas, div, px,
 };
 use gpui::{ListOffset, prelude::FluentBuilder};
 use std::cell::Cell;
@@ -43,7 +43,73 @@ pub(super) struct BarFade {
     pub hover: Cell<bool>,
 }
 
+/// How tall each Markdown block probably is, relative to the others: its
+/// source lines and its length (a long paragraph wraps). Worked out once per
+/// parsed document. GPUI only measures blocks near the view and counts the
+/// rest as 0 px, so the scroll bar's thumb shrank and its place jumped as
+/// blocks came into view; the blocks not measured yet are estimated from
+/// these, at the px per weight of the ones measured.
+#[derive(Default)]
+pub(super) struct BlockWeights {
+    /// The document they're for (its address), and the weights.
+    cache: std::cell::RefCell<Option<(usize, std::rc::Rc<[f32]>)>>,
+    /// This frame's estimate (above, total), once worked out: the scroll
+    /// bar, its thumb and the dock all ask, and a long document's estimate
+    /// walks every block (0.1 ms or more at 50,000 blocks).
+    frame: Cell<Option<Option<(f32, f32)>>>,
+}
+
+impl BlockWeights {
+    /// A new frame, or the list moved: work the estimate out afresh.
+    pub(super) fn forget_frame(&self) {
+        self.frame.set(None);
+    }
+
+    fn get(&self, doc: &std::sync::Arc<kitab_md::MdDoc>, source: &str) -> std::rc::Rc<[f32]> {
+        let key = std::sync::Arc::as_ptr(doc) as usize;
+        if let Some((k, w)) = self.cache.borrow().as_ref()
+            && *k == key
+            && w.len() == doc.blocks.len()
+        {
+            return w.clone();
+        }
+        let w: std::rc::Rc<[f32]> = block_weights(&doc.block_lines, source).into();
+        *self.cache.borrow_mut() = Some((key, w.clone()));
+        w
+    }
+}
+
+/// Each block's weight from where it starts in the source (`starts`, a line
+/// per block): a share for the block, one for each source line and one for
+/// each 60 bytes.
+fn block_weights(starts: &[usize], source: &str) -> Vec<f32> {
+    let line_at: Vec<usize> = std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let lines = line_at.len();
+    let offset = |line: usize| line_at.get(line).copied().unwrap_or(source.len());
+    (0..starts.len())
+        .map(|i| {
+            let a = starts[i].min(lines);
+            let b = starts.get(i + 1).copied().unwrap_or(lines).clamp(a, lines);
+            let bytes = offset(b).saturating_sub(offset(a));
+            1.0 + (b - a) as f32 + bytes as f32 / 60.0
+        })
+        .collect()
+}
+
+/// Each block's measured height (`None`: not yet) and its weight.
+type Heights = (Vec<Option<f32>>, std::rc::Rc<[f32]>);
+
 impl Reader {
+    /// The Markdown list's measured heights and the blocks' weights.
+    fn md_heights(&self) -> Option<Heights> {
+        let md = self.md.as_ref()?;
+        let heights = crate::list_extent::heights(&self.list);
+        let weights = self.md_weights.get(&md.doc, &md.source);
+        (heights.len() == weights.len()).then_some((heights, weights))
+    }
+
     /// Page `ix`'s height in the list: its sheet and the gaps around it.
     fn item_h(&self, ix: usize) -> f32 {
         (self.sheet_top_pad(ix)
@@ -71,15 +137,22 @@ impl Reader {
     pub(super) fn scroll_fraction(&self) -> (f32, f32) {
         let vh = self.viewport.1.max(1.0);
         if self.md.is_some() {
-            let max = f32::from(self.list.max_offset_for_scrollbar().height);
-            let at = -f32::from(self.list.scroll_px_offset_for_scrollbar().y);
+            let extent = self.md_weights.frame.get().unwrap_or_else(|| {
+                let top = self.list.logical_scroll_top();
+                let e = self.md_heights().and_then(|(h, w)| {
+                    crate::list_extent::extent(&h, &w, top.item_ix, f32::from(top.offset_in_item))
+                });
+                self.md_weights.frame.set(Some(e));
+                e
+            });
+            let Some((above, total)) = extent else {
+                return (0.0, 1.0);
+            };
+            let max = total - vh;
             if max <= 0.5 {
                 return (0.0, 1.0);
             }
-            return (
-                (at / max).clamp(0.0, 1.0),
-                (vh / (max + vh)).clamp(0.0, 1.0),
-            );
+            return ((above / max).clamp(0.0, 1.0), (vh / total).clamp(0.0, 1.0));
         }
         let n = self.page_count();
         if n == 0 {
@@ -102,9 +175,10 @@ impl Reader {
         let f = f.clamp(0.0, 1.0);
         self.scrolled = true;
         if self.md.is_some() {
-            let max = f32::from(self.list.max_offset_for_scrollbar().height);
-            self.list
-                .set_offset_from_scrollbar(point(px(0.0), px(-f * max)));
+            if let Some((h, w)) = self.md_heights() {
+                crate::list_extent::scroll_to_fraction(&self.list, &h, &w, self.viewport.1, f);
+            }
+            self.md_weights.forget_frame();
             cx.notify();
             return;
         }
@@ -311,5 +385,19 @@ impl Reader {
                 FADE_FOR,
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::block_weights;
+
+    #[test]
+    fn a_block_weighs_its_lines_and_length() {
+        let src = "# Title\n\npara one\nstill para\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+        let w = block_weights(&[0, 2, 5], src);
+        assert_eq!(w.len(), 3);
+        // The table (3 lines and more) outweighs the title (one line).
+        assert!(w[2] > w[0], "{w:?}");
     }
 }

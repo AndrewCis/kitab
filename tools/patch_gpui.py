@@ -679,9 +679,42 @@ struct WindowInvalidatorInner {"""),
     clipboard_bitmap_patch()
     x11_maximize_patch()
     animation_step_patch()
+    list_heights_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
     mupdf_sys_arm64()
+
+
+def list_heights_patch() -> None:
+    """List: each item's measured height, so a scroll bar can estimate the rest.
+
+    GPUI counts an item it hasn't measured yet as 0 px tall, so a Markdown
+    document's scroll bar grew shorter (and its place jumped) as blocks came
+    into view and got measured."""
+    edit("src/elements/list.rs", [
+        ("""    /// Return the bounds of the viewport in pixels.
+    pub fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.0.borrow().last_layout_bounds.unwrap_or_default()
+    }
+""",
+         """    /// Return the bounds of the viewport in pixels.
+    pub fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.0.borrow().last_layout_bounds.unwrap_or_default()
+    }
+
+    /// Kitab patch: every item's height as last measured, `None` for one
+    /// not measured yet (not near the view since the list or its width
+    /// changed).
+    pub fn kitab_item_heights(&self) -> Vec<Option<Pixels>> {
+        self.0
+            .borrow()
+            .items
+            .iter()
+            .map(|item| item.size().map(|s| s.height))
+            .collect()
+    }
+"""),
+    ])
 
 
 def animation_step_patch() -> None:

@@ -17,6 +17,7 @@ pub mod kbd;
 pub mod keymap;
 pub mod keys_edit;
 pub mod library;
+pub(crate) mod list_extent;
 pub mod lookup;
 pub mod menu;
 pub mod menu_prefs;

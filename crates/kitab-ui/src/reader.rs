@@ -311,6 +311,8 @@ pub struct Reader {
     bar_grab: Option<f32>,
     /// The scroll bar that fades when the pages stop (Settings › Reading).
     bar_fade: scrollbar::BarFade,
+    /// Each Markdown block's estimated share of the height (the scroll bar).
+    md_weights: scrollbar::BlockWeights,
     /// How far the pages are moved sideways, in pixels (more shows more of
     /// their right side), when zoomed wider than the window (issue #14).
     /// Each row keeps it within its own overhang, so a narrower page stays
@@ -334,6 +336,8 @@ pub struct Reader {
     visible: Arc<std::sync::atomic::AtomicU64>,
     /// `KITAB_TRACE_RENDER=1`: log render times and blank pages to stderr.
     trace: bool,
+    /// With `trace`: time spent building Markdown blocks this frame, and how many.
+    md_frame_build: (Duration, u32),
     blank_since: std::collections::HashMap<u32, std::time::Instant>,
     /// Average render time (ms) of quick previews and of sharp pages. On
     /// scanned books decoding the page image dominates and a preview is no
@@ -510,6 +514,10 @@ pub struct Reader {
 struct Glide {
     /// Pixels still to scroll (down is positive).
     left: f32,
+    /// How fast the pages move now, px a second (down is positive): a
+    /// notch of the wheel adds to `left` and leaves this as it is, so the
+    /// pages speed up smoothly instead of jumping ([`spring_step`]).
+    speed: f32,
     /// When the last step was taken; `None` until the first.
     at: Option<std::time::Instant>,
 }
@@ -594,8 +602,33 @@ const SLOW_SETTLE: Duration = Duration::from_millis(350);
 /// With Glide at 60 frames a second on, smooth scrolling steps this often.
 const GLIDE_FRAME: Duration = Duration::from_micros(16_667);
 
-/// Smooth scrolling covers 63 % of what is left in this many seconds.
-const GLIDE_TIME: f32 = 0.07;
+/// How briskly smooth scrolling closes on where it's going (1/s): a
+/// notch's glide is 95 % done in about 190 ms, as long as it always took.
+const GLIDE_SPRING: f32 = 25.0;
+
+/// One step of smooth scrolling, `dt` seconds long: a critically damped
+/// spring pulling the pages the `left` px still to go, at `speed` px/s now.
+/// Gives (px moved, px left, new speed). It never passes where it's going.
+///
+/// The speed carries over from step to step, so another notch of the wheel
+/// mid-glide speeds the pages up smoothly. (Moving a share of what was left
+/// each frame jumped the speed back up at every notch: 7, then 20 px a
+/// frame, a lurch a fast run of the wheel turned into a stutter.)
+fn spring_step(left: f32, speed: f32, dt: f32) -> (f32, f32, f32) {
+    let w = GLIDE_SPRING;
+    // Where the pages are against where they're going, and how fast.
+    let x0 = -left;
+    let c = speed + w * x0;
+    let e = (-w * dt).exp();
+    let mut x = (x0 + c * dt) * e;
+    let mut v = (speed - w * c * dt) * e;
+    if x != 0.0 && x.signum() != x0.signum() {
+        // It would go past: stop there instead of coming back.
+        x = 0.0;
+        v = 0.0;
+    }
+    (x - x0, -x, v)
+}
 
 /// A touchpad's movement over the page track that makes one step.
 const TRACK_WHEEL_STEP: f32 = 50.0;
@@ -676,6 +709,7 @@ impl Reader {
             bar: Rc::new(Cell::new(None)),
             bar_grab: None,
             bar_fade: Default::default(),
+            md_weights: Default::default(),
             pan_x: 0.0,
             hand: false,
             space_hand: None,
@@ -686,6 +720,7 @@ impl Reader {
             _subs: vec![blur, find_sub],
             visible: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             trace: std::env::var_os("KITAB_TRACE_RENDER").is_some(),
+            md_frame_build: Default::default(),
             blank_since: std::collections::HashMap::new(),
             quick_ms: None,
             sharp_ms: None,
@@ -2564,6 +2599,7 @@ impl Reader {
             // Its first step, on the very next frame, covers one frame.
             let glide = self.glide.get_or_insert(Glide {
                 left: 0.0,
+                speed: 0.0,
                 at: None,
             });
             glide.left += dy;
@@ -2587,12 +2623,14 @@ impl Reader {
         let dt = pace.step_time(glide.at.map(|at| (now - at).as_secs_f32()));
         pace.share();
         glide.at = Some(now);
-        let mut step = glide.left * (1.0 - (-dt / GLIDE_TIME).exp());
-        if step.abs() < 1.0 {
-            step = glide.left.signum() * glide.left.abs().min(1.0);
+        let (mut step, left, speed) = spring_step(glide.left, glide.speed, dt);
+        glide.left = left;
+        glide.speed = speed;
+        // The last fraction of a pixel, once it has all but stopped.
+        let done = left.abs() < 0.5 && speed.abs() < 60.0;
+        if done {
+            step += left;
         }
-        glide.left -= step;
-        let done = glide.left.abs() < 0.5;
         self.list.scroll_by(px(step));
         if done {
             self.glide = None;
@@ -3019,12 +3057,29 @@ impl Reader {
             if let Some(last) = self.last_frame {
                 let gap = now - last;
                 if gap.as_micros() > 2000 {
-                    eprintln!("frame us={}", gap.as_micros());
+                    // Markdown: what building the last frame's blocks cost.
+                    let (built, n) = std::mem::take(&mut self.md_frame_build);
+                    if self.md.is_some() {
+                        eprintln!(
+                            "frame us={} md_build us={} blocks={n}",
+                            gap.as_micros(),
+                            built.as_micros()
+                        );
+                    } else {
+                        eprintln!("frame us={}", gap.as_micros());
+                    }
                 }
             }
             self.last_frame = Some(now);
         }
         if self.md.is_some() {
+            if self.trace {
+                let t = std::time::Instant::now();
+                let el = self.md_element(ix, cx);
+                self.md_frame_build.0 += t.elapsed();
+                self.md_frame_build.1 += 1;
+                return el;
+            }
             return self.md_element(ix, cx);
         }
         let st = self.shared_style(cx);
@@ -3668,9 +3723,11 @@ impl Reader {
         }
         self.glide_step(window, cx);
         self.autoscroll_step(window, cx);
-        // Markdown's text units are collected afresh as the blocks draw.
+        // Markdown's text units are collected afresh as the blocks draw,
+        // and the scroll bar's estimate is worked out again.
         if self.md.is_some() {
             self.md_sel.units.borrow_mut().clear();
+            self.md_weights.forget_frame();
         }
         // Fit modes follow the viewport: re-measure when it changes.
         let vb = self.list.viewport_bounds();
@@ -4964,6 +5021,61 @@ pub fn is_markdown_path(path: &std::path::Path) -> bool {
                 "md" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdx"
             ) || kitab_md::ASCIIDOC_EXTENSIONS.contains(&e.as_str())
         })
+}
+
+#[cfg(test)]
+mod spring_tests {
+    use super::spring_step;
+
+    /// A glide's steps for `notches` (frame, px) at `dt` a frame.
+    fn run(notches: &[(usize, f32)], frames: usize, dt: f32) -> Vec<f32> {
+        let (mut left, mut speed, mut steps) = (0.0, 0.0, Vec::new());
+        for f in 0..frames {
+            for &(at, px) in notches {
+                if at == f {
+                    left += px;
+                }
+            }
+            let (step, l, v) = spring_step(left, speed, dt);
+            (left, speed) = (l, v);
+            steps.push(step);
+        }
+        steps
+    }
+
+    #[test]
+    fn a_notch_goes_all_the_way_and_no_further() {
+        let steps = run(&[(0, 100.0)], 200, 1.0 / 164.0);
+        let total: f32 = steps.iter().sum();
+        assert!((total - 100.0).abs() < 0.01, "{total}");
+        assert!(steps.iter().all(|s| *s >= 0.0), "{steps:?}");
+        // Nearly there within 200 ms.
+        let early: f32 = steps[..33].iter().sum();
+        assert!(early > 95.0, "{early}");
+    }
+
+    #[test]
+    fn a_notch_mid_glide_does_not_jerk_the_speed() {
+        // Notches 70 ms apart at 164 Hz: the step never jumps by more than
+        // a little from one frame to the next.
+        let steps = run(
+            &[(0, 100.0), (11, 100.0), (22, 100.0), (33, 100.0)],
+            120,
+            1.0 / 164.0,
+        );
+        let worst = steps
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 2.5, "{worst} in {steps:?}");
+    }
+
+    #[test]
+    fn turning_back_mid_glide_stops_then_goes_back() {
+        let steps = run(&[(0, 100.0), (5, -200.0)], 200, 1.0 / 164.0);
+        let total: f32 = steps.iter().sum();
+        assert!((total + 100.0).abs() < 0.01, "{total}");
+    }
 }
 
 #[cfg(test)]

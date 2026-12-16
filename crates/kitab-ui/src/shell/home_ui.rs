@@ -13,7 +13,7 @@ use gpui::{
     Animation, AnimationExt, AnyElement, AppContext, Bounds, Context, ElementId,
     InteractiveElement, IntoElement, ListAlignment, ListState, MouseButton, MouseDownEvent,
     ObjectFit, ParentElement, Pixels, RenderImage, Styled, StyledImage, Window, canvas, div, img,
-    point, prelude::FluentBuilder, px,
+    prelude::FluentBuilder, px,
 };
 use image::Frame;
 use std::cell::Cell;
@@ -174,19 +174,29 @@ impl HomeView {
     }
 }
 
+/// Home's items' shares of the height: the rows of cards are alike, and
+/// the first item (the stats and the section's title) is as tall, against
+/// a row, as it measured. Rows not measured yet are estimated from these
+/// ([`crate::list_extent`]): GPUI counts them as 0 px, so a long library's
+/// thumb shrank and jumped as rows came into view.
+fn home_weights(heights: &[Option<f32>]) -> Vec<f32> {
+    let mut w = vec![1.0; heights.len()];
+    let row = heights.iter().skip(1).flatten().next().copied();
+    if let (Some(Some(head)), Some(row)) = (heights.first(), row)
+        && row > 0.0
+    {
+        w[0] = head / row;
+    }
+    w
+}
+
 /// How far through a list is (0 at the top, 1 at the end) and how much of
 /// it shows (0–1].
 fn list_fraction(list: &ListState) -> (f32, f32) {
-    let max = f32::from(list.max_offset_for_scrollbar().height);
-    let at = -f32::from(list.scroll_px_offset_for_scrollbar().y);
-    let vh = f32::from(list.viewport_bounds().size.height).max(1.0);
-    if max <= 0.5 {
-        return (0.0, 1.0);
-    }
-    (
-        (at / max).clamp(0.0, 1.0),
-        (vh / (max + vh)).clamp(0.0, 1.0),
-    )
+    let h = crate::list_extent::heights(list);
+    let w = home_weights(&h);
+    let vh = f32::from(list.viewport_bounds().size.height);
+    crate::list_extent::fraction(list, &h, &w, vh)
 }
 
 fn thumb(h: f32, shown: f32, at: f32) -> (f32, f32) {
@@ -440,10 +450,11 @@ impl Workspace {
         let h = f32::from(b.size.height);
         let (th, _) = thumb(h, shown, 0.0);
         let f = ((f32::from(y - b.origin.y) - grab) / (h - th).max(1.0)).clamp(0.0, 1.0);
-        let max = f32::from(self.home.list.max_offset_for_scrollbar().height);
-        self.home
-            .list
-            .set_offset_from_scrollbar(point(px(0.0), px(-f * max)));
+        let list = &self.home.list;
+        let heights = crate::list_extent::heights(list);
+        let weights = home_weights(&heights);
+        let vh = f32::from(list.viewport_bounds().size.height);
+        crate::list_extent::scroll_to_fraction(list, &heights, &weights, vh, f);
         cx.notify();
     }
 
@@ -760,5 +771,22 @@ impl Workspace {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod weight_tests {
+    use super::home_weights;
+
+    #[test]
+    fn the_header_weighs_its_height_in_rows() {
+        let w = home_weights(&[Some(300.0), Some(200.0), None, None]);
+        assert_eq!(w, vec![1.5, 1.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn with_no_row_measured_all_weigh_alike() {
+        assert_eq!(home_weights(&[Some(300.0), None]), vec![1.0, 1.0]);
+        assert!(home_weights(&[]).is_empty());
     }
 }
