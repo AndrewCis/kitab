@@ -269,7 +269,13 @@ jobs:
           else
             echo "version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)-dev" >> "$GITHUB_OUTPUT"
           fi
+      # mupdf-sys picks MSBuild's toolset by Visual Studio version and only
+      # knows VS 2022 (v143); with the runner's VS 2026 it falls back to
+      # VS 2019's v142, whose ARM64 compiler lacks _CountOneBits64, which the
+      # Windows SDK's winnt.h needs (C3861 in HarfBuzz and Tesseract).
       - name: Build
+        env:
+          MUPDF_MSVC_PLATFORM_TOOLSET: v145
         run: python tools/build_release.py
       - name: No Visual C++ runtime needed
         run: python tools/check_imports.py target/release/kitab.exe target/release/kitab_shell.dll target/release/kitab-cli.exe
