@@ -771,7 +771,7 @@ impl Reader {
     /// editor shows it: `settings.ini` and `settings.json` are both open
     /// often, and `.env` has nothing but.
     pub fn title(&self) -> SharedString {
-        let name = if code_lang(&self.path).is_some() {
+        let name = if code_lang(&self.path).is_some() || self.is_code() {
             self.path.file_name()
         } else {
             self.path.file_stem()
@@ -951,7 +951,7 @@ impl Reader {
         let path = self.path.clone();
         let tried = password.clone();
         cx.spawn(async move |this, cx| {
-            let (result, saved) = cx
+            let (result, saved, text) = cx
                 .background_spawn(async move {
                     kitab_os::trace::mark("reader: open");
                     let result = engine.open_styled(&path, password.as_deref(), style);
@@ -961,10 +961,19 @@ impl Reader {
                         .as_ref()
                         .ok()
                         .and_then(|(_, info)| library.opened(&path, info));
-                    (result, saved)
+                    // GitHub #88: a file of a kind Kitab doesn't know
+                    // (`.prefs`, `.prod`, no extension) that is text inside
+                    // opens in the editor.
+                    let text =
+                        matches!(result, Err(OpenError::Unsupported)) && sniffs_as_text(&path);
+                    (result, saved, text)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if text {
+                    this.open_code(kitab_md::code::Lang::Plain, 0.0, false, cx);
+                    return;
+                }
                 this.restore = saved;
                 if result.is_ok() {
                     // Kept in memory only, for tools that reopen the file
@@ -4876,6 +4885,60 @@ pub fn code_lang(path: &std::path::Path) -> Option<kitab_md::code::Lang> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
     kitab_md::code::Lang::from_path(path).filter(|_| !book)
+}
+
+/// Whether a file Kitab couldn't read as a document is text inside
+/// (GitHub #88): only one whose extension names no format Kitab knows, so a
+/// damaged PDF or EPUB still says it's damaged. Reads the first 64 KB.
+fn sniffs_as_text(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let known = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| kitab_core::Format::from_extension(e).is_some());
+    if known {
+        return false;
+    }
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(64 << 10).read_to_end(&mut head))
+        .is_ok()
+        && looks_like_text(&head)
+}
+
+/// UTF-8 (a character cut off at the end is fine), no NUL bytes, and
+/// hardly any other control characters: what a text file looks like.
+/// Empty counts as text.
+fn looks_like_text(head: &[u8]) -> bool {
+    let valid = match std::str::from_utf8(head) {
+        Ok(_) => true,
+        Err(e) => e.error_len().is_none(),
+    };
+    if !valid || head.contains(&0) {
+        return false;
+    }
+    let odd = head
+        .iter()
+        .filter(|&&b| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0c | 0x1b))
+        .count();
+    odd * 100 <= head.len()
+}
+
+#[cfg(test)]
+mod text_sniff_tests {
+    use super::looks_like_text;
+
+    #[test]
+    fn text_is_told_from_binary() {
+        assert!(looks_like_text(b"[window]\nwidth=800\r\nname = Kitab\n"));
+        assert!(looks_like_text("caf\u{e9} \u{1F600}".as_bytes()));
+        assert!(looks_like_text(b""));
+        // A character cut off by the 64 KB read is still text.
+        assert!(looks_like_text(&"\u{e9}".as_bytes()[..1]));
+        assert!(!looks_like_text(b"PK\x03\x04\x00\x00"));
+        assert!(!looks_like_text(&[0xff, 0xfe, 0x41, 0x00]));
+        assert!(!looks_like_text(b"\x01\x02\x03 mostly control"));
+    }
 }
 
 /// Whether the file opens in Kitab's own flowing reader: Markdown, or
