@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Windows on Arm in the Microsoft Store**: a native ARM64 package beside the x64 one, so Snapdragon and other Arm PCs run Kitab without emulation, with Explorer's Kitab thumbnails and right-click tools. (The MuPDF build gains ARM64 support backported from mupdf-rs#277; x64 builds as before.)
+
+### Fixed
+- **Two Settings descriptions (the menu bar and how comics are sized) show in every language again**: their translations had kept the English from before 1.50.0.
+
 ## [1.50.0] - 2026-12-16
 
 Text files open in an editor of their own, a right-click menu you can trim to what you use, pictures you can view on their own, pages that fill the window, comics read as series from one card on Home, a sidebar you can resize, and picking several books at once.
