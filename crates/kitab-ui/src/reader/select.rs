@@ -30,6 +30,30 @@ pub(super) struct SelectState {
     pub anchor: Option<End>,
     pub head: Option<End>,
     pub dragging: bool,
+    /// A double- or triple-click being dragged: by words or lines, and the
+    /// one first clicked ([`grow_by_unit`]).
+    pub unit: Option<(SelectUnit, (End, End))>,
+}
+
+/// What a held double- or triple-click selects as it's dragged.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum SelectUnit {
+    Word,
+    Line,
+}
+
+/// A double- or triple-click held and dragged (GitHub #89): the word (or
+/// line) first clicked stays selected and the selection grows a whole word
+/// (or line) at a time, either way, to `under`, the one under the pointer.
+/// Gives (anchor, head).
+pub(super) fn grow_by_unit<E: Ord + Copy>(first: (E, E), under: (E, E)) -> (E, E) {
+    if under.0 < first.0 {
+        (first.1, under.0)
+    } else if under.1 > first.1 {
+        (first.0, under.1)
+    } else {
+        first
+    }
 }
 
 impl SelectState {
@@ -282,6 +306,14 @@ pub(super) fn word_at(chars: &[TextChar], i: usize) -> (usize, usize) {
     (a, b)
 }
 
+/// The word or line around boundary `i`.
+fn unit_span(unit: SelectUnit, chars: &[TextChar], i: usize) -> (usize, usize) {
+    match unit {
+        SelectUnit::Word => word_at(chars, i),
+        SelectUnit::Line => line_at(chars, i),
+    }
+}
+
 /// The line around boundary `i`.
 pub(super) fn line_at(chars: &[TextChar], i: usize) -> (usize, usize) {
     let i = i.min(chars.len().saturating_sub(1));
@@ -430,25 +462,31 @@ impl Reader {
         if e.modifiers.shift && self.select.anchor.is_some() {
             self.select.head = Some(end);
             self.select.dragging = true;
+            self.select.unit = None;
             cx.notify();
             return;
         }
         let chars = self.layers.chars.get(&end.0).cloned().unwrap_or_default();
-        let span = match e.click_count {
-            2 => Some(word_at(&chars, end.1)),
-            n if n >= 3 => Some(line_at(&chars, end.1)),
+        let unit = match e.click_count {
+            2 => Some(SelectUnit::Word),
+            n if n >= 3 => Some(SelectUnit::Line),
             _ => None,
         };
-        match span {
-            Some((a, b)) => {
-                self.select.anchor = Some((end.0, a));
-                self.select.head = Some((end.0, b));
-                self.select.dragging = false;
+        match unit {
+            Some(unit) => {
+                let (a, b) = unit_span(unit, &chars, end.1);
+                let first = ((end.0, a), (end.0, b));
+                self.select.anchor = Some(first.0);
+                self.select.head = Some(first.1);
+                // Held and dragged, it grows by words or lines.
+                self.select.dragging = true;
+                self.select.unit = Some((unit, first));
             }
             None => {
                 self.select.anchor = Some(end);
                 self.select.head = Some(end);
                 self.select.dragging = true;
+                self.select.unit = None;
             }
         }
         cx.notify();
@@ -465,10 +503,21 @@ impl Reader {
         } else if p.y > vb.bottom() - px(24.0) {
             self.list.scroll_by(px(24.0));
         }
-        if let Some(end) = self.end_at(p, cx)
-            && self.select.head != Some(end)
-        {
-            self.select.head = Some(end);
+        let Some(end) = self.end_at(p, cx) else {
+            return;
+        };
+        let (anchor, head) = match self.select.unit {
+            Some((unit, first)) => {
+                let chars = self.layers.chars.get(&end.0).map_or(&[][..], |c| &c[..]);
+                let (a, b) = unit_span(unit, chars, end.1);
+                let (anchor, head) = grow_by_unit(first, ((end.0, a), (end.0, b)));
+                (Some(anchor), head)
+            }
+            None => (self.select.anchor, end),
+        };
+        if self.select.head != Some(head) || self.select.anchor != anchor {
+            self.select.anchor = anchor;
+            self.select.head = Some(head);
             cx.notify();
         }
     }
@@ -768,6 +817,7 @@ mod tests {
             anchor: Some((0, 0)),
             head: Some((41, PAGE_END)),
             dragging: false,
+            unit: None,
         };
         assert!(s.is_all());
         // Copy clamps the end to the page's characters.
@@ -779,9 +829,33 @@ mod tests {
             anchor: Some((0, 0)),
             head: Some((41, 3)),
             dragging: false,
+            unit: None,
         };
         assert!(!s.is_all());
         assert!(!SelectState::default().is_all());
+    }
+
+    #[test]
+    fn a_held_double_click_grows_a_word_at_a_time_either_way() {
+        // Words as (start, end) on one page: "ab" 0..2, "cd" 3..5, "ef" 6..8.
+        let first = ((0, 3), (0, 5));
+        // Still over the first word: just it.
+        assert_eq!(grow_by_unit(first, ((0, 3), (0, 5))), first);
+        // On to a later word: from the first word's start to its end.
+        assert_eq!(grow_by_unit(first, ((0, 6), (0, 8))), ((0, 3), (0, 8)));
+        // Back to an earlier one: from the first word's end to its start.
+        assert_eq!(grow_by_unit(first, ((0, 0), (0, 2))), ((0, 5), (0, 0)));
+        // Across pages too.
+        assert_eq!(grow_by_unit(first, ((2, 4), (2, 9))), ((0, 3), (2, 9)));
+    }
+
+    #[test]
+    fn a_drag_from_a_word_lands_on_whole_words() {
+        let c = sample();
+        let first = word_at(&c, 4);
+        // The pointer in the middle of "ab" takes all of "ab".
+        let (a, h) = grow_by_unit(first, word_at(&c, 1));
+        assert_eq!((a, h), (5, 0));
     }
 
     /// "ab cd" on line 0 and "ef" on line 1, 10 pt wide characters.

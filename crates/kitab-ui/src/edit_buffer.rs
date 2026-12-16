@@ -406,6 +406,13 @@ impl EditBuffer {
 
     /// Select the word around `offset` (double-click).
     pub fn select_word(&mut self, offset: usize) {
+        let r = self.word_range(offset);
+        self.anchor = r.start;
+        self.head = r.end;
+    }
+
+    /// The word (letters, digits, `_`) around `offset`.
+    pub fn word_range(&self, offset: usize) -> Range<usize> {
         let o = self.clamp(offset);
         let is_word = |c: char| c.is_alphanumeric() || c == '_';
         let start = self.text[..o]
@@ -416,8 +423,7 @@ impl EditBuffer {
         let end = self.text[o..]
             .find(|c: char| !is_word(c))
             .map_or(self.text.len(), |i| o + i);
-        self.anchor = start;
-        self.head = end;
+        start..end
     }
 
     pub fn undo(&mut self) -> bool {

@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::select::SelectUnit;
+
 pub(super) type Key = (usize, u32);
 /// A selection end: unit key and byte offset in its text.
 pub(super) type End = (Key, usize);
@@ -33,6 +35,9 @@ pub(super) struct MdSelect {
     pub anchor: Option<End>,
     pub head: Option<End>,
     pub dragging: bool,
+    /// A double- or triple-click being dragged: by words or whole units,
+    /// and the one first clicked.
+    pub unit: Option<(super::select::SelectUnit, (End, End))>,
 }
 
 impl MdSelect {
@@ -59,6 +64,7 @@ impl MdSelect {
         self.anchor = Some(((0, 0), 0));
         self.head = Some(((blocks - 1, u32::MAX), usize::MAX));
         self.dragging = false;
+        self.unit = None;
     }
 
     /// Forget everything (a new document, or the text changed).
@@ -66,6 +72,7 @@ impl MdSelect {
         self.anchor = None;
         self.head = None;
         self.dragging = false;
+        self.unit = None;
         self.texts.borrow_mut().clear();
     }
 
@@ -123,6 +130,14 @@ impl MdSelect {
         let text = texts.get(&end.0)?;
         let (a, b) = word_bounds(text, end.1);
         Some(((end.0, a), (end.0, b)))
+    }
+
+    /// The word (or whole unit) around `end`.
+    pub fn span_at(&self, unit: SelectUnit, end: End) -> Option<(End, End)> {
+        match unit {
+            SelectUnit::Word => self.word_at(end),
+            SelectUnit::Line => self.unit_at(end),
+        }
     }
 
     /// The whole unit around `end`.
@@ -284,21 +299,24 @@ impl super::Reader {
             return;
         };
         let s = &mut self.md_sel;
-        let span = match e.click_count {
-            2 => s.word_at(end),
-            n if n >= 3 => s.unit_at(end),
+        let unit = match e.click_count {
+            2 => Some(SelectUnit::Word),
+            n if n >= 3 => Some(SelectUnit::Line),
             _ => None,
         };
-        if let Some((a, b)) = span {
+        if let Some((unit, (a, b))) = unit.and_then(|u| Some((u, s.span_at(u, end)?))) {
             s.anchor = Some(a);
             s.head = Some(b);
-            s.dragging = false;
+            // Held and dragged, it grows by words or whole units.
+            s.dragging = true;
+            s.unit = Some((unit, (a, b)));
         } else {
             if !(e.modifiers.shift && s.anchor.is_some()) {
                 s.anchor = Some(end);
             }
             s.head = Some(end);
             s.dragging = true;
+            s.unit = None;
         }
         cx.notify();
     }
@@ -347,10 +365,19 @@ impl super::Reader {
 
     /// The pointer moved while selecting.
     pub(super) fn md_select_move(&mut self, p: Point<Pixels>, cx: &mut gpui::Context<Self>) {
-        if let Some(end) = self.md_sel.end_at(p)
-            && self.md_sel.head != Some(end)
-        {
-            self.md_sel.head = Some(end);
+        let s = &mut self.md_sel;
+        let Some(end) = s.end_at(p) else { return };
+        let (anchor, head) = match s.unit {
+            Some((unit, first)) => {
+                let under = s.span_at(unit, end).unwrap_or((end, end));
+                let (a, h) = super::select::grow_by_unit(first, under);
+                (Some(a), h)
+            }
+            None => (s.anchor, end),
+        };
+        if s.head != Some(head) || s.anchor != anchor {
+            s.anchor = anchor;
+            s.head = Some(head);
             cx.notify();
         }
     }

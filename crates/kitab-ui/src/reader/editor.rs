@@ -55,6 +55,9 @@ pub(super) struct Editor {
     area: Rc<Cell<Option<Bounds<Pixels>>>>,
     generation: u64,
     dragging: bool,
+    /// A double- or triple-click being dragged: by words or lines, and the
+    /// one first clicked.
+    unit_drag: Option<(super::select::SelectUnit, (usize, usize))>,
     /// "Saved" shows for a moment after Ctrl+S.
     pub saved_note: Option<SharedString>,
     /// The note is a failed save's: it shows in the error colour and stays
@@ -144,6 +147,14 @@ struct BarDrag {
 const BAR: f32 = 12.0;
 
 impl Editor {
+    /// The word or line around byte `at`.
+    fn unit_range(&self, unit: super::select::SelectUnit, at: usize) -> std::ops::Range<usize> {
+        match unit {
+            super::select::SelectUnit::Word => self.buf.word_range(at),
+            super::select::SelectUnit::Line => self.buf.line_range(self.buf.line_of(at)),
+        }
+    }
+
     pub fn new(text: String, cx: &mut Context<Reader>) -> Self {
         Self {
             buf: EditBuffer::new(text),
@@ -152,6 +163,7 @@ impl Editor {
             area: Rc::new(Cell::new(None)),
             generation: 0,
             dragging: false,
+            unit_drag: None,
             saved_note: None,
             save_failed: false,
             followed: Cell::new(usize::MAX),
@@ -1359,19 +1371,25 @@ impl Reader {
             return;
         };
         window.focus(&edit.focus);
-        match e.click_count {
-            2 => edit.buf.select_word(at),
-            n if n >= 3 => {
-                let line = edit.buf.line_of(at);
-                let r = edit.buf.line_range(line);
+        let unit = match e.click_count {
+            2 => Some(super::select::SelectUnit::Word),
+            n if n >= 3 => Some(super::select::SelectUnit::Line),
+            _ => None,
+        };
+        match unit {
+            Some(unit) => {
+                let r = edit.unit_range(unit, at);
                 edit.buf.click(r.start, false);
                 edit.buf.click(r.end, true);
+                // Held and dragged, it grows by words or lines.
+                edit.unit_drag = Some((unit, (r.start, r.end)));
             }
-            _ => {
+            None => {
                 edit.buf.click(at, e.modifiers.shift);
-                edit.dragging = true;
+                edit.unit_drag = None;
             }
         }
+        edit.dragging = true;
         cx.notify();
     }
 
@@ -1423,7 +1441,15 @@ impl Reader {
         if let Some(at) = self.offset_at_point(e.position, window)
             && let Some(edit) = self.md.as_mut().and_then(|m| m.edit.as_mut())
         {
-            edit.buf.click(at, true);
+            match edit.unit_drag {
+                Some((unit, first)) => {
+                    let r = edit.unit_range(unit, at);
+                    let (a, h) = super::select::grow_by_unit(first, (r.start, r.end));
+                    edit.buf.click(a, false);
+                    edit.buf.click(h, true);
+                }
+                None => edit.buf.click(at, true),
+            }
             cx.notify();
         }
     }
