@@ -76,7 +76,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Watch".into()),
+            prompt: Some(crate::i18n::tr("Watch").into()),
         });
         let library = self.library.clone();
         cx.spawn(async move |this, cx| {
@@ -95,7 +95,12 @@ impl Workspace {
                 .unwrap_or_else(|| dir.display().to_string());
             let _ = this.update(cx, |ws, cx| {
                 ws.shelves.scanning = true;
-                ws.toast(format!("Looking in {name}…"), false, None, cx);
+                ws.toast(
+                    crate::i18n::trf("Looking in {name}…", &[("name", &name)]),
+                    false,
+                    None,
+                    cx,
+                );
                 cx.notify();
             });
             let added = cx
@@ -106,12 +111,18 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |ws, cx| {
                 ws.shelves.scanning = false;
-                let what = match added {
-                    0 => "no new documents".to_string(),
-                    1 => "1 new document, on Home under All".to_string(),
-                    n => format!("{n} new documents, on Home under All"),
+                let msg = match added {
+                    0 => crate::i18n::trf("Watching {name}: no new documents.", &[("name", &name)]),
+                    1 => crate::i18n::trf(
+                        "Watching {name}: 1 new document, on Home under All.",
+                        &[("name", &name)],
+                    ),
+                    n => crate::i18n::trf(
+                        "Watching {name}: {n} new documents, on Home under All.",
+                        &[("name", &name), ("n", &n.to_string())],
+                    ),
                 };
-                ws.toast(format!("Watching {name}: {what}."), false, None, cx);
+                ws.toast(msg, false, None, cx);
                 ws.load_watched(cx);
                 ws.refresh_shelves(cx);
             });
@@ -137,12 +148,21 @@ impl Workspace {
                 .background_spawn(async move { library.unwatch_folder(&path) })
                 .await;
             let _ = this.update(cx, |ws, cx| {
-                let what = match gone {
-                    0 => "no documents left your library".to_string(),
-                    1 => "1 document left your library".to_string(),
-                    n => format!("{n} documents left your library"),
+                let msg = match gone {
+                    0 => crate::i18n::trf(
+                        "Stopped watching {name}: no documents left your library.",
+                        &[("name", &name)],
+                    ),
+                    1 => crate::i18n::trf(
+                        "Stopped watching {name}: 1 document left your library.",
+                        &[("name", &name)],
+                    ),
+                    n => crate::i18n::trf(
+                        "Stopped watching {name}: {n} documents left your library.",
+                        &[("name", &name), ("n", &n.to_string())],
+                    ),
                 };
-                ws.toast(format!("Stopped watching {name}: {what}."), false, None, cx);
+                ws.toast(msg, false, None, cx);
                 ws.load_watched(cx);
                 ws.refresh_shelves(cx);
             });
@@ -180,7 +200,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Trust".into()),
+            prompt: Some(crate::i18n::tr("Trust").into()),
         });
         let engine = self.engine.clone();
         cx.spawn(async move |this, cx| {
@@ -203,16 +223,27 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |ws, cx| {
                 match result {
-                    Ok(added) if added.len() == 1 => {
-                        ws.toast(format!("Trusted {}.", added[0]), false, None, cx)
-                    }
-                    Ok(added) => ws.toast(
-                        format!("Trusted {} certificates.", added.len()),
+                    Ok(added) if added.len() == 1 => ws.toast(
+                        crate::i18n::trf("Trusted {name}.", &[("name", &added[0])]),
                         false,
                         None,
                         cx,
                     ),
-                    Err(e) => ws.toast(format!("Couldn't trust it: {e}"), true, None, cx),
+                    Ok(added) => ws.toast(
+                        crate::i18n::trf(
+                            "Trusted {n} certificates.",
+                            &[("n", &added.len().to_string())],
+                        ),
+                        false,
+                        None,
+                        cx,
+                    ),
+                    Err(e) => ws.toast(
+                        crate::i18n::trf("Couldn't trust it: {error}", &[("error", &e)]),
+                        true,
+                        None,
+                        cx,
+                    ),
                 }
                 ws.trust_changed(cx);
             });
@@ -229,7 +260,12 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |ws, cx| {
                 if let Err(e) = r {
-                    ws.toast(format!("Couldn't remove it: {e}"), true, None, cx);
+                    ws.toast(
+                        crate::i18n::trf("Couldn't remove it: {error}", &[("error", &e)]),
+                        true,
+                        None,
+                        cx,
+                    );
                 }
                 ws.trust_changed(cx);
             });
@@ -364,7 +400,10 @@ impl Workspace {
             if let Err(e) = r {
                 let _ = this.update(cx, |ws, cx| {
                     ws.toast(
-                        format!("Couldn't change the file icons: {e}"),
+                        crate::i18n::trf(
+                            "Couldn't change the file icons: {error}",
+                            &[("error", &e)],
+                        ),
                         true,
                         None,
                         cx,
@@ -394,19 +433,26 @@ impl Workspace {
                 match r {
                     Ok(()) => {
                         ws.open_default_apps(cx);
-                        let ask = if kitab_os::assoc::DEFAULTS_PAGE.is_empty() {
-                            ""
+                        let name = crate::i18n::tr_any(name);
+                        let msg = if kitab_os::assoc::DEFAULTS_PAGE.is_empty() {
+                            crate::i18n::trf("Kitab is set up for {name}s.", &[("name", name)])
                         } else {
-                            " Pick Kitab for it in Default apps."
+                            crate::i18n::trf(
+                                "Kitab is set up for {name}s. Pick Kitab for it in Default apps.",
+                                &[("name", name)],
+                            )
                         };
-                        ws.toast(
-                            format!("Kitab is set up for {name}s.{ask}"),
-                            false,
-                            None,
-                            cx,
-                        );
+                        ws.toast(msg, false, None, cx);
                     }
-                    Err(e) => ws.toast(format!("Couldn't set up {name}s: {e}"), true, None, cx),
+                    Err(e) => ws.toast(
+                        crate::i18n::trf(
+                            "Couldn't set up {name}s: {error}",
+                            &[("name", crate::i18n::tr_any(name)), ("error", &e)],
+                        ),
+                        true,
+                        None,
+                        cx,
+                    ),
                 }
             });
         })
@@ -425,7 +471,12 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |ws, cx| {
                 ws.system.types = Some(status);
-                ws.toast("Kitab no longer opens these files.", false, None, cx);
+                ws.toast(
+                    crate::i18n::tr("Kitab no longer opens these files."),
+                    false,
+                    None,
+                    cx,
+                );
             });
         })
         .detach();
@@ -476,7 +527,7 @@ impl Workspace {
         let engine = self.engine.clone();
         cx.background_spawn(async move { engine.shrink_caches() })
             .detach();
-        self.toast("Cached pages cleared.", false, None, cx);
+        self.toast(crate::i18n::tr("Cached pages cleared."), false, None, cx);
     }
 
     /// Advanced › Clear reading history, after the row's confirmation.
@@ -491,9 +542,14 @@ impl Workspace {
             let _ = this.update(cx, |ws, cx| {
                 if ok {
                     ws.refresh_recent(cx);
-                    ws.toast("Reading history cleared.", false, None, cx);
+                    ws.toast(crate::i18n::tr("Reading history cleared."), false, None, cx);
                 } else {
-                    ws.toast("Couldn't clear the history.", true, None, cx);
+                    ws.toast(
+                        crate::i18n::tr("Couldn't clear the history."),
+                        true,
+                        None,
+                        cx,
+                    );
                 }
             });
         })
@@ -523,7 +579,12 @@ impl Workspace {
         );
         self.system.confirm_reset = false;
         self.focus_sidebar = false;
-        self.toast("Settings are back to their defaults.", false, None, cx);
+        self.toast(
+            crate::i18n::tr("Settings are back to their defaults."),
+            false,
+            None,
+            cx,
+        );
         cx.notify();
     }
 
@@ -534,7 +595,7 @@ impl Workspace {
         if Style::get(cx).private {
             self.change_style(&|s: &mut Style| s.private = false, cx);
             self.toast(
-                "Private reading is off. Kitab remembers what you read again.",
+                crate::i18n::tr("Private reading is off. Kitab remembers what you read again."),
                 false,
                 None,
                 cx,
@@ -543,8 +604,8 @@ impl Workspace {
         }
         let answer = window.prompt(
             gpui::PromptLevel::Info,
-            "Turn on Private reading?",
-            Some(
+            crate::i18n::tr("Turn on Private reading?"),
+            Some(crate::i18n::tr(
                 "While it's on, Kitab doesn't remember what you open:\n\n\
                  • Your tabs aren't reopened: Kitab starts on Home every time.\n\
                  • Files you open don't appear in Recent, Continue reading or the library.\n\
@@ -553,8 +614,11 @@ impl Workspace {
                  Save writes highlights into the file itself, and Kitab asks before closing one with unsaved highlights.\n\n\
                  What Kitab remembered before stays; to remove it, use Settings › Advanced › Clear history. \
                  Kitab changes your files only when you save them.",
-            ),
-            &["Turn on Private reading", "Cancel"],
+            )),
+            &[
+                crate::i18n::tr("Turn on Private reading"),
+                crate::i18n::tr("Cancel"),
+            ],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -562,7 +626,7 @@ impl Workspace {
                 let _ = this.update(cx, |ws, cx| {
                     ws.change_style(&|s: &mut Style| s.private = true, cx);
                     ws.toast(
-                        "Private reading is on. Nothing you open is remembered.",
+                        crate::i18n::tr("Private reading is on. Nothing you open is remembered."),
                         false,
                         None,
                         cx,
@@ -587,17 +651,24 @@ impl Workspace {
                 Some((before, after)) => {
                     ws.system.db_size = Some(after);
                     ws.toast(
-                        format!(
-                            "Database optimized: {} → {}.",
-                            crate::reader::human_size(before),
-                            crate::reader::human_size(after)
+                        crate::i18n::trf(
+                            "Database optimized: {before} → {after}.",
+                            &[
+                                ("before", &crate::reader::human_size(before)),
+                                ("after", &crate::reader::human_size(after)),
+                            ],
                         ),
                         false,
                         None,
                         cx,
                     );
                 }
-                None => ws.toast("Couldn't optimize the database.", true, None, cx),
+                None => ws.toast(
+                    crate::i18n::tr("Couldn't optimize the database."),
+                    true,
+                    None,
+                    cx,
+                ),
             });
         })
         .detach();
@@ -638,7 +709,12 @@ impl Workspace {
                         let name = out
                             .file_name()
                             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                        ws.toast(format!("Backed up to {name}."), false, None, cx);
+                        ws.toast(
+                            crate::i18n::trf("Backed up to {name}.", &[("name", &name)]),
+                            false,
+                            None,
+                            cx,
+                        );
                     }
                     Err(e) => ws.toast(e, true, None, cx),
                 }
@@ -658,7 +734,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Restore".into()),
+            prompt: Some(crate::i18n::tr("Restore").into()),
         });
         let library = self.library.clone();
         cx.spawn(async move |this, cx| {
@@ -683,7 +759,9 @@ impl Workspace {
                     Ok(info) => {
                         ws.system.restore_ready = Some(info);
                         ws.toast(
-                            "The backup is ready. Quit Kitab and open it again to finish restoring.",
+                            crate::i18n::tr(
+                                "The backup is ready. Quit Kitab and open it again to finish restoring.",
+                            ),
                             false,
                             None,
                             cx,
@@ -768,9 +846,13 @@ impl Workspace {
             .filter(|t| t.id.starts_with(crate::themes::USER_PREFIX))
             .count();
         let text = match (mine, self.theme_problems.len()) {
-            (0, 0) => "No theme files found".to_string(),
-            (n, 0) => format!("{n} theme{} loaded", if n == 1 { "" } else { "s" }),
-            (n, bad) => format!("{n} loaded, {bad} with a problem"),
+            (0, 0) => crate::i18n::tr("No theme files found").to_string(),
+            (1, 0) => crate::i18n::tr("1 theme loaded").to_string(),
+            (n, 0) => crate::i18n::trf("{n} themes loaded", &[("n", &n.to_string())]),
+            (n, bad) => crate::i18n::trf(
+                "{n} loaded, {bad} with a problem",
+                &[("n", &n.to_string()), ("bad", &bad.to_string())],
+            ),
         };
         self.toast(text, !self.theme_problems.is_empty(), None, cx);
         cx.notify();
@@ -795,7 +877,7 @@ impl Workspace {
                     }
                     let text = match meta {
                         Some(m) if m.len() > crate::keymap::MAX_BYTES => {
-                            Some(Err("the file is too big".to_string()))
+                            Some(Err(crate::i18n::tr("the file is too big").to_string()))
                         }
                         Some(_) => Some(std::fs::read_to_string(&path).map_err(|e| e.to_string())),
                         None => None,
@@ -819,15 +901,21 @@ impl Workspace {
                         // macOS's menu bar shows the keys: they may have changed.
                         super::menu_bar::set_native(cx);
                         if let Some(first) = errors.first() {
-                            let more = match errors.len() {
-                                1 => String::new(),
-                                n => format!(" (and {} more)", n - 1),
+                            let msg = match errors.len() {
+                                1 => crate::i18n::trf("keymap.json: {first}.", &[("first", first)]),
+                                n => crate::i18n::trf(
+                                    "keymap.json: {first} (and {n} more).",
+                                    &[("first", first), ("n", &(n - 1).to_string())],
+                                ),
                             };
-                            ws.toast(format!("keymap.json: {first}{more}."), true, None, cx);
+                            ws.toast(msg, true, None, cx);
                         }
                     }
                     Err(e) => ws.toast(
-                        format!("keymap.json: {e}. Keeping the keys you had."),
+                        crate::i18n::trf(
+                            "keymap.json: {error}. Keeping the keys you had.",
+                            &[("error", &e)],
+                        ),
                         true,
                         None,
                         cx,
@@ -1015,7 +1103,12 @@ impl Workspace {
         let errors = crate::keymap::apply(cx, &user);
         super::menu_bar::set_native(cx);
         if let Some(first) = errors.first() {
-            self.toast(format!("keymap.json: {first}."), true, None, cx);
+            self.toast(
+                crate::i18n::trf("keymap.json: {first}.", &[("first", first)]),
+                true,
+                None,
+                cx,
+            );
         }
         let text = crate::keymap::to_json(&user);
         self.keymap_user = Ok(user);
@@ -1035,7 +1128,15 @@ impl Workspace {
             let _ = this.update(cx, |ws, cx| match saved {
                 // Known, so coming back to the window doesn't read it again.
                 Ok(mtime) => ws.keymap_mtime = Some(mtime),
-                Err(e) => ws.toast(format!("Couldn't save keymap.json: {e}"), true, None, cx),
+                Err(e) => ws.toast(
+                    crate::i18n::trf(
+                        "Couldn't save keymap.json: {error}",
+                        &[("error", &e.to_string())],
+                    ),
+                    true,
+                    None,
+                    cx,
+                ),
             });
         })
         .detach();
@@ -1063,7 +1164,15 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |ws, cx| match made {
                 Ok(()) => cx.open_with_system(&path),
-                Err(e) => ws.toast(format!("Couldn't make keymap.json: {e}"), true, None, cx),
+                Err(e) => ws.toast(
+                    crate::i18n::trf(
+                        "Couldn't make keymap.json: {error}",
+                        &[("error", &e.to_string())],
+                    ),
+                    true,
+                    None,
+                    cx,
+                ),
             });
         })
         .detach();
@@ -1089,8 +1198,9 @@ impl Workspace {
         // Read before any download empties the update folder.
         if kitab_os::install::take_failed_update() {
             self.toast(
-                "The last update couldn't replace every file, so Kitab will offer it again. Close other programs using Kitab's folder before you quit."
-                    .to_string(),
+                crate::i18n::tr(
+                    "The last update couldn't replace every file, so Kitab will offer it again. Close other programs using Kitab's folder before you quit.",
+                ),
                 true,
                 None,
                 cx,
@@ -1179,9 +1289,12 @@ impl Workspace {
                 .to_string(),
         ));
         self.toast(
-            format!(
-                "Copied. Quit Kitab, then run {} in a terminal",
-                kitab_os::update::package_command().unwrap_or_default()
+            crate::i18n::trf(
+                "Copied. Quit Kitab, then run {cmd} in a terminal",
+                &[(
+                    "cmd",
+                    kitab_os::update::package_command().unwrap_or_default(),
+                )],
             ),
             false,
             None,
@@ -1248,7 +1361,15 @@ impl Workspace {
             },
             cx,
         );
-        self.toast(format!("Page colour: {}", now.label()), false, None, cx);
+        self.toast(
+            crate::i18n::trf(
+                "Page colour: {colour}",
+                &[("colour", crate::i18n::tr_any(now.label()))],
+            ),
+            false,
+            None,
+            cx,
+        );
     }
 
     /// Settings › About › Install updates automatically. Turned off, an
@@ -1373,17 +1494,21 @@ impl Workspace {
             return None;
         }
         let (label, tip) = match &self.system.update {
-            UpdateState::Downloading(_) => {
-                ("Downloading…", format!("Downloading Kitab {}", r.version))
-            }
+            UpdateState::Downloading(_) => (
+                crate::i18n::tr("Downloading…"),
+                crate::i18n::trf("Downloading Kitab {version}", &[("version", &r.version)]),
+            ),
             UpdateState::Ready(_) => (
-                "Restart to update",
-                format!(
-                    "Kitab {} is ready: restart now, or it installs when Kitab quits",
-                    r.version
+                crate::i18n::tr("Restart to update"),
+                crate::i18n::trf(
+                    "Kitab {version} is ready: restart now, or it installs when Kitab quits",
+                    &[("version", &r.version)],
                 ),
             ),
-            _ => ("Update", format!("Kitab {} is available", r.version)),
+            _ => (
+                crate::i18n::tr("Update"),
+                crate::i18n::trf("Kitab {version} is available", &[("version", &r.version)]),
+            ),
         };
         Some(
             div()
@@ -1545,7 +1670,7 @@ impl Workspace {
         let released = if r.published.is_empty() {
             String::new()
         } else {
-            format!("Released {}. ", r.published)
+            crate::i18n::trf("Released {date}. ", &[("date", &r.published)])
         };
         let panel = div()
             .id("update-dialog")
@@ -1565,21 +1690,27 @@ impl Workspace {
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
-                    .child(format!("Kitab {} is available", r.version)),
+                    .child(crate::i18n::trf(
+                        "Kitab {version} is available",
+                        &[("version", &r.version)],
+                    )),
             )
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.muted))
                     .child(match &self.system.update {
-                        UpdateState::Ready(_) => format!(
-                            "{released}Downloaded and checked. Restart now, or it installs the next time Kitab quits. Your library, marks and settings stay."
+                        UpdateState::Ready(_) => crate::i18n::trf(
+                            "{released}Downloaded and checked. Restart now, or it installs the next time Kitab quits. Your library, marks and settings stay.",
+                            &[("released", &released)],
                         ),
-                        _ if can_install => format!(
-                            "{released}You have {VERSION}. Install downloads it now and puts it in when Kitab restarts: your library, marks and settings stay."
+                        _ if can_install => crate::i18n::trf(
+                            "{released}You have {version}. Install downloads it now and puts it in when Kitab restarts: your library, marks and settings stay.",
+                            &[("released", &released), ("version", VERSION)],
                         ),
-                        _ => format!(
-                            "{released}You have {VERSION}. Install the new version over it: your library, marks and settings stay."
+                        _ => crate::i18n::trf(
+                            "{released}You have {version}. Install the new version over it: your library, marks and settings stay.",
+                            &[("released", &released), ("version", VERSION)],
                         ),
                     }),
             )
@@ -1603,35 +1734,66 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "update-later", "Skip this version", false)
-                            .tip("Hide the Update button until a newer version")
-                            .on_click(cx.listener(|ws, _, window, cx| ws.skip_update(window, cx))),
+                        dialog_button(
+                            st,
+                            "update-later",
+                            crate::i18n::tr("Skip this version"),
+                            false,
+                        )
+                        .tip(crate::i18n::tr("Hide the Update button until a newer version"))
+                        .on_click(cx.listener(|ws, _, window, cx| ws.skip_update(window, cx))),
                     )
                     .child(match &self.system.update {
-                        UpdateState::Ready(_) => dialog_button(st, "update-restart", "Restart now", true)
-                            .tip("Quit, install the update and open Kitab again")
-                            .on_click(cx.listener(|ws, _, window, cx| ws.restart_to_update(window, cx))),
-                        UpdateState::Downloading(_) => {
-                            dialog_button(st, "update-downloading", "Downloading…", true)
-                                .tip("Downloading and checking the update")
+                        UpdateState::Ready(_) => {
+                            dialog_button(
+                                st,
+                                "update-restart",
+                                crate::i18n::tr("Restart now"),
+                                true,
+                            )
+                            .tip(crate::i18n::tr("Quit, install the update and open Kitab again"))
+                            .on_click(
+                                cx.listener(|ws, _, window, cx| ws.restart_to_update(window, cx)),
+                            )
                         }
-                        _ if can_install => dialog_button(st, "update-install", "Install", true)
-                            .tip("Download the update and check it; it goes in when Kitab restarts")
-                            .on_click(cx.listener(|ws, _, _, cx| ws.install_update(cx))),
-                        _ if kitab_os::update::package_command().is_some() => {
-                            dialog_button(st, "update-scoop", "Copy update command", true)
-                                .tip(format!(
-                                    "Quit Kitab, then run {} in a terminal",
-                                    kitab_os::update::package_command().unwrap_or_default()
+                        UpdateState::Downloading(_) => dialog_button(
+                            st,
+                            "update-downloading",
+                            crate::i18n::tr("Downloading…"),
+                            true,
+                        )
+                        .tip(crate::i18n::tr("Downloading and checking the update")),
+                        _ if can_install => {
+                            dialog_button(st, "update-install", crate::i18n::tr("Install"), true)
+                                .tip(crate::i18n::tr(
+                                    "Download the update and check it; it goes in when Kitab restarts",
                                 ))
-                                .on_click(cx.listener(|ws, _, window, cx| {
-                                    ws.copy_scoop_update(cx);
-                                    ws.close_update(window, cx);
-                                }))
+                                .on_click(cx.listener(|ws, _, _, cx| ws.install_update(cx)))
                         }
-                        _ => dialog_button(st, "update-download", "Download", true)
-                            .tip("Open the release page in your browser")
-                            .on_click(cx.listener(|ws, _, window, cx| ws.download_update(window, cx))),
+                        _ if kitab_os::update::package_command().is_some() => dialog_button(
+                            st,
+                            "update-scoop",
+                            crate::i18n::tr("Copy update command"),
+                            true,
+                        )
+                        .tip(crate::i18n::trf(
+                            "Quit Kitab, then run {cmd} in a terminal",
+                            &[(
+                                "cmd",
+                                kitab_os::update::package_command().unwrap_or_default(),
+                            )],
+                        ))
+                        .on_click(cx.listener(|ws, _, window, cx| {
+                            ws.copy_scoop_update(cx);
+                            ws.close_update(window, cx);
+                        })),
+                        _ => {
+                            dialog_button(st, "update-download", crate::i18n::tr("Download"), true)
+                                .tip(crate::i18n::tr("Open the release page in your browser"))
+                                .on_click(
+                                    cx.listener(|ws, _, window, cx| ws.download_update(window, cx)),
+                                )
+                        }
                     }),
             );
         let serial = self.system.update_serial;

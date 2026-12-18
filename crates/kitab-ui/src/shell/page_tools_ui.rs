@@ -43,13 +43,14 @@ impl Tool {
     ];
 
     fn label(self) -> &'static str {
+        use crate::i18n::tr;
         match self {
-            Tool::Arrange => "Arrange pages",
-            Tool::Compress => "Compress",
-            Tool::Number => "Page numbers",
-            Tool::Watermark => "Watermark",
-            Tool::Text => "Save text",
-            Tool::Images => "Save pictures",
+            Tool::Arrange => tr("Arrange pages"),
+            Tool::Compress => tr("Compress"),
+            Tool::Number => tr("Page numbers"),
+            Tool::Watermark => tr("Watermark"),
+            Tool::Text => tr("Save text"),
+            Tool::Images => tr("Save pictures"),
         }
     }
 
@@ -65,15 +66,16 @@ impl Tool {
     }
 
     fn about(self) -> &'static str {
+        use crate::i18n::tr;
         match self {
-            Tool::Arrange => "Delete, move or turn pages on a grid of them.",
-            Tool::Compress => {
-                "A smaller copy. Balanced and Smallest scale down pictures larger than the pages need; text, drawings and fonts stay as sharp as before. Same quality only drops unused and repeated parts."
-            }
-            Tool::Number => "A copy with a number at the bottom of every page.",
-            Tool::Watermark => "A copy with light text across every page.",
-            Tool::Text => "All the text, page by page, as a plain .txt file.",
-            Tool::Images => "Every picture on the pages, as PNG files in a folder you choose.",
+            Tool::Arrange => tr("Delete, move or turn pages on a grid of them."),
+            Tool::Compress => tr(
+                "A smaller copy. Balanced and Smallest scale down pictures larger than the pages need; text, drawings and fonts stay as sharp as before. Same quality only drops unused and repeated parts.",
+            ),
+            Tool::Number => tr("A copy with a number at the bottom of every page."),
+            Tool::Watermark => tr("A copy with light text across every page."),
+            Tool::Text => tr("All the text, page by page, as a plain .txt file."),
+            Tool::Images => tr("Every picture on the pages, as PNG files in a folder you choose."),
         }
     }
 }
@@ -130,7 +132,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if !reader.read(cx).is_pdf() {
-            self.toast("Page tools work on PDFs.", true, None, cx);
+            self.toast(crate::i18n::tr("Page tools work on PDFs."), true, None, cx);
             return;
         }
         if let Some(ix) = self.tabs.iter().position(|t| *t == reader)
@@ -148,7 +150,7 @@ impl Workspace {
             cx.new(|cx| TextField::new(text, false, placeholder, cx))
         };
         let first = field("1", "1", cx);
-        let mark = field("DRAFT", "Text, like DRAFT", cx);
+        let mark = field("DRAFT", crate::i18n::tr("Text, like DRAFT"), cx);
         let mut subs = Vec::new();
         for f in [&first, &mark] {
             subs.push(
@@ -247,7 +249,9 @@ impl Workspace {
                             Estimate::Done(before, after.min(before), exact)
                         }
                         (Err(e), ..) => Estimate::Failed(e),
-                        _ => Estimate::Failed("Couldn't work out the new size.".into()),
+                        _ => Estimate::Failed(
+                            crate::i18n::tr("Couldn't work out the new size.").into(),
+                        ),
                     }
                 })
                 .await;
@@ -291,9 +295,11 @@ impl Workspace {
         Ok(match s.tool {
             Tool::Arrange => return Err(String::new()),
             Tool::Compress => PageOp::Compress(s.shrink),
-            Tool::Number => PageOp::Number(
-                number(&s.first).ok_or("Start at a whole number, like 1.".to_string())?,
-            ),
+            Tool::Number => {
+                PageOp::Number(number(&s.first).ok_or_else(|| {
+                    crate::i18n::tr("Start at a whole number, like 1.").to_string()
+                })?)
+            }
             Tool::Watermark => {
                 let t = s.mark.read(cx).text().trim().to_string();
                 if t.is_empty() {
@@ -324,7 +330,7 @@ impl Workspace {
                 files: false,
                 directories: true,
                 multiple: false,
-                prompt: Some("Save the pictures here".into()),
+                prompt: Some(crate::i18n::tr("Save the pictures here").into()),
             });
             cx.spawn(async move |this, cx| {
                 let picked = rx.await;
@@ -345,7 +351,11 @@ impl Workspace {
                     })
                     .await;
                 let _ = this.update(cx, |ws, cx| match result {
-                    Ok((said, out)) => ws.report(Ok(out), &format!("{said} to"), cx),
+                    Ok((said, out)) => ws.report(
+                        Ok(out),
+                        &crate::i18n::trf("{said} to", &[("said", &said)]),
+                        cx,
+                    ),
                     Err(e) => ws.report(Err(e), "", cx),
                 });
             })
@@ -398,7 +408,11 @@ impl Workspace {
                 })
                 .await;
             let _ = this.update(cx, |ws, cx| match result {
-                Ok((said, out)) => ws.report(Ok(out), &format!("{said}. Saved to"), cx),
+                Ok((said, out)) => ws.report(
+                    Ok(out),
+                    &crate::i18n::trf("{said}. Saved to", &[("said", &said)]),
+                    cx,
+                ),
                 Err(e) => ws.report(Err(e), "", cx),
             });
         })
@@ -527,7 +541,7 @@ impl Workspace {
                     .child(if s.single {
                         s.tool.label()
                     } else {
-                        "Page tools"
+                        crate::i18n::tr("Page tools")
                     }),
             )
             .when(!s.single, |d| d.child(grid))
@@ -535,9 +549,13 @@ impl Workspace {
                 div()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.muted))
-                    .child(format!(
-                        "{} From {title} ({count} pages); the original stays as it is.",
-                        s.tool.about()
+                    .child(crate::i18n::trf(
+                        "{about} From {title} ({count} pages); the original stays as it is.",
+                        &[
+                            ("about", s.tool.about()),
+                            ("title", &title),
+                            ("count", &count.to_string()),
+                        ],
                     )),
             )
             .when(s.tool == Tool::Compress, |d| {
@@ -555,21 +573,21 @@ impl Workspace {
                     })
                 };
                 d.child(row(
-                    "Quality",
+                    crate::i18n::tr("Quality"),
                     segmented(
                         vec![
                             (
-                                SharedString::from("Balanced"),
+                                SharedString::from(crate::i18n::tr("Balanced")),
                                 s.shrink == Shrink::Balanced,
                                 shrink(Shrink::Balanced),
                             ),
                             (
-                                SharedString::from("Smallest"),
+                                SharedString::from(crate::i18n::tr("Smallest")),
                                 s.shrink == Shrink::Smallest,
                                 shrink(Shrink::Smallest),
                             ),
                             (
-                                SharedString::from("Same quality"),
+                                SharedString::from(crate::i18n::tr("Same quality")),
                                 s.shrink == Shrink::Lossless,
                                 shrink(Shrink::Lossless),
                             ),
@@ -582,30 +600,44 @@ impl Workspace {
                         .text_size(px(12.0))
                         .text_color(st.c(|c| c.faint))
                         .child(match s.shrink {
-                            Shrink::Balanced => {
-                                "Pictures at most 150 dpi: fine for reading and printing."
+                            Shrink::Balanced => crate::i18n::tr(
+                                "Pictures at most 150 dpi: fine for reading and printing.",
+                            ),
+                            Shrink::Smallest => {
+                                crate::i18n::tr("Pictures at most 96 dpi: for sending by email.")
                             }
-                            Shrink::Smallest => "Pictures at most 96 dpi: for sending by email.",
-                            Shrink::Lossless => "Pictures unchanged.",
+                            Shrink::Lossless => crate::i18n::tr("Pictures unchanged."),
                         }),
                 )
-                .child(row("Size", {
+                .child(row(crate::i18n::tr("Size"), {
                     use crate::reader::human_size as size;
                     let (text, strong) = match &s.estimates[shrink_ix(s.shrink)] {
-                        None | Some(Estimate::Working) => ("Estimating…".to_string(), false),
+                        None | Some(Estimate::Working) => {
+                            (crate::i18n::tr("Estimating…").to_string(), false)
+                        }
                         Some(Estimate::Done(before, after, exact)) => {
                             let pct = (after * 100)
                                 .checked_div(*before)
                                 .map_or(0, |share| 100 - share.min(100));
                             let text = if *exact {
-                                format!("{} → {} ({pct}% smaller)", size(*before), size(*after))
+                                crate::i18n::trf(
+                                    "{before} → {after} ({pct}% smaller)",
+                                    &[
+                                        ("before", &size(*before)),
+                                        ("after", &size(*after)),
+                                        ("pct", &pct.to_string()),
+                                    ],
+                                )
                             } else if pct < 3 {
-                                "About the same size: little to gain.".to_string()
+                                crate::i18n::tr("About the same size: little to gain.").to_string()
                             } else {
-                                format!(
-                                    "About {pct}% smaller: {} → about {}",
-                                    size(*before),
-                                    size(*after)
+                                crate::i18n::trf(
+                                    "About {pct}% smaller: {before} → about {after}",
+                                    &[
+                                        ("pct", &pct.to_string()),
+                                        ("before", &size(*before)),
+                                        ("after", &size(*after)),
+                                    ],
                                 )
                             };
                             (text, true)
@@ -624,10 +656,16 @@ impl Workspace {
                 }))
             })
             .when(s.tool == Tool::Number, |d| {
-                d.child(row("Start at", field(&s.first).into_any_element()))
+                d.child(row(
+                    crate::i18n::tr("Start at"),
+                    field(&s.first).into_any_element(),
+                ))
             })
             .when(s.tool == Tool::Watermark, |d| {
-                d.child(row("Text", field(&s.mark).into_any_element()))
+                d.child(row(
+                    crate::i18n::tr("Text"),
+                    field(&s.mark).into_any_element(),
+                ))
             })
             .when(!note.is_empty(), |d| {
                 d.child(
@@ -647,12 +685,13 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "page-tools-cancel", "Cancel", false).on_click(
-                            cx.listener(|ws, _, window, cx| ws.close_page_tools(window, cx)),
-                        ),
+                        dialog_button(st, "page-tools-cancel", crate::i18n::tr("Cancel"), false)
+                            .on_click(
+                                cx.listener(|ws, _, window, cx| ws.close_page_tools(window, cx)),
+                            ),
                     )
                     .child(
-                        dialog_button(st, "page-tools-go", "Save…", true)
+                        dialog_button(st, "page-tools-go", crate::i18n::tr("Save…"), true)
                             .when(!ready, |b| b.opacity(0.45))
                             .on_click(
                                 cx.listener(|ws, _, window, cx| ws.run_page_tool(window, cx)),

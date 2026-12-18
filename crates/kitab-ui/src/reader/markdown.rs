@@ -409,7 +409,7 @@ impl Reader {
                 .flex()
                 .justify_center()
                 .text_color(st.c(|c| c.faint))
-                .child("This file is empty.")
+                .child(crate::i18n::tr("This file is empty."))
                 .into_any_element();
         };
         // Diagrams in this block are asked for before it draws; an expanded
@@ -605,7 +605,13 @@ fn block_el(d: &Draw, block: &Block, depth: usize, cx: &mut Context<Reader>) -> 
         Block::Mermaid(src) => mermaid_el(d, src, cx),
         Block::Math(src) => match &*parsed_math(src) {
             Ok(node) => super::math_view::display(d.st, node, BODY * d.scale * 1.15),
-            Err(e) => source_box(d, "Math", &format!("Can't read this TeX: {e}"), src),
+            Err(e) => source_box(
+                d,
+                crate::i18n::tr("Math"),
+                &crate::i18n::trf("Can't read this TeX: {error}", &[("error", e)]),
+                src,
+                true,
+            ),
         },
         Block::Table { aligns, head, rows } => table_el(d, aligns, head, rows, cx),
         Block::Rule => div()
@@ -937,7 +943,11 @@ fn code_el(
                             st.c(|c| c.faint)
                         })
                         .hover(|b| b.bg(st.hover_bg()).text_color(st.c(|c| c.text)))
-                        .tip(if done { "Copied" } else { "Copy code" })
+                        .tip(if done {
+                            crate::i18n::tr("Copied")
+                        } else {
+                            crate::i18n::tr("Copy code")
+                        })
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                 copy_text.clone(),
@@ -1107,9 +1117,13 @@ fn mermaid_el(d: &Draw, src: &str, cx: &mut Context<Reader>) -> AnyElement {
     let expanded = d.expanded.get(&key);
     let Some((image, w, h)) = d.diagrams.picture(src, st, d.scale, expanded.is_some()) else {
         return match d.diagrams.map.get(&super::mermaid::key(src, st, d.scale)) {
-            Some(super::mermaid::Diagram::Failed(e)) => {
-                source_box(d, "Mermaid diagram", &format!("Can't draw this: {e}"), src)
-            }
+            Some(super::mermaid::Diagram::Failed(e)) => source_box(
+                d,
+                crate::i18n::tr("Mermaid diagram"),
+                &crate::i18n::trf("Can't draw this: {error}", &[("error", e)]),
+                src,
+                false,
+            ),
             _ => div()
                 .mb(d.px(16.0))
                 .h(d.px(120.0))
@@ -1124,7 +1138,7 @@ fn mermaid_el(d: &Draw, src: &str, cx: &mut Context<Reader>) -> AnyElement {
     let title = d
         .heading
         .clone()
-        .unwrap_or_else(|| "Mermaid diagram".to_string());
+        .unwrap_or_else(|| crate::i18n::tr("Mermaid diagram").to_string());
     let open = {
         let (reader, src) = (reader.clone(), src.to_string());
         move |_: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut App| {
@@ -1188,7 +1202,7 @@ fn mermaid_el(d: &Draw, src: &str, cx: &mut Context<Reader>) -> AnyElement {
                 dv::tool(
                     d.id("md-diagram-expand"),
                     "fit-width",
-                    "Expand to the window's width",
+                    crate::i18n::tr("Expand to the window's width"),
                     st,
                 )
                 .on_click(toggle),
@@ -1197,7 +1211,7 @@ fn mermaid_el(d: &Draw, src: &str, cx: &mut Context<Reader>) -> AnyElement {
                 dv::tool(
                     d.id("md-diagram-open"),
                     "expand",
-                    "Open larger  (double-click)",
+                    crate::i18n::tr("Open larger  (double-click)"),
                     st,
                 )
                 .on_click(open),
@@ -1266,7 +1280,7 @@ fn mermaid_el(d: &Draw, src: &str, cx: &mut Context<Reader>) -> AnyElement {
             reader.clone(),
         ))
         .child(
-            dv::tool(d.id("md-diagram-fit"), "focus", "Fit", st).on_click({
+            dv::tool(d.id("md-diagram-fit"), "focus", crate::i18n::tr("Fit"), st).on_click({
                 let reader = reader.clone();
                 move |_, _, cx| {
                     let _ = reader.update(cx, |r, cx| r.diagram_fit(target, cx));
@@ -1277,7 +1291,7 @@ fn mermaid_el(d: &Draw, src: &str, cx: &mut Context<Reader>) -> AnyElement {
             dv::tool(
                 d.id("md-diagram-open"),
                 "expand",
-                "Open larger  (double-click)",
+                crate::i18n::tr("Open larger  (double-click)"),
                 st,
             )
             .on_click(open),
@@ -1289,7 +1303,7 @@ fn mermaid_el(d: &Draw, src: &str, cx: &mut Context<Reader>) -> AnyElement {
             dv::tool(
                 d.id("md-diagram-collapse"),
                 "collapse",
-                "Back to the column",
+                crate::i18n::tr("Back to the column"),
                 st,
             )
             .on_click(toggle),
@@ -1323,13 +1337,13 @@ fn mermaid_el(d: &Draw, src: &str, cx: &mut Context<Reader>) -> AnyElement {
                     .bottom(px(10.0))
                     .text_size(px(11.5))
                     .text_color(st.c(|c| c.faint))
-                    .child("Drag to move"),
+                    .child(crate::i18n::tr("Drag to move")),
             ),
         )
         .into_any_element()
 }
 
-fn source_box(d: &Draw, title: &'static str, note: &str, src: &str) -> AnyElement {
+fn source_box(d: &Draw, title: &'static str, note: &str, src: &str, math: bool) -> AnyElement {
     let st = d.st;
     div()
         .mb(d.px(16.0))
@@ -1361,14 +1375,14 @@ fn source_box(d: &Draw, title: &'static str, note: &str, src: &str) -> AnyElemen
         )
         .child(
             div()
-                .font_family(if title == "Math" {
+                .font_family(if math {
                     SharedString::from(crate::style::math_font())
                 } else {
                     st.code_font()
                 })
-                .text_size(d.px(BODY * if title == "Math" { 1.0 } else { 0.85 }))
+                .text_size(d.px(BODY * if math { 1.0 } else { 0.85 }))
                 .text_color(st.c(|c| c.text))
-                .when(title == "Math", |el| el.flex().justify_center().italic())
+                .when(math, |el| el.flex().justify_center().italic())
                 .children(src.split('\n').map(|l| div().child(l.to_string()))),
         )
         .into_any_element()
@@ -1542,7 +1556,9 @@ fn table_el(
             .cursor(gpui::CursorStyle::ResizeColumn)
             .when(held, |e| e.bg(accent.opacity(0.6)))
             .when(!held, |e| e.hover(|h| h.bg(accent.opacity(0.35))))
-            .tip("Drag to resize the column. Double-click for the automatic widths")
+            .tip(crate::i18n::tr(
+                "Drag to resize the column. Double-click for the automatic widths",
+            ))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |r, e: &gpui::MouseDownEvent, _, cx| {
@@ -1720,10 +1736,11 @@ fn callout_el(
         color: colour,
     };
     let heading = if title.is_empty() {
+        let label = kitab_md::callout_label(kind);
         div()
             .font_weight(gpui::FontWeight::BOLD)
             .text_color(colour)
-            .child(kitab_md::callout_label(kind))
+            .child(crate::i18n::tr_any(&label).to_string())
             .into_any_element()
     } else {
         inline_el(d, title, base, cx)
@@ -1762,7 +1779,7 @@ fn video_el(d: &Draw, url: &str, title: &str) -> AnyElement {
     let st = d.st;
     let open = url.to_string();
     let label = if title.is_empty() {
-        "YouTube video".to_string()
+        crate::i18n::tr("YouTube video").to_string()
     } else {
         title.to_string()
     };
@@ -1811,7 +1828,10 @@ fn video_el(d: &Draw, url: &str, title: &str) -> AnyElement {
         .border_1()
         .border_color(st.c(|c| c.line))
         .cursor_pointer()
-        .tip(format!("Play in your browser: {url}"))
+        .tip(crate::i18n::trf(
+            "Play in your browser: {url}",
+            &[("url", url)],
+        ))
         .on_click(move |_, _, cx: &mut App| cx.open_url(&open));
     frame_el.style().aspect_ratio = Some(16.0 / 9.0);
     frame_el
@@ -1887,8 +1907,8 @@ fn video_el(d: &Draw, url: &str, title: &str) -> AnyElement {
                 )
                 .child(
                     chip(match at {
-                        Some(t) => format!("Starts at {t}"),
-                        None => "Opens in browser".to_string(),
+                        Some(t) => crate::i18n::trf("Starts at {time}", &[("time", &t)]),
+                        None => crate::i18n::tr("Opens in browser").to_string(),
                     })
                     .child(
                         svg()
@@ -2101,7 +2121,14 @@ fn image_el(d: &Draw, src: &str, alt: &str, size: (Option<f32>, Option<f32>)) ->
     };
     if lower.starts_with("http://") || lower.starts_with("https://") {
         let host = src.split('/').nth(2).unwrap_or(src);
-        return placeholder(format!("Remote image from {host} is blocked. {alt}"));
+        return placeholder(if alt.is_empty() {
+            crate::i18n::trf("Remote image from {host} is blocked.", &[("host", host)])
+        } else {
+            crate::i18n::trf(
+                "Remote image from {host} is blocked. {alt}",
+                &[("host", host), ("alt", alt)],
+            )
+        });
     }
     let clean = src
         .split(['?', '#'])
@@ -2115,8 +2142,8 @@ fn image_el(d: &Draw, src: &str, alt: &str, size: (Option<f32>, Option<f32>)) ->
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
     let media = match ext.as_str() {
-        "mp4" | "webm" | "ogv" | "mov" | "m4v" => Some("Video"),
-        "mp3" | "wav" | "ogg" | "oga" | "m4a" | "aac" | "flac" => Some("Audio"),
+        "mp4" | "webm" | "ogv" | "mov" | "m4v" => Some(crate::i18n::tr("Video")),
+        "mp3" | "wav" | "ogg" | "oga" | "m4a" | "aac" | "flac" => Some(crate::i18n::tr("Audio")),
         _ => None,
     };
     if let Some(kind) = media {
@@ -2153,13 +2180,13 @@ fn image_el(d: &Draw, src: &str, alt: &str, size: (Option<f32>, Option<f32>)) ->
                         .flex_none()
                         .text_color(st.c(|c| c.accent))
                         .cursor_pointer()
-                        .child("Open")
+                        .child(crate::i18n::tr("Open"))
                         .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx: &mut App| {
                             cx.open_with_system(&path)
                         }),
                 )
             })
-            .when(!exists, |el| el.child("(not found)"))
+            .when(!exists, |el| el.child(crate::i18n::tr("(not found)")))
             .into_any_element();
     }
     if is_file(&path) {
@@ -2177,9 +2204,9 @@ fn image_el(d: &Draw, src: &str, alt: &str, size: (Option<f32>, Option<f32>)) ->
             .rounded(px(6.0))
             .into_any_element()
     } else {
-        placeholder(format!(
-            "Image not found: {}",
-            if alt.is_empty() { src } else { alt }
+        placeholder(crate::i18n::trf(
+            "Image not found: {what}",
+            &[("what", if alt.is_empty() { src } else { alt })],
         ))
     }
 }
@@ -2462,7 +2489,7 @@ impl Reader {
                         .text_color(st.c(|c| c.text))
                         .cursor_pointer()
                         .hover(|b| b.bg(st.raised_hover()))
-                        .tip("Edit this file  Ctrl+E")
+                        .tip(crate::i18n::tr("Edit this file  Ctrl+E"))
                         .on_click(cx.listener(|r, _, window, cx| r.toggle_edit(window, cx)))
                         .child(
                             svg()
@@ -2470,7 +2497,7 @@ impl Reader {
                                 .size(px(14.0))
                                 .text_color(st.c(|c| c.accent)),
                         )
-                        .child("Edit"),
+                        .child(crate::i18n::tr("Edit")),
                 )
                 .into_any_element(),
         )

@@ -130,7 +130,8 @@ impl Workspace {
                 match next {
                     SeriesNext::Next(next) => {
                         ws.chapter_hunt = None;
-                        let text = format!("Next chapter: {}", stem_of(&next));
+                        let text =
+                            crate::i18n::trf("Next chapter: {name}", &[("name", &stem_of(&next))]);
                         ws.open_in_place(&reader, next.clone(), window, cx);
                         if let Some(new) = ws.tabs.iter().find(|t| t.read(cx).path == next) {
                             ws.chapter_hunt = Some(Hunt::opened(new.entity_id()));
@@ -142,7 +143,12 @@ impl Workspace {
                             reader: id,
                             state: HuntState::Said(Instant::now()),
                         });
-                        ws.toast("That was the last chapter.", false, None, cx);
+                        ws.toast(
+                            crate::i18n::tr("That was the last chapter."),
+                            false,
+                            None,
+                            cx,
+                        );
                     }
                     SeriesNext::NotSeries => {
                         ws.chapter_hunt = Some(Hunt {
@@ -226,8 +232,11 @@ impl Workspace {
                 // The offer runs from when it shows.
                 offer.first = Instant::now();
                 let text = match &next {
-                    Some(p) => format!("End of the book. Go on again to open {}.", file_name(p)),
-                    None => "That was the last book in this folder.".to_string(),
+                    Some(p) => crate::i18n::trf(
+                        "End of the book. Go on again to open {name}.",
+                        &[("name", &file_name(p))],
+                    ),
+                    None => crate::i18n::tr("That was the last book in this folder.").to_string(),
                 };
                 ws.toast(text, false, None, cx);
                 let serial = ws.tools.toast_serial;

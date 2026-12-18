@@ -162,7 +162,7 @@ impl Workspace {
                     .py(px(6.0))
                     .text_size(st.px(|m| m.ui_text))
                     .text_color(st.c(|c| c.faint))
-                    .child("No chapters match."),
+                    .child(crate::i18n::tr("No chapters match.")),
             );
         }
         for (ix, path, done) in rows {

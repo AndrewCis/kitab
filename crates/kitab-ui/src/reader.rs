@@ -2391,7 +2391,10 @@ impl Reader {
         // nothing (the keys and the palette reached here silently).
         if self.status == Status::Open && !self.can_spread() {
             cx.emit(ReaderEvent::Note(
-                "Markdown flows to fit the window, one page across. Two pages and book view are for PDFs, books and comics.".into(),
+                crate::i18n::tr(
+                    "Markdown flows to fit the window, one page across. Two pages and book view are for PDFs, books and comics.",
+                )
+                .into(),
             ));
             return;
         }
@@ -2733,16 +2736,20 @@ impl Reader {
     pub fn print_source(&self) -> Result<(DocHandle, Vec<SizePt>), &'static str> {
         if self.md.is_some() {
             // Laid out on paper first (Workspace::prepare_md_print).
-            return Err("Markdown is laid out for paper before it prints.");
+            return Err(crate::i18n::tr(
+                "Markdown is laid out for paper before it prints.",
+            ));
         }
         let (Some(doc), Some(info)) = (self.doc, self.info.as_ref()) else {
-            return Err("The document isn't open yet.");
+            return Err(crate::i18n::tr("The document isn't open yet."));
         };
         if self.status != Status::Open {
-            return Err("The document isn't open yet.");
+            return Err(crate::i18n::tr("The document isn't open yet."));
         }
         if !info.permissions.print {
-            return Err("This PDF's owner doesn't allow printing it.");
+            return Err(crate::i18n::tr(
+                "This PDF's owner doesn't allow printing it.",
+            ));
         }
         let sizes = (0..self.page_count())
             .map(|i| self.page_size_pt(i))
@@ -2816,23 +2823,32 @@ impl Reader {
                                 tile: None,
                                 generation,
                             };
-                            let bmp = engine
-                                .render(doc, req)?
-                                .ok_or("the page changed while saving; try again")?;
+                            let bmp = engine.render(doc, req)?.ok_or_else(|| {
+                                crate::i18n::tr("the page changed while saving; try again")
+                            })?;
                             let png = png_from_bgra(bmp.width, bmp.height, bmp.bgra)
-                                .ok_or("could not encode the image")?;
-                            std::fs::write(&out, png)
-                                .map_err(|e| format!("could not save: {e}"))?;
+                                .ok_or_else(|| crate::i18n::tr("could not encode the image"))?;
+                            std::fs::write(&out, png).map_err(|e| {
+                                crate::i18n::trf(
+                                    "could not save: {error}",
+                                    &[("error", &e.to_string())],
+                                )
+                            })?;
                         }
                         PageExport::Text => {
                             let text = engine.page_text(doc, page as u32).unwrap_or_default();
                             if text.trim().is_empty() {
-                                return Err(
-                                    "this page has no text (it may be a scanned image)".to_string()
-                                );
+                                return Err(crate::i18n::tr(
+                                    "this page has no text (it may be a scanned image)",
+                                )
+                                .to_string());
                             }
-                            std::fs::write(&out, text)
-                                .map_err(|e| format!("could not save: {e}"))?;
+                            std::fs::write(&out, text).map_err(|e| {
+                                crate::i18n::trf(
+                                    "could not save: {error}",
+                                    &[("error", &e.to_string())],
+                                )
+                            })?;
                         }
                         PageExport::Pdf => {
                             engine.extract_pages(&src, unlock.as_deref(), &[page as u32], &out)?
@@ -3433,15 +3449,25 @@ impl Reader {
                     .bg(st.c(|c| c.desk))
                     .text_color(st.c(|c| c.faint))
                     .text_size(st.px(|m| m.ui_text))
-                    .child("Opening…")
+                    .child(crate::i18n::tr("Opening…"))
                     .into_any_element(),
             ),
             Status::Failed(e) => {
                 let body = match e {
-                    OpenError::NotFound => "The file isn't there any more. It may have been moved or deleted.".to_string(),
-                    OpenError::Unsupported => "This isn't a document Kitab can read, or the file is damaged beyond repair.".to_string(),
-                    OpenError::Failed(_) => "The file is damaged or uses something Kitab can't read yet.".to_string(),
-                    _ => "Something went wrong while opening the file.".to_string(),
+                    OpenError::NotFound => crate::i18n::tr(
+                        "The file isn't there any more. It may have been moved or deleted.",
+                    )
+                    .to_string(),
+                    OpenError::Unsupported => crate::i18n::tr(
+                        "This isn't a document Kitab can read, or the file is damaged beyond repair.",
+                    )
+                    .to_string(),
+                    OpenError::Failed(_) => crate::i18n::tr(
+                        "The file is damaged or uses something Kitab can't read yet.",
+                    )
+                    .to_string(),
+                    _ => crate::i18n::tr("Something went wrong while opening the file.")
+                        .to_string(),
                 };
                 let missing = matches!(e, OpenError::NotFound);
                 let action = |id: &'static str, label: &'static str, primary: bool| {
@@ -3467,67 +3493,77 @@ impl Reader {
                 };
                 let path = self.path.display().to_string();
                 Some(
-                    placeholder("alert", "Kitab can't open this file".into(), body)
-                        .child(
-                            div()
-                                .max_w(px(420.0))
-                                .text_size(px(12.0))
-                                .text_color(st.c(|c| c.faint))
-                                .text_center()
-                                .child(path),
-                        )
-                        .child(
-                            div()
-                                .mt(px(10.0))
-                                .flex()
-                                .flex_wrap()
-                                .justify_center()
-                                .gap(px(8.0))
-                                .child(if missing {
-                                    action("failed-locate", "Locate…", true).on_click(
-                                        cx.listener(|_, _, _, cx| cx.emit(ReaderEvent::Locate)),
+                    placeholder(
+                        "alert",
+                        crate::i18n::tr("Kitab can't open this file").into(),
+                        body,
+                    )
+                    .child(
+                        div()
+                            .max_w(px(420.0))
+                            .text_size(px(12.0))
+                            .text_color(st.c(|c| c.faint))
+                            .text_center()
+                            .child(path),
+                    )
+                    .child(
+                        div()
+                            .mt(px(10.0))
+                            .flex()
+                            .flex_wrap()
+                            .justify_center()
+                            .gap(px(8.0))
+                            .child(if missing {
+                                action("failed-locate", crate::i18n::tr("Locate…"), true).on_click(
+                                    cx.listener(|_, _, _, cx| cx.emit(ReaderEvent::Locate)),
+                                )
+                            } else {
+                                action("failed-retry", crate::i18n::tr("Try again"), true)
+                                    .on_click(cx.listener(|r, _, _, cx| r.open(None, cx)))
+                            })
+                            .when(missing, |d| {
+                                d.child(
+                                    action("failed-retry", crate::i18n::tr("Try again"), false)
+                                        .on_click(cx.listener(|r, _, _, cx| r.open(None, cx))),
+                                )
+                            })
+                            .when(!missing, |d| {
+                                let path = self.path.clone();
+                                d.child(
+                                    action(
+                                        "failed-reveal",
+                                        if cfg!(target_os = "macos") {
+                                            crate::i18n::tr("Show in Finder")
+                                        } else {
+                                            crate::i18n::tr("Show in folder")
+                                        },
+                                        false,
                                     )
-                                } else {
-                                    action("failed-retry", "Try again", true)
-                                        .on_click(cx.listener(|r, _, _, cx| r.open(None, cx)))
-                                })
-                                .when(missing, |d| {
-                                    d.child(
-                                        action("failed-retry", "Try again", false)
-                                            .on_click(cx.listener(|r, _, _, cx| r.open(None, cx))),
-                                    )
-                                })
-                                .when(!missing, |d| {
-                                    let path = self.path.clone();
-                                    d.child(
-                                        action(
-                                            "failed-reveal",
-                                            if cfg!(target_os = "macos") {
-                                                "Show in Finder"
-                                            } else {
-                                                "Show in folder"
-                                            },
-                                            false,
-                                        )
-                                        .on_click(
-                                            move |_, _, cx| {
-                                                let path = path.clone();
-                                                cx.background_spawn(async move {
-                                                    let _ = kitab_os::reveal_in_folder(&path);
-                                                })
-                                                .detach();
-                                            },
-                                        ),
-                                    )
-                                })
-                                .child(action("failed-forget", "Remove from Home", false).on_click(
-                                    cx.listener(|_, _, _, cx| cx.emit(ReaderEvent::Forget)),
-                                ))
-                                .child(action("failed-close", "Close tab", false).on_click(
-                                    cx.listener(|_, _, _, cx| cx.emit(ReaderEvent::CloseMe)),
-                                )),
-                        )
-                        .into_any_element(),
+                                    .on_click(
+                                        move |_, _, cx| {
+                                            let path = path.clone();
+                                            cx.background_spawn(async move {
+                                                let _ = kitab_os::reveal_in_folder(&path);
+                                            })
+                                            .detach();
+                                        },
+                                    ),
+                                )
+                            })
+                            .child(
+                                action("failed-forget", crate::i18n::tr("Remove from Home"), false)
+                                    .on_click(
+                                        cx.listener(|_, _, _, cx| cx.emit(ReaderEvent::Forget)),
+                                    ),
+                            )
+                            .child(
+                                action("failed-close", crate::i18n::tr("Close tab"), false)
+                                    .on_click(
+                                        cx.listener(|_, _, _, cx| cx.emit(ReaderEvent::CloseMe)),
+                                    ),
+                            ),
+                    )
+                    .into_any_element(),
                 )
             }
             Status::NeedsPassword { wrong } => {
@@ -3543,8 +3579,9 @@ impl Reader {
                 Some(
                     placeholder(
                         "lock",
-                        "This document is password protected".into(),
-                        "Enter the password to open it. Kitab doesn't keep it.".into(),
+                        crate::i18n::tr("This document is password protected").into(),
+                        crate::i18n::tr("Enter the password to open it. Kitab doesn't keep it.")
+                            .into(),
                     )
                     .child(
                         div()
@@ -3584,7 +3621,9 @@ impl Reader {
                             .overflow_hidden()
                             .when(dots.chars().count() > 30, |d| d.justify_end())
                             .child(if dots.is_empty() {
-                                div().text_color(st.c(|c| c.faint)).child("Password")
+                                div()
+                                    .text_color(st.c(|c| c.faint))
+                                    .child(crate::i18n::tr("Password"))
                             } else {
                                 div().flex_none().whitespace_nowrap().child(dots)
                             }),
@@ -3607,7 +3646,7 @@ impl Reader {
                             .on_click(cx.listener(|r, _, window, cx| {
                                 r.submit_password(&SubmitPassword, window, cx)
                             }))
-                            .child("Open"),
+                            .child(crate::i18n::tr("Open")),
                     )
                     .child(
                         div()
@@ -3615,7 +3654,7 @@ impl Reader {
                             .text_size(px(12.0))
                             .text_color(st.c(|c| c.bad))
                             .child(if wrong {
-                                "That password isn't right. Try again."
+                                crate::i18n::tr("That password isn't right. Try again.")
                             } else {
                                 ""
                             }),
@@ -3651,7 +3690,9 @@ impl Render for Reader {
                 .bg(st.c(|c| c.bg))
                 .text_size(st.px(|m| m.ui_text))
                 .text_color(st.c(|c| c.muted))
-                .child("This document hit a problem while being drawn. Changes you hadn't saved are kept; close the tab and open it again.")
+                .child(crate::i18n::tr(
+                    "This document hit a problem while being drawn. Changes you hadn't saved are kept; close the tab and open it again.",
+                ))
                 .into_any_element()
         })
     }
@@ -4515,7 +4556,7 @@ impl Reader {
             return Some(match st.page_nav {
                 PageNav::Stepper => vec![
                     nav_button("prev-screen", "chevron-left", st)
-                        .tip("Up a screen  Page Up")
+                        .tip(crate::i18n::tr("Up a screen  Page Up"))
                         .on_click(cx.listener(|r, _, _, cx| {
                             r.list.scroll_by(px(-r.viewport.1 * 0.9));
                             cx.notify()
@@ -4523,7 +4564,7 @@ impl Reader {
                         .into_any_element(),
                     read,
                     nav_button("next-screen", "chevron-right", st)
-                        .tip("Down a screen  Page Down")
+                        .tip(crate::i18n::tr("Down a screen  Page Down"))
                         .on_click(cx.listener(|r, _, _, cx| {
                             r.list.scroll_by(px(r.viewport.1 * 0.9));
                             cx.notify()
@@ -4553,13 +4594,18 @@ impl Reader {
             ],
             PageNav::Stepper => vec![
                 nav_button("prev-page", "chevron-left", st)
-                    .tip("Previous page  Left")
+                    .tip(crate::i18n::tr("Previous page  Left"))
                     .on_click(cx.listener(|r, _, _, cx| r.prev_page(cx)))
                     .into_any_element(),
                 field,
-                div().child(format!("of {count}")).into_any_element(),
+                div()
+                    .child(crate::i18n::trf(
+                        "of {count}",
+                        &[("count", &count.to_string())],
+                    ))
+                    .into_any_element(),
                 nav_button("next-page", "chevron-right", st)
-                    .tip("Next page  Right")
+                    .tip(crate::i18n::tr("Next page  Right"))
                     .on_click(cx.listener(|r, _, _, cx| r.next_page(cx)))
                     .into_any_element(),
             ],
@@ -4567,9 +4613,16 @@ impl Reader {
             PageNav::Hidden => {
                 self.page_edit.as_ref()?;
                 vec![
-                    div().child("Go to page").into_any_element(),
+                    div()
+                        .child(crate::i18n::tr("Go to page"))
+                        .into_any_element(),
                     field,
-                    div().child(format!("of {count}")).into_any_element(),
+                    div()
+                        .child(crate::i18n::trf(
+                            "of {count}",
+                            &[("count", &count.to_string())],
+                        ))
+                        .into_any_element(),
                 ]
             }
         })
@@ -4667,7 +4720,7 @@ impl Reader {
             })
             .when(editing, |d| d.bg(st.c(|c| c.hover)).shadow(st.well()))
             .when(!editing, |d| d.hover(|d| d.bg(st.hover_bg())))
-            .tip("Go to page  Ctrl+G")
+            .tip(crate::i18n::tr("Go to page  Ctrl+G"))
             .child(if editing {
                 div()
                     .flex()

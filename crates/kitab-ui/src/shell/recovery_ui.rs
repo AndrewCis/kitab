@@ -73,16 +73,19 @@ impl Workspace {
                         .map_or_else(|| u.path.display().to_string(), |n| n.to_string_lossy().into_owned())
                 })
                 .collect();
-            let detail = format!(
-                "Changes not saved in {} were kept. Restore them? They open with the changes in place, still to be saved.",
-                names.join(", ")
+            let detail = crate::i18n::trf(
+                "Changes not saved in {files} were kept. Restore them? They open with the changes in place, still to be saved.",
+                &[("files", &names.join(crate::i18n::tr(", ")))],
             );
             let Ok(answer) = this.update_in(cx, |_, window, cx| {
                 window.prompt(
                     PromptLevel::Warning,
-                    "Kitab closed unexpectedly",
+                    crate::i18n::tr("Kitab closed unexpectedly"),
                     Some(&detail),
-                    &["Restore", "Let them go"],
+                    &[
+                        crate::i18n::tr("Restore"),
+                        crate::i18n::tr("Let them go"),
+                    ],
                     cx,
                 )
             }) else {

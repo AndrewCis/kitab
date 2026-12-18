@@ -85,7 +85,7 @@ impl Reader {
                         .text_size(px(12.5))
                         .text_color(st.c(|c| c.text))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child("Click on a page where the signature goes.")
+                        .child(crate::i18n::tr("Click on a page where the signature goes."))
                         .child(
                             div()
                                 .id("placing-cancel")
@@ -98,7 +98,7 @@ impl Reader {
                                 .text_color(st.c(|c| c.muted))
                                 .cursor_pointer()
                                 .hover(|d| d.bg(st.hover_bg()))
-                                .child("Cancel")
+                                .child(crate::i18n::tr("Cancel"))
                                 .on_click(cx.listener(|r, _, _, cx| r.stop_placing(cx))),
                         ),
                 )

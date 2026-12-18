@@ -176,10 +176,10 @@ impl Workspace {
                                     Ok(info.page_count)
                                 }
                                 Err(OpenError::NeedsPassword | OpenError::WrongPassword) => {
-                                    Err("Has a password: open it in Kitab first")
+                                    Err(crate::i18n::tr("Has a password: open it in Kitab first"))
                                 }
-                                Err(OpenError::NotFound) => Err("Not found"),
-                                Err(_) => Err("Kitab can't read this file"),
+                                Err(OpenError::NotFound) => Err(crate::i18n::tr("Not found")),
+                                Err(_) => Err(crate::i18n::tr("Kitab can't read this file")),
                             }
                         };
                         let cover = pages.is_ok().then(|| library.cover(&p, THUMB_PX)).flatten();
@@ -262,7 +262,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Add to the list".into()),
+            prompt: Some(crate::i18n::tr("Add to the list").into()),
         });
         let pictures = self.tools.combine.as_ref().is_some_and(|d| d.pictures);
         cx.spawn(async move |this, cx| {
@@ -361,19 +361,19 @@ impl Workspace {
         let blocked = d.items.iter().any(|i| matches!(i.pages, Some(Err(_))));
         let note = if pictures {
             match n {
-                0 => "Add at least one picture.".to_string(),
-                1 => "1 picture, 1 page".into(),
-                n => format!("{n} pictures, {n} pages"),
+                0 => crate::i18n::tr("Add at least one picture.").to_string(),
+                1 => crate::i18n::tr("1 picture, 1 page").into(),
+                n => crate::i18n::trf("{n} pictures, {n} pages", &[("n", &n.to_string())]),
             }
         } else if n < 2 {
-            "Add at least two PDFs.".to_string()
+            crate::i18n::tr("Add at least two PDFs.").to_string()
         } else if blocked {
-            "Take out the PDF marked in red to combine.".to_string()
+            crate::i18n::tr("Take out the PDF marked in red to combine.").to_string()
         } else {
             match total {
-                Some(1) => "1 page in all".into(),
-                Some(t) => format!("{t} pages in all"),
-                None => format!("{n} PDFs"),
+                Some(1) => crate::i18n::tr("1 page in all").into(),
+                Some(t) => crate::i18n::trf("{n} pages in all", &[("n", &t.to_string())]),
+                None => crate::i18n::trf("{n} PDFs", &[("n", &n.to_string())]),
             }
         };
         let ready = self.combine_ready();
@@ -400,9 +400,9 @@ impl Workspace {
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.faint))
                     .child(if pictures {
-                        "No pictures yet."
+                        crate::i18n::tr("No pictures yet.")
                     } else {
-                        "No PDFs yet."
+                        crate::i18n::tr("No PDFs yet.")
                     }),
             );
         }
@@ -452,9 +452,9 @@ impl Workspace {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
                     .child(if pictures {
-                        "Make a PDF from pictures"
+                        crate::i18n::tr("Make a PDF from pictures")
                     } else {
-                        "Combine into one PDF"
+                        crate::i18n::tr("Combine into one PDF")
                     }),
             )
             .child(
@@ -462,9 +462,11 @@ impl Workspace {
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.muted))
                     .child(if pictures {
-                        "Drag to set the order: each picture becomes a page, first to last."
+                        crate::i18n::tr(
+                            "Drag to set the order: each picture becomes a page, first to last.",
+                        )
                     } else {
-                        "Drag to set the order. The originals stay as they are."
+                        crate::i18n::tr("Drag to set the order. The originals stay as they are.")
                     }),
             )
             .child(list)
@@ -477,17 +479,19 @@ impl Workspace {
                         ghost_btn(
                             "combine-add",
                             if pictures {
-                                "Add pictures…"
+                                crate::i18n::tr("Add pictures…")
                             } else {
-                                "Add PDFs…"
+                                crate::i18n::tr("Add PDFs…")
                             },
                             Some("plus"),
                         )
                         .on_click(cx.listener(|ws, _, _, cx| ws.combine_add(cx))),
                     )
                     .child(
-                        ghost_btn("combine-sort", "Sort by name", None)
-                            .tip("Put them in the order a folder lists them (2 before 10)")
+                        ghost_btn("combine-sort", crate::i18n::tr("Sort by name"), None)
+                            .tip(crate::i18n::tr(
+                                "Put them in the order a folder lists them (2 before 10)",
+                            ))
                             .on_click(cx.listener(|ws, _, _, cx| ws.combine_sort(cx))),
                     )
                     .child(
@@ -508,18 +512,19 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "combine-cancel", "Cancel", false).on_click(
-                            cx.listener(|ws, _, window, cx| ws.close_combine(window, cx)),
-                        ),
+                        dialog_button(st, "combine-cancel", crate::i18n::tr("Cancel"), false)
+                            .on_click(
+                                cx.listener(|ws, _, window, cx| ws.close_combine(window, cx)),
+                            ),
                     )
                     .child(
                         dialog_button(
                             st,
                             "combine-go",
                             if pictures {
-                                "Make PDF…"
+                                crate::i18n::tr("Make PDF…")
                             } else {
-                                "Combine…"
+                                crate::i18n::tr("Combine…")
                             },
                             true,
                         )
@@ -552,10 +557,16 @@ impl Workspace {
         let name = file_name(&it.path);
         let pictures = self.tools.combine.as_ref().is_some_and(|d| d.pictures);
         let (meta, bad) = match it.pages {
-            _ if pictures => (format!("Page {}", i + 1), false),
-            None => ("Reading…".to_string(), false),
-            Some(Ok(1)) => ("1 page".to_string(), false),
-            Some(Ok(p)) => (format!("{p} pages"), false),
+            _ if pictures => (
+                crate::i18n::trf("Page {n}", &[("n", &(i + 1).to_string())]),
+                false,
+            ),
+            None => (crate::i18n::tr("Reading…").to_string(), false),
+            Some(Ok(1)) => (crate::i18n::tr("1 page").to_string(), false),
+            Some(Ok(p)) => (
+                crate::i18n::trf("{n} pages", &[("n", &p.to_string())]),
+                false,
+            ),
             Some(Err(e)) => (e.to_string(), true),
         };
         // The first page, at its own shape inside a 28 × 38 slot.
@@ -628,7 +639,7 @@ impl Workspace {
             .cursor(CursorStyle::OpenHand)
             .when(keyed, |r| r.bg(st.c(|c| c.raised)).shadow(st.elev()))
             .when(!keyed, |r| r.hover(|r| r.bg(st.c(|c| c.raised))))
-            .tip(format!("{name}: drag to move"))
+            .tip(crate::i18n::trf("{name}: drag to move", &[("name", &name)]))
             .on_click(cx.listener(move |ws, _, _, cx| {
                 if let Some(d) = ws.tools.combine.as_mut() {
                     d.sel = i;
@@ -696,26 +707,35 @@ impl Workspace {
                     ),
             )
             .child(
-                arrow("combine-up", "chevron-up", "Move up  Alt+↑", i > 0).on_click(cx.listener(
-                    move |ws, _, _, cx| {
-                        if i > 0 {
-                            ws.combine_move(i, i - 1, cx)
-                        }
-                    },
-                )),
+                arrow(
+                    "combine-up",
+                    "chevron-up",
+                    crate::i18n::tr("Move up  Alt+↑"),
+                    i > 0,
+                )
+                .on_click(cx.listener(move |ws, _, _, cx| {
+                    if i > 0 {
+                        ws.combine_move(i, i - 1, cx)
+                    }
+                })),
             )
             .child(
                 arrow(
                     "combine-down",
                     "chevron-down",
-                    "Move down  Alt+↓",
+                    crate::i18n::tr("Move down  Alt+↓"),
                     i + 1 < n,
                 )
                 .on_click(cx.listener(move |ws, _, _, cx| ws.combine_move(i, i + 1, cx))),
             )
             .child(
-                arrow("combine-remove", "close", "Take out  Del", true)
-                    .on_click(cx.listener(move |ws, _, _, cx| ws.combine_remove(i, cx))),
+                arrow(
+                    "combine-remove",
+                    "close",
+                    crate::i18n::tr("Take out  Del"),
+                    true,
+                )
+                .on_click(cx.listener(move |ws, _, _, cx| ws.combine_remove(i, cx))),
             )
             .into_any_element()
     }

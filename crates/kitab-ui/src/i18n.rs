@@ -201,6 +201,16 @@ pub fn trf(en: &'static str, values: &[(&str, &str)]) -> String {
     s
 }
 
+/// The computer's waste bin, in the interface's language ("Recycle Bin" on
+/// Windows, "Trash" elsewhere).
+pub fn trash_name() -> &'static str {
+    if cfg!(windows) {
+        tr("Recycle Bin")
+    } else {
+        tr("Trash")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -529,9 +529,9 @@ impl Reader {
         let count: SharedString = if empty {
             "".into()
         } else if !f.done && f.total == 0 {
-            "Searching…".into()
+            crate::i18n::tr("Searching…").into()
         } else if f.total == 0 {
-            "No results".into()
+            crate::i18n::tr("No results").into()
         } else {
             let total = if f.total >= MAX_HITS {
                 format!("{MAX_HITS}+")
@@ -541,7 +541,11 @@ impl Reader {
                 format!("{}…", f.total)
             };
             match f.current_number() {
-                Some(n) => format!("{n} of {total}").into(),
+                Some(n) => crate::i18n::trf(
+                    "{n} of {total}",
+                    &[("n", &n.to_string()), ("total", &total)],
+                )
+                .into(),
                 None => total.into(),
             }
         };
@@ -630,14 +634,14 @@ impl Reader {
             .child(field)
             .child(
                 bar_button("find-case", "match-case", f.options.match_case, false, st)
-                    .tip("Match case (Alt+C)")
+                    .tip(crate::i18n::tr("Match case (Alt+C)"))
                     .on_click(cx.listener(|r, _, _, cx| {
                         r.toggle_option(|o| o.match_case = !o.match_case, cx)
                     })),
             )
             .child(
                 bar_button("find-word", "whole-word", f.options.whole_word, false, st)
-                    .tip("Whole word (Alt+W)")
+                    .tip(crate::i18n::tr("Whole word (Alt+W)"))
                     .on_click(cx.listener(|r, _, _, cx| {
                         r.toggle_option(|o| o.whole_word = !o.whole_word, cx)
                     })),
@@ -651,17 +655,17 @@ impl Reader {
             )
             .child(
                 bar_button("find-prev", "arrow-up", false, !has_hits, st)
-                    .tip("Previous (Shift+F3)")
+                    .tip(crate::i18n::tr("Previous (Shift+F3)"))
                     .on_click(cx.listener(|r, _, window, cx| r.find_step(false, window, cx))),
             )
             .child(
                 bar_button("find-next", "arrow-down", false, !has_hits, st)
-                    .tip("Next (F3)")
+                    .tip(crate::i18n::tr("Next (F3)"))
                     .on_click(cx.listener(|r, _, window, cx| r.find_step(true, window, cx))),
             )
             .child(
                 bar_button("find-close", "close", false, false, st)
-                    .tip("Close (Esc)")
+                    .tip(crate::i18n::tr("Close (Esc)"))
                     .on_click(cx.listener(|r, _, window, cx| r.close_find(window, cx))),
             );
         let bar = if f.closing {

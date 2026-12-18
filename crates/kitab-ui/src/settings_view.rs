@@ -248,7 +248,7 @@ pub fn panel(
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
-                    .child("Settings"),
+                    .child(crate::i18n::tr("Settings")),
             )
             // Search: type to list the matching settings.
             .children(search.map(|field| {
@@ -355,7 +355,11 @@ pub fn panel(
                         .text_size(px(15.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(st.c(|c| c.text))
-                        .child(if searching { "Search" } else { section.label() }),
+                        .child(if searching {
+                            crate::i18n::tr("Search")
+                        } else {
+                            section.label()
+                        }),
                 )
                 .child(
                     div()
@@ -366,7 +370,7 @@ pub fn panel(
                         .justify_center()
                         .rounded(st.px(|m| m.control_radius))
                         .hover(|d| d.bg(st.hover_bg()))
-                        .tip("Close  Esc")
+                        .tip(crate::i18n::tr("Close  Esc"))
                         .on_click(move |_, window, cx| {
                             let _ = close_ws.update(cx, |ws, cx| ws.close_settings(window, cx));
                         })
@@ -458,7 +462,7 @@ fn theme_kind(label: &'static str, cards: gpui::Div, st: &Style) -> AnyElement {
             div()
                 .text_size(px(12.0))
                 .text_color(st.c(|c| c.muted))
-                .child(label),
+                .child(crate::i18n::tr_any(label).to_string()),
         )
         .child(cards)
         .into_any_element()
@@ -508,15 +512,27 @@ fn appearance(
         .flex()
         .flex_col()
         .gap(px(12.0))
-        .child(theme_kind("Light", light_cards, st))
-        .child(theme_kind("Dark", dark_cards, st))
+        .child(theme_kind(crate::i18n::tr("Light"), light_cards, st))
+        .child(theme_kind(crate::i18n::tr("Dark"), dark_cards, st))
         .child(system_theme_rows(ws, st, themes))
         .child(own_themes_row(ws, st, theme_problems));
     let mut density_cards = div().flex().flex_wrap().gap(px(12.0));
     for (ix, (d, label, hint)) in [
-        (Density::Dense, "Dense", "Most on screen"),
-        (Density::Compact, "Compact", "The default"),
-        (Density::Standard, "Standard", "Roomier controls"),
+        (
+            Density::Dense,
+            crate::i18n::tr("Dense"),
+            crate::i18n::tr("Most on screen"),
+        ),
+        (
+            Density::Compact,
+            crate::i18n::tr("Compact"),
+            crate::i18n::tr("The default"),
+        ),
+        (
+            Density::Standard,
+            crate::i18n::tr("Standard"),
+            crate::i18n::tr("Roomier controls"),
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -645,7 +661,7 @@ fn appearance(
                     .flex_wrap()
                     .gap(px(10.0))
                     .child(segmented(
-                        [("Top", true), ("Bottom", false)]
+                        [(crate::i18n::tr("Top"), true), (crate::i18n::tr("Bottom"), false)]
                             .into_iter()
                             .map(|(label, top)| {
                                 (
@@ -660,7 +676,11 @@ fn appearance(
                         st,
                     ))
                     .child(segmented(
-                        [("Left", 0u8), ("Centre", 1), ("Right", 2)]
+                        [
+                            (crate::i18n::tr("Left"), 0u8),
+                            (crate::i18n::tr("Centre"), 1),
+                            (crate::i18n::tr("Right"), 2),
+                        ]
                             .into_iter()
                             .map(|(label, side)| {
                                 (
@@ -687,8 +707,14 @@ fn appearance(
                 div()
                     .id("new-tab-choice")
                     .child(segmented(
-                        [("Home", crate::settings::NewTab::Home), ("Open a file", crate::settings::NewTab::OpenFile)]
-                            .into_iter()
+                        [
+                            (crate::i18n::tr("Home"), crate::settings::NewTab::Home),
+                            (
+                                crate::i18n::tr("Open a file"),
+                                crate::settings::NewTab::OpenFile,
+                            ),
+                        ]
+                        .into_iter()
                             .map(|(name, v)| {
                                 (
                                     SharedString::from(name),
@@ -747,8 +773,12 @@ fn appearance(
                 .id("menu-bar")
                 .flex()
                 .child(segmented(
-                    [("Off", false, false), ("Row", true, false), ("Button", true, true)]
-                        .into_iter()
+                    [
+                        (crate::i18n::tr("Off"), false, false),
+                        (crate::i18n::tr("Row"), true, false),
+                        (crate::i18n::tr("Button"), true, true),
+                    ]
+                    .into_iter()
                         .map(|(label, bar, button)| {
                             (
                                 SharedString::from(label),
@@ -894,7 +924,9 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style, hex: &HexState, window: &Wind
             well_row(
                 "Don't remember what I open",
                 if st.private {
-                    "On: Kitab starts on Home and keeps no history of the files you open."
+                    crate::i18n::tr(
+                        "On: Kitab starts on Home and keeps no history of the files you open.",
+                    )
                 } else {
                     ""
                 },
@@ -930,9 +962,9 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style, hex: &HexState, window: &Wind
                     .id("scroll-bar")
                     .child(segmented(
                         [
-                            ("Always", true, false),
-                            ("While scrolling", true, true),
-                            ("Off", false, false),
+                            (crate::i18n::tr("Always"), true, false),
+                            (crate::i18n::tr("While scrolling"), true, true),
+                            (crate::i18n::tr("Off"), false, false),
                         ]
                         .into_iter()
                         .map(|(name, on, fade)| {
@@ -1009,7 +1041,10 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style, hex: &HexState, window: &Wind
                     div()
                         .id("track-wheel")
                         .child(segmented(
-                            [("As a dial", false), ("Like the page", true)]
+                            [
+                                (crate::i18n::tr("As a dial"), false),
+                                (crate::i18n::tr("Like the page"), true),
+                            ]
                                 .into_iter()
                                 .map(|(label, v)| {
                                     (
@@ -1094,11 +1129,11 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style, hex: &HexState, window: &Wind
                         .id("spread-gap")
                         .child(segmented(
                             [
-                                ("None", 0u16),
-                                ("Hairline", 4),
-                                ("Small", 10),
-                                ("Normal", crate::settings::COMIC_GAP_DEFAULT),
-                                ("Wide", crate::settings::COMIC_GAP_MAX),
+                                (crate::i18n::tr("None"), 0u16),
+                                (crate::i18n::tr("Hairline"), 4),
+                                (crate::i18n::tr("Small"), 10),
+                                (crate::i18n::tr("Normal"), crate::settings::COMIC_GAP_DEFAULT),
+                                (crate::i18n::tr("Wide"), crate::settings::COMIC_GAP_MAX),
                             ]
                             .into_iter()
                             .map(|(name, gap)| {
@@ -1253,11 +1288,11 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style, hex: &HexState, window: &Wind
                         .id("comic-gap")
                         .child(segmented(
                             [
-                                ("None", 0u16),
-                                ("Hairline", 4),
-                                ("Small", 10),
-                                ("Normal", crate::settings::COMIC_GAP_DEFAULT),
-                                ("Wide", crate::settings::COMIC_GAP_MAX),
+                                (crate::i18n::tr("None"), 0u16),
+                                (crate::i18n::tr("Hairline"), 4),
+                                (crate::i18n::tr("Small"), 10),
+                                (crate::i18n::tr("Normal"), crate::settings::COMIC_GAP_DEFAULT),
+                                (crate::i18n::tr("Wide"), crate::settings::COMIC_GAP_MAX),
                             ]
                             .into_iter()
                             .map(|(name, gap)| {
@@ -1536,11 +1571,13 @@ fn lookup_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
 }
 
 /// Focus mode's full-screen switch, named for what it covers here.
-const FILL_SCREEN: &str = if cfg!(target_os = "macos") {
-    "Fill the whole screen, over the menu bar and Dock"
-} else {
-    "Fill the whole screen, over the taskbar"
-};
+fn fill_screen_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        crate::i18n::tr("Fill the whole screen, over the menu bar and Dock")
+    } else {
+        crate::i18n::tr("Fill the whole screen, over the taskbar")
+    }
+}
 
 fn minimal_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     let h = st.minimal_hides;
@@ -1551,24 +1588,36 @@ fn minimal_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(8.0))
-        .child(row("min-tabs", "Hide the tabs", h.tabs, |s| {
-            s.minimal_hides.tabs = !s.minimal_hides.tabs
-        }))
-        .child(row("min-sidebar", "Hide the sidebar", h.sidebar, |s| {
-            s.minimal_hides.sidebar = !s.minimal_hides.sidebar
-        }))
-        .child(row("min-dock", "Hide the quick dock", h.dock, |s| {
-            s.minimal_hides.dock = !s.minimal_hides.dock
-        }))
+        .child(row(
+            "min-tabs",
+            crate::i18n::tr("Hide the tabs"),
+            h.tabs,
+            |s| s.minimal_hides.tabs = !s.minimal_hides.tabs,
+        ))
+        .child(row(
+            "min-sidebar",
+            crate::i18n::tr("Hide the sidebar"),
+            h.sidebar,
+            |s| s.minimal_hides.sidebar = !s.minimal_hides.sidebar,
+        ))
+        .child(row(
+            "min-dock",
+            crate::i18n::tr("Hide the quick dock"),
+            h.dock,
+            |s| s.minimal_hides.dock = !s.minimal_hides.dock,
+        ))
         .child(row(
             "min-nav",
-            "Hide the page navigator",
+            crate::i18n::tr("Hide the page navigator"),
             h.page_navigator,
             |s| s.minimal_hides.page_navigator = !s.minimal_hides.page_navigator,
         ))
-        .child(row("min-full-screen", FILL_SCREEN, h.full_screen, |s| {
-            s.minimal_hides.full_screen = !s.minimal_hides.full_screen
-        }))
+        .child(row(
+            "min-full-screen",
+            fill_screen_label(),
+            h.full_screen,
+            |s| s.minimal_hides.full_screen = !s.minimal_hides.full_screen,
+        ))
         .child(well_row(
             "Hide the corner buttons",
             "Contents and Exit focus mode, bottom right. F11, Ctrl+B and the top edge still work.",
@@ -1714,7 +1763,10 @@ pub(crate) fn language_label(setting: &str) -> String {
 /// Settings › Reading › Code font: a button that lists the monospace fonts.
 fn code_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     let name = if st.code_font.trim().is_empty() {
-        format!("System default ({})", crate::style::default_code_font())
+        crate::i18n::trf(
+            "System default ({font})",
+            &[("font", crate::style::default_code_font())],
+        )
     } else {
         st.code_font.clone()
     };
@@ -1734,7 +1786,7 @@ fn code_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
 /// The font text and data files are edited in: the code font until chosen.
 fn text_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     let name = if st.text_font.trim().is_empty() {
-        format!("Same as code ({})", st.code_font())
+        crate::i18n::trf("Same as code ({font})", &[("font", &st.code_font())])
     } else {
         st.text_font.clone()
     };
@@ -1757,7 +1809,7 @@ fn md_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     let own = st.md_font.trim();
     let (name, family) = if own.is_empty() {
         (
-            "Choose a font".to_string(),
+            crate::i18n::tr("Choose a font").to_string(),
             crate::settings::MdFace::System.family().into(),
         )
     } else {
@@ -1768,7 +1820,7 @@ fn md_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         let _ = ws.update(cx, |ws, cx| ws.md_font_menu(at, window, cx));
     });
     let on = if st.md_custom && !own.is_empty() {
-        "In use"
+        crate::i18n::tr("In use")
     } else {
         ""
     };
@@ -1873,7 +1925,10 @@ fn system_theme_rows(ws: &WeakEntity<Workspace>, st: &Style, themes: &[Theme]) -
         st,
     ));
     if st.system_theme {
-        for (dark, label) in [(false, "In light mode"), (true, "In dark mode")] {
+        for (dark, id, label) in [
+            (false, "In light mode", crate::i18n::tr("In light mode")),
+            (true, "In dark mode", crate::i18n::tr("In dark mode")),
+        ] {
             let kind = if dark {
                 kitab_theme::Appearance::Dark
             } else {
@@ -1921,7 +1976,7 @@ fn system_theme_rows(ws: &WeakEntity<Workspace>, st: &Style, themes: &[Theme]) -
                             .text_color(st.c(|c| c.muted))
                             .child(label),
                     )
-                    .child(div().id(label).flex().child(segmented(choices, st))),
+                    .child(div().id(id).flex().child(segmented(choices, st))),
             );
         }
     }
@@ -2051,7 +2106,11 @@ fn choice_card(
                 .px(px(2.0))
                 .text_size(st.px(|m| m.ui_text))
                 .text_color(st.c(|c| c.text))
-                .child(div().flex_1().child(label))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(crate::i18n::tr_any(label.as_ref()).to_string()),
+                )
                 .when(selected, |d| {
                     d.child(
                         svg()
@@ -2067,7 +2126,7 @@ fn choice_card(
                 .px(px(2.0))
                 .text_size(px(11.5))
                 .text_color(st.c(|c| c.faint))
-                .child(h.to_string())
+                .child(crate::shortcuts::for_os(crate::i18n::tr_any(h)).into_owned())
         }))
         .into_any_element()
 }
@@ -2096,7 +2155,7 @@ fn logo_row(l: crate::menu::Logo, title: &str, control: AnyElement, st: &Style) 
                 .min_w_0()
                 .text_size(st.px(|m| m.ui_text))
                 .text_color(st.c(|c| c.text))
-                .child(title.to_string()),
+                .child(crate::i18n::tr_any(title).to_string()),
         )
         .child(control)
         .into_any_element()
@@ -2141,14 +2200,16 @@ fn icon_row(
                     div()
                         .text_size(st.px(|m| m.ui_text))
                         .text_color(st.c(|c| c.text))
-                        .child(title.to_string()),
+                        .child(crate::i18n::tr_any(title).to_string()),
                 )
                 .when(!body.is_empty(), |d| {
                     d.child(
                         div()
                             .text_size(px(12.0))
                             .text_color(st.c(|c| c.muted))
-                            .child(crate::shortcuts::for_os(body).into_owned()),
+                            .child(
+                                crate::shortcuts::for_os(crate::i18n::tr_any(body)).into_owned(),
+                            ),
                     )
                 }),
         )
@@ -2216,7 +2277,7 @@ fn segmented_row(choices: Vec<(SharedString, bool, Click)>, fill: bool, st: &Sty
                     .hover(|d| d.text_color(st.c(|c| c.text)))
             })
             .on_click(move |_, window, cx| click(window, cx))
-            .child(label),
+            .child(crate::i18n::tr_any(label.as_ref()).to_string()),
         );
     }
     row.into_any_element()
@@ -2492,7 +2553,7 @@ fn status_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         };
     let mut col = div().flex().flex_col().gap(px(8.0)).child(row(
         "status-bar",
-        "Show the status bar",
+        crate::i18n::tr("Show the status bar"),
         "",
         st.file_info,
         |s| s.file_info = !s.file_info,
@@ -2501,59 +2562,69 @@ fn status_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         col = col
             .child(row(
                 "status-format",
-                "Format",
-                "PDF, EPUB, Markdown…",
+                crate::i18n::tr("Format"),
+                crate::i18n::tr("PDF, EPUB, Markdown…"),
                 i.format,
                 |s| s.status_items.format = !s.status_items.format,
             ))
-            .child(row("status-size", "File size", "", i.size, |s| {
-                s.status_items.size = !s.status_items.size
-            }))
+            .child(row(
+                "status-size",
+                crate::i18n::tr("File size"),
+                "",
+                i.size,
+                |s| s.status_items.size = !s.status_items.size,
+            ))
             .child(row(
                 "status-pages",
-                "Pages",
-                "Lines in Markdown.",
+                crate::i18n::tr("Pages"),
+                crate::i18n::tr("Lines in Markdown."),
                 i.pages,
                 |s| s.status_items.pages = !s.status_items.pages,
             ))
             .child(row(
                 "status-words",
-                "Word count",
-                "Markdown.",
+                crate::i18n::tr("Word count"),
+                crate::i18n::tr("Markdown."),
                 i.words,
                 |s| s.status_items.words = !s.status_items.words,
             ))
             .child(row(
                 "status-time",
-                "Reading time",
-                "Markdown, at 230 words a minute.",
+                crate::i18n::tr("Reading time"),
+                crate::i18n::tr("Markdown, at 230 words a minute."),
                 i.reading_time,
                 |s| s.status_items.reading_time = !s.status_items.reading_time,
             ))
             .child(row(
                 "status-paper",
-                "Paper size",
-                "The current page's, or a book's text size.",
+                crate::i18n::tr("Paper size"),
+                crate::i18n::tr("The current page's, or a book's text size."),
                 i.paper,
                 |s| s.status_items.paper = !s.status_items.paper,
             ))
             .child(row(
                 "status-position",
-                "Position",
-                "On the right: page 3 of 40, or how far through.",
+                crate::i18n::tr("Position"),
+                crate::i18n::tr("On the right: page 3 of 40, or how far through."),
                 i.position,
                 |s| s.status_items.position = !s.status_items.position,
             ))
             .child(row(
                 "status-path",
-                "File path",
-                "Where the file is, after the other facts. Your home folder shows as ~.",
+                crate::i18n::tr("File path"),
+                crate::i18n::tr(
+                    "Where the file is, after the other facts. Your home folder shows as ~.",
+                ),
                 i.path,
                 |s| s.status_items.path = !s.status_items.path,
             ))
-            .child(row("status-zoom", "Zoom", "On the right.", i.zoom, |s| {
-                s.status_items.zoom = !s.status_items.zoom
-            }));
+            .child(row(
+                "status-zoom",
+                crate::i18n::tr("Zoom"),
+                crate::i18n::tr("On the right."),
+                i.zoom,
+                |s| s.status_items.zoom = !s.status_items.zoom,
+            ));
     }
     col.into_any_element()
 }
@@ -2563,10 +2634,10 @@ fn book_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     use kitab_core::BookFace;
     let b = st.book_style;
     let faces = [
-        ("Book's own", BookFace::Book),
-        ("Serif", BookFace::Serif),
-        ("Sans", BookFace::Sans),
-        ("Mono", BookFace::Mono),
+        (crate::i18n::tr("Book's own"), BookFace::Book),
+        (crate::i18n::tr("Serif"), BookFace::Serif),
+        (crate::i18n::tr("Sans"), BookFace::Sans),
+        (crate::i18n::tr("Mono"), BookFace::Mono),
     ]
     .into_iter()
     .map(|(label, f)| {
@@ -2578,7 +2649,7 @@ fn book_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     })
     .collect();
     let lines = [
-        ("Book's own", None),
+        (crate::i18n::tr("Book's own"), None),
         ("1.2", Some(1.2)),
         ("1.5", Some(1.5)),
         ("1.8", Some(1.8)),
@@ -2594,10 +2665,10 @@ fn book_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     })
     .collect();
     let margins = [
-        ("Book's own", None),
-        ("Narrow", Some(1.0)),
-        ("Medium", Some(2.5)),
-        ("Wide", Some(4.0)),
+        (crate::i18n::tr("Book's own"), None),
+        (crate::i18n::tr("Narrow"), Some(1.0)),
+        (crate::i18n::tr("Medium"), Some(2.5)),
+        (crate::i18n::tr("Wide"), Some(4.0)),
     ]
     .into_iter()
     .map(|(label, v): (&str, Option<f32>)| {
@@ -2609,10 +2680,13 @@ fn book_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     })
     .collect();
     let edges = [
-        ("None", 0u16),
-        ("Hairline", 4),
-        ("Small", 10),
-        ("Normal", crate::settings::BOOK_EDGE_DEFAULT),
+        (crate::i18n::tr("None"), 0u16),
+        (crate::i18n::tr("Hairline"), 4),
+        (crate::i18n::tr("Small"), 10),
+        (
+            crate::i18n::tr("Normal"),
+            crate::settings::BOOK_EDGE_DEFAULT,
+        ),
     ]
     .into_iter()
     .map(|(label, v)| {
@@ -2678,9 +2752,9 @@ fn read_aloud_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         })
         .collect();
     let name = if ra.voice.is_empty() {
-        "System default".to_string()
+        crate::i18n::tr("System default").to_string()
     } else if ra.voice_name.is_empty() {
-        "Chosen voice".to_string()
+        crate::i18n::tr("Chosen voice").to_string()
     } else {
         ra.voice_name.clone()
     };
@@ -2724,7 +2798,7 @@ fn read_aloud_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     };
     let preview = {
         let settings = ra.clone();
-        button("read-aloud-preview", "Preview".into())
+        button("read-aloud-preview", crate::i18n::tr("Preview").into())
             .on_click(move |_, _, _| crate::reader::preview_voice(&settings))
     };
     div()
@@ -2996,7 +3070,7 @@ fn nav_preview(nav: PageNav, st: &Style) -> AnyElement {
                         .text_color(st.c(|c| c.muted)),
                 )
                 .child(num("12"))
-                .child("of 40")
+                .child(crate::i18n::trf("of {total}", &[("total", "40")]))
                 .child(
                     svg()
                         .path(icon("chevron-right"))
@@ -3219,7 +3293,7 @@ fn accent_group(
     row = row.child(swatch(
         "accent-custom".into(),
         Accent::Custom(start).resolve(base),
-        "Custom",
+        crate::i18n::tr("Custom"),
         custom.is_some(),
         st,
         change(ws, move |s| s.set_accent(Accent::Custom(start))),
@@ -3275,7 +3349,7 @@ fn swatch(
                 } else {
                     st.c(|c| c.muted)
                 })
-                .child(label.to_string()),
+                .child(crate::i18n::tr_any(label).to_string()),
         )
         .into_any_element()
 }
@@ -3329,7 +3403,7 @@ fn hex_field(
         .cursor_text()
         .text_size(st.px(|m| m.ui_text))
         .text_color(st.c(|c| c.text))
-        .tip("Type a hex colour")
+        .tip(crate::i18n::tr("Type a hex colour"))
         .child(shown)
         .when(editing, |d| {
             d.child(
@@ -3377,14 +3451,22 @@ fn page_colour_picker(
     let paper = [current.0, current.1, current.2];
     let ink = crate::reader::tint::custom_ink(paper);
     let ratio = kitab_theme::contrast_ratio(rgba((ink[0], ink[1], ink[2])), rgba(current));
+    let r_str = format!("{ratio:.1}");
     let note = if ratio >= 7.0 {
-        format!("Text {ratio:.1}:1 on this paper. Reads well.")
+        crate::i18n::trf(
+            "Text {ratio}:1 on this paper. Reads well.",
+            &[("ratio", &r_str)],
+        )
     } else if ratio >= 4.5 {
-        format!(
-            "Text {ratio:.1}:1 on this paper. Fine for most reading; a lighter or darker colour reads better."
+        crate::i18n::trf(
+            "Text {ratio}:1 on this paper. Fine for most reading; a lighter or darker colour reads better.",
+            &[("ratio", &r_str)],
         )
     } else {
-        format!("Text {ratio:.1}:1 on this paper. Hard to read: pick a lighter or darker colour.")
+        crate::i18n::trf(
+            "Text {ratio}:1 on this paper. Hard to read: pick a lighter or darker colour.",
+            &[("ratio", &r_str)],
+        )
     };
     let value = format!("#{:02X}{:02X}{:02X}", current.0, current.1, current.2);
     div()
@@ -3432,18 +3514,25 @@ fn custom_picker(
     let theme = st.base_theme();
     let (ratio, adjusted) = Accent::Custom(base).measure(theme);
     let resolved = st.c(|c| c.accent);
+    let r_str = format!("{ratio:.1}");
+    let theme_name = crate::i18n::tr_any(&theme.name);
     let note = if adjusted {
-        let way = if theme.appearance == Appearance::Light {
-            "darkened"
+        if theme.appearance == Appearance::Light {
+            crate::i18n::trf(
+                "{ratio}:1 on {theme}. Kitab darkened it to 3:1 so marks stay visible.",
+                &[("ratio", &r_str), ("theme", theme_name)],
+            )
         } else {
-            "lightened"
-        };
-        format!(
-            "{ratio:.1}:1 on {}. Kitab {way} it to 3:1 so marks stay visible.",
-            theme.name
-        )
+            crate::i18n::trf(
+                "{ratio}:1 on {theme}. Kitab lightened it to 3:1 so marks stay visible.",
+                &[("ratio", &r_str), ("theme", theme_name)],
+            )
+        }
     } else {
-        format!("{ratio:.1}:1 on {}. Passes as it is.", theme.name)
+        crate::i18n::trf(
+            "{ratio}:1 on {theme}. Passes as it is.",
+            &[("ratio", &r_str), ("theme", theme_name)],
+        )
     };
     let field = hex_field(ws, st, hex, HexTarget::Accent, base.to_string(), window);
     let mut strip = div()

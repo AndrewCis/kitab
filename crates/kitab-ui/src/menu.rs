@@ -385,7 +385,7 @@ pub fn panel(
                     .pb(px(4.0))
                     .text_size(px(11.0))
                     .text_color(st.c(|c| c.faint))
-                    .child(t.clone())
+                    .child(crate::i18n::tr_any(t.as_ref()).to_string())
                     .into_any_element(),
             ),
             MenuItem::Custom(f) => rows.push(f(st, cx)),
@@ -451,7 +451,13 @@ pub fn panel(
                         ))
                         // A long label (a document title, a collection name)
                         // ends in "…" rather than pushing the key off the menu.
-                        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(crate::i18n::tr_any(label.as_ref()).to_string()),
+                        )
                         .when(*checked && ic.is_some(), |d| {
                             d.child(
                                 svg()

@@ -56,11 +56,12 @@ impl Reader {
         let act = |a: Box<dyn Action>| Click::Act(a);
         let mode = self.zoom_mode();
         let paged = !self.is_book() && !self.is_markdown();
+        use crate::i18n::tr;
         match tool {
             Tool::Sidebar => vec![b(
                 0,
                 "sidebar",
-                "Sidebar  Ctrl+B",
+                tr("Sidebar  Ctrl+B"),
                 // Lit while the sidebar is open, like Fit page or Hand.
                 {
                     let st = crate::style::Style::get(cx);
@@ -74,7 +75,7 @@ impl Reader {
                     ..b(
                         0,
                         "arrow-left",
-                        "Back  Alt+Left",
+                        tr("Back  Alt+Left"),
                         false,
                         act(Box::new(HistoryBack)),
                     )
@@ -84,7 +85,7 @@ impl Reader {
                     ..b(
                         1,
                         "arrow-right",
-                        "Forward  Alt+Right",
+                        tr("Forward  Alt+Right"),
                         false,
                         act(Box::new(HistoryForward)),
                     )
@@ -93,16 +94,16 @@ impl Reader {
             Tool::Find => vec![b(
                 0,
                 "search",
-                "Find  Ctrl+F",
+                tr("Find  Ctrl+F"),
                 self.find.open,
                 act(Box::new(Find)),
             )],
             Tool::Bookmark if self.can_bookmark() => {
                 let marked = self.is_bookmarked(self.current_page() as u32);
                 let tip = if marked {
-                    "Remove bookmark  Ctrl+D"
+                    tr("Remove bookmark  Ctrl+D")
                 } else {
-                    "Bookmark this page  Ctrl+D"
+                    tr("Bookmark this page  Ctrl+D")
                 };
                 vec![b(0, "bookmark", tip, marked, act(Box::new(ToggleBookmark)))]
             }
@@ -116,7 +117,7 @@ impl Reader {
                     b(
                         0,
                         "minus",
-                        "Zoom out  Ctrl+−",
+                        tr("Zoom out  Ctrl+−"),
                         false,
                         act(Box::new(ZoomOut)),
                     ),
@@ -126,26 +127,32 @@ impl Reader {
                         ..b(
                             1,
                             "plus",
-                            "Actual size  Ctrl+1",
+                            tr("Actual size  Ctrl+1"),
                             false,
                             act(Box::new(ActualSize)),
                         )
                     },
-                    b(2, "plus", "Zoom in  Ctrl+=", false, act(Box::new(ZoomIn))),
+                    b(
+                        2,
+                        "plus",
+                        tr("Zoom in  Ctrl+="),
+                        false,
+                        act(Box::new(ZoomIn)),
+                    ),
                 ]
             }
             Tool::Fit => vec![
                 b(
                     0,
                     "fit-width",
-                    "Fit width  Ctrl+2",
+                    tr("Fit width  Ctrl+2"),
                     mode == ZoomMode::FitWidth,
                     act(Box::new(FitWidth)),
                 ),
                 b(
                     1,
                     "fit-page",
-                    "Fit page  Ctrl+0",
+                    tr("Fit page  Ctrl+0"),
                     mode == ZoomMode::FitPage,
                     act(Box::new(FitPage)),
                 ),
@@ -153,21 +160,21 @@ impl Reader {
             Tool::Hand if paged => vec![b(
                 0,
                 "hand",
-                "Hand tool: drag to move the page (or hold Space)",
+                tr("Hand tool: drag to move the page (or hold Space)"),
                 self.hand_on(),
                 act(Box::new(ToggleHand)),
             )],
             Tool::TwoPages if self.can_spread() => vec![b(
                 0,
                 "pages",
-                "Two pages  Ctrl+7",
+                tr("Two pages  Ctrl+7"),
                 self.spread() == super::Spread::Two,
                 act(Box::new(TwoPages)),
             )],
             Tool::BookView if self.can_spread() => vec![b(
                 0,
                 "book",
-                "Book view  Ctrl+8",
+                tr("Book view  Ctrl+8"),
                 self.spread() == super::Spread::Book,
                 act(Box::new(BookView)),
             )],
@@ -175,7 +182,7 @@ impl Reader {
                 vec![b(
                     0,
                     "rotate-left",
-                    "Rotate left  Ctrl+Shift+−",
+                    tr("Rotate left  Ctrl+Shift+−"),
                     false,
                     act(Box::new(RotateLeft)),
                 )]
@@ -184,7 +191,7 @@ impl Reader {
                 vec![b(
                     0,
                     "rotate",
-                    "Rotate right  Ctrl+Shift+=",
+                    tr("Rotate right  Ctrl+Shift+="),
                     false,
                     act(Box::new(RotateRight)),
                 )]
@@ -192,7 +199,7 @@ impl Reader {
             Tool::Focus => vec![b(
                 0,
                 "focus",
-                "Focus mode  F11",
+                tr("Focus mode  F11"),
                 crate::style::Style::get(cx).minimal,
                 act(Box::new(ToggleMinimal)),
             )],
@@ -200,7 +207,7 @@ impl Reader {
                 vec![b(
                     0,
                     "pen",
-                    "Draw and mark up  Ctrl+Shift+D",
+                    tr("Draw and mark up  Ctrl+Shift+D"),
                     self.markup_on(),
                     act(Box::new(ToggleMarkup)),
                 )]
@@ -216,7 +223,7 @@ impl Reader {
                 let mut v = vec![b(
                     0,
                     glyph,
-                    "Read aloud  Ctrl+Shift+U",
+                    tr("Read aloud  Ctrl+Shift+U"),
                     reading.is_some(),
                     Click::SpeechMenu,
                 )];
@@ -224,7 +231,7 @@ impl Reader {
                     v.push(b(
                         1,
                         "stop",
-                        "Stop reading",
+                        tr("Stop reading"),
                         false,
                         act(Box::new(StopReading)),
                     ));
@@ -232,24 +239,42 @@ impl Reader {
                 v
             }
             Tool::Present if self.can_present() => {
-                vec![b(0, "play", "Present  F5", false, act(Box::new(Present)))]
+                vec![b(
+                    0,
+                    "play",
+                    tr("Present  F5"),
+                    false,
+                    act(Box::new(Present)),
+                )]
             }
             Tool::Password if self.is_pdf() => {
-                vec![b(0, "lock", "Password", false, act(Box::new(PdfPassword)))]
+                vec![b(
+                    0,
+                    "lock",
+                    tr("Password"),
+                    false,
+                    act(Box::new(PdfPassword)),
+                )]
             }
             Tool::Open => vec![b(
                 0,
                 "folder-open",
-                "Open file…  Ctrl+O",
+                tr("Open file…  Ctrl+O"),
                 false,
                 act(Box::new(OpenFile)),
             )],
-            Tool::Print => vec![b(0, "print", "Print  Ctrl+P", false, act(Box::new(Print)))],
+            Tool::Print => vec![b(
+                0,
+                "print",
+                tr("Print  Ctrl+P"),
+                false,
+                act(Box::new(Print)),
+            )],
             Tool::Export if !self.is_markdown() => {
                 vec![b(
                     0,
                     "download",
-                    "Export as Markdown",
+                    tr("Export as Markdown"),
                     false,
                     act(Box::new(ExportMarkdown)),
                 )]
@@ -257,11 +282,11 @@ impl Reader {
             Tool::Export => vec![b(
                 0,
                 "download",
-                "Save as PDF",
+                tr("Save as PDF"),
                 false,
                 act(Box::new(SaveAsPdf)),
             )],
-            Tool::More => vec![b(0, "more-vertical", "More", false, Click::MoreMenu)],
+            Tool::More => vec![b(0, "more-vertical", tr("More"), false, Click::MoreMenu)],
             _ => Vec::new(),
         }
     }

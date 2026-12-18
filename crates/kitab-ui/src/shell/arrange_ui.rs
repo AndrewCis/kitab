@@ -185,7 +185,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if !reader.read(cx).is_pdf() {
-            self.toast("Arrange pages works on PDFs.", true, None, cx);
+            self.toast(
+                crate::i18n::tr("Arrange pages works on PDFs."),
+                true,
+                None,
+                cx,
+            );
             return;
         }
         let (doc, sizes) = match reader.read(cx).print_source() {
@@ -510,7 +515,9 @@ impl Workspace {
     fn arrange_op(&self) -> Result<PageOp, &'static str> {
         let s = self.arrange.as_ref().ok_or("")?;
         if s.slots.is_empty() {
-            return Err("Every page is deleted; at least one has to stay.");
+            return Err(crate::i18n::tr(
+                "Every page is deleted; at least one has to stay.",
+            ));
         }
         let same = s.slots.len() == s.sizes.len()
             && s.slots
@@ -518,7 +525,7 @@ impl Workspace {
                 .enumerate()
                 .all(|(i, sl)| sl.page == i as u32 && sl.turn == 0);
         if same {
-            return Err("Nothing changed yet.");
+            return Err(crate::i18n::tr("Nothing changed yet."));
         }
         Ok(PageOp::Arrange(
             s.slots
@@ -605,7 +612,7 @@ impl Workspace {
                     .justify_center()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.faint))
-                    .child("No pages left. Undo puts them back."),
+                    .child(crate::i18n::tr("No pages left. Undo puts them back.")),
             );
         }
 
@@ -638,23 +645,37 @@ impl Workspace {
             .items_center()
             .gap(px(4.0))
             .child(
-                tool("arrange-left", "Turn left", "rotate-left", some)
-                    .tip("Turn the picked pages a quarter to the left")
-                    .on_click(cx.listener(|ws, _, _, cx| ws.arrange_turn(None, 270, cx))),
+                tool(
+                    "arrange-left",
+                    crate::i18n::tr("Turn left"),
+                    "rotate-left",
+                    some,
+                )
+                .tip(crate::i18n::tr(
+                    "Turn the picked pages a quarter to the left",
+                ))
+                .on_click(cx.listener(|ws, _, _, cx| ws.arrange_turn(None, 270, cx))),
             )
             .child(
-                tool("arrange-right", "Turn right", "rotate", some)
-                    .tip("Turn the picked pages a quarter to the right")
-                    .on_click(cx.listener(|ws, _, _, cx| ws.arrange_turn(None, 90, cx))),
+                tool(
+                    "arrange-right",
+                    crate::i18n::tr("Turn right"),
+                    "rotate",
+                    some,
+                )
+                .tip(crate::i18n::tr(
+                    "Turn the picked pages a quarter to the right",
+                ))
+                .on_click(cx.listener(|ws, _, _, cx| ws.arrange_turn(None, 90, cx))),
             )
             .child(
-                tool("arrange-delete", "Delete", "trash", some)
-                    .tip("Leave the picked pages out  Del")
+                tool("arrange-delete", crate::i18n::tr("Delete"), "trash", some)
+                    .tip(crate::i18n::tr("Leave the picked pages out  Del"))
                     .on_click(cx.listener(|ws, _, _, cx| ws.arrange_delete(None, cx))),
             )
             .child(
-                tool("arrange-undo", "Undo", "undo", can_undo)
-                    .tip("Undo  Ctrl+Z")
+                tool("arrange-undo", crate::i18n::tr("Undo"), "undo", can_undo)
+                    .tip(crate::i18n::tr("Undo  Ctrl+Z"))
                     .on_click(cx.listener(|ws, _, _, cx| ws.arrange_undo(cx))),
             )
             .child(
@@ -664,18 +685,27 @@ impl Workspace {
                     .text_color(st.c(|c| c.faint))
                     .child({
                         let mut parts = vec![if kept == 1 {
-                            "1 page".to_string()
+                            crate::i18n::tr("1 page").to_string()
                         } else {
-                            format!("{kept} pages")
+                            crate::i18n::trf("{n} pages", &[("n", &kept.to_string())])
                         }];
                         if picked_n > 0 {
-                            parts.push(format!("{picked_n} picked"));
+                            parts.push(crate::i18n::trf(
+                                "{n} picked",
+                                &[("n", &picked_n.to_string())],
+                            ));
                         }
                         if kept < total {
-                            parts.push(format!("{} deleted", total - kept));
+                            parts.push(crate::i18n::trf(
+                                "{n} deleted",
+                                &[("n", &(total - kept).to_string())],
+                            ));
                         }
                         if turned_n > 0 {
-                            parts.push(format!("{turned_n} turned"));
+                            parts.push(crate::i18n::trf(
+                                "{n} turned",
+                                &[("n", &turned_n.to_string())],
+                            ));
                         }
                         parts.join(" · ")
                     }),
@@ -702,14 +732,15 @@ impl Workspace {
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
-                    .child("Arrange pages"),
+                    .child(crate::i18n::tr("Arrange pages")),
             )
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.muted))
-                    .child(format!(
-                        "Drag a page to move it. Click to pick it (Ctrl+click for more, Shift+click for a run), then turn or delete. From {title}; the original stays as it is."
+                    .child(crate::i18n::trf(
+                        "Drag a page to move it. Click to pick it (Ctrl+click for more, Shift+click for a run), then turn or delete. From {title}; the original stays as it is.",
+                        &[("title", &title)],
                     )),
             )
             .child(toolbar)
@@ -750,12 +781,13 @@ impl Workspace {
                     })
                     .child(div().flex_1())
                     .child(
-                        dialog_button(st, "arrange-cancel", "Cancel", false).on_click(
-                            cx.listener(|ws, _, window, cx| ws.close_arrange(window, cx)),
-                        ),
+                        dialog_button(st, "arrange-cancel", crate::i18n::tr("Cancel"), false)
+                            .on_click(
+                                cx.listener(|ws, _, window, cx| ws.close_arrange(window, cx)),
+                            ),
                     )
                     .child(
-                        dialog_button(st, "arrange-save", "Save…", true)
+                        dialog_button(st, "arrange-save", crate::i18n::tr("Save…"), true)
                             .when(!ready, |b| b.opacity(0.45))
                             .on_click(cx.listener(|ws, _, window, cx| ws.save_arrange(window, cx))),
                     ),
@@ -842,7 +874,13 @@ impl Workspace {
         let label = if page as usize == i {
             format!("{}", i + 1)
         } else {
-            format!("{}  (was {})", i + 1, page + 1)
+            crate::i18n::trf(
+                "{now}  (was {was})",
+                &[
+                    ("now", &(i + 1).to_string()),
+                    ("was", &(page + 1).to_string()),
+                ],
+            )
         };
         div()
             .id(ElementId::NamedInteger(
@@ -916,14 +954,18 @@ impl Workspace {
                             .when(s.dragging.is_none(), |d| {
                                 d.group_hover("arrange-tile", |d| d.opacity(1.0))
                             })
-                            .child(button("arrange-turn", "rotate", "Turn right").on_click(
-                                cx.listener(move |ws, _, _, cx| {
-                                    ws.arrange_turn(Some(page), 90, cx)
-                                }),
-                            ))
-                            .child(button("arrange-del", "trash", "Delete  Del").on_click(
-                                cx.listener(move |ws, _, _, cx| ws.arrange_delete(Some(page), cx)),
-                            )),
+                            .child(
+                                button("arrange-turn", "rotate", crate::i18n::tr("Turn right"))
+                                    .on_click(cx.listener(move |ws, _, _, cx| {
+                                        ws.arrange_turn(Some(page), 90, cx)
+                                    })),
+                            )
+                            .child(
+                                button("arrange-del", "trash", crate::i18n::tr("Delete  Del"))
+                                    .on_click(cx.listener(move |ws, _, _, cx| {
+                                        ws.arrange_delete(Some(page), cx)
+                                    })),
+                            ),
                     ),
             )
             .child(

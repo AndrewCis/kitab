@@ -30,22 +30,23 @@ pub struct MarkRow {
 
 /// A friendly name for a mark or a PDF annotation subtype.
 fn label_for(kind: &str) -> &'static str {
+    use crate::i18n::tr;
     match kind {
-        "ink" | "Ink" => "Pen",
-        "line" | "Line" => "Line",
-        "arrow" => "Arrow",
-        "rect" | "Square" => "Rectangle",
-        "ellipse" | "Circle" => "Ellipse",
-        "highlight" | "Highlight" => "Highlight",
-        "underline" | "Underline" | "Squiggly" => "Underline",
-        "strike" | "StrikeOut" => "Strike-through",
-        "text" | "FreeText" => "Text",
-        "note" | "Text" => "Note",
-        "Stamp" => "Stamp",
-        "Polygon" | "PolyLine" => "Shape",
-        "Caret" => "Insert",
-        "FileAttachment" => "Attachment",
-        _ => "Mark",
+        "ink" | "Ink" => tr("Pen"),
+        "line" | "Line" => tr("Line"),
+        "arrow" => tr("Arrow"),
+        "rect" | "Square" => tr("Rectangle"),
+        "ellipse" | "Circle" => tr("Ellipse"),
+        "highlight" | "Highlight" => tr("Highlight"),
+        "underline" | "Underline" | "Squiggly" => tr("Underline"),
+        "strike" | "StrikeOut" => tr("Strike-through"),
+        "text" | "FreeText" => tr("Text"),
+        "note" | "Text" => tr("Note"),
+        "Stamp" => tr("Stamp"),
+        "Polygon" | "PolyLine" => tr("Shape"),
+        "Caret" => tr("Insert"),
+        "FileAttachment" => tr("Attachment"),
+        _ => tr("Mark"),
     }
 }
 
@@ -177,18 +178,32 @@ impl Reader {
 
     /// The marks as Markdown, for export.
     pub fn marks_markdown(&mut self, cx: &mut Context<Self>) -> String {
-        let title = self.title();
+        let title = self.title().to_string();
         let rows = self.mark_rows(cx);
-        let mut out = format!("# Marks in {title}\n\n");
+        let mut out = format!(
+            "# {}\n\n",
+            crate::i18n::trf("Marks in {title}", &[("title", &title)])
+        );
         if rows.is_empty() {
-            out.push_str("No marks.\n");
+            out.push_str(crate::i18n::tr("No marks."));
+            out.push('\n');
         }
         for r in rows {
             let text = r
                 .text
                 .map(|t| format!(": {}", t.replace('\n', " ")))
                 .unwrap_or_default();
-            out.push_str(&format!("- Page {} · {}{}\n", r.page + 1, r.kind, text));
+            out.push_str(&format!(
+                "- {}\n",
+                crate::i18n::trf(
+                    "Page {page} · {kind}{text}",
+                    &[
+                        ("page", &(r.page + 1).to_string()),
+                        ("kind", &r.kind),
+                        ("text", &text),
+                    ],
+                )
+            ));
         }
         out
     }

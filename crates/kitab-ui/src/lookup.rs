@@ -48,14 +48,15 @@ impl Site {
 
     /// The menu item's text.
     pub fn label(self) -> &'static str {
+        use crate::i18n::tr;
         match self {
-            Site::Wikipedia => "Wikipedia",
-            Site::Wiktionary => "Wiktionary (dictionary)",
+            Site::Wikipedia => tr("Wikipedia"),
+            Site::Wiktionary => tr("Wiktionary (dictionary)"),
             Site::Google => "Google",
             Site::DuckDuckGo => "DuckDuckGo",
             Site::Bing => "Bing",
-            Site::GoogleTranslate => "Translate with Google",
-            Site::DeepL => "Translate with DeepL",
+            Site::GoogleTranslate => tr("Translate with Google"),
+            Site::DeepL => tr("Translate with DeepL"),
         }
     }
 
@@ -82,9 +83,10 @@ impl Site {
 
     /// The licence line under the card's text.
     pub fn credit(self) -> &'static str {
+        use crate::i18n::tr;
         match self {
-            Site::Wikipedia => "From Wikipedia · CC BY-SA 4.0",
-            Site::Wiktionary => "From Wiktionary · CC BY-SA 4.0",
+            Site::Wikipedia => tr("From Wikipedia · CC BY-SA 4.0"),
+            Site::Wiktionary => tr("From Wiktionary · CC BY-SA 4.0"),
             _ => "",
         }
     }

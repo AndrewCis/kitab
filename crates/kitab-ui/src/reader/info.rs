@@ -70,19 +70,20 @@ pub(super) fn paper_name(w: f32, h: f32) -> Option<&'static str> {
 }
 
 fn format_label(f: Format) -> &'static str {
+    use crate::i18n::tr;
     match f {
         Format::Pdf => "PDF",
         Format::Xps => "XPS",
         Format::Epub => "EPUB",
         Format::Mobi => "MOBI",
         Format::Fb2 => "FB2",
-        Format::Cbz | Format::Cbr | Format::Cb7 => "Comic",
+        Format::Cbz | Format::Cbr | Format::Cb7 => tr("Comic"),
         Format::Djvu => "DjVu",
-        Format::Image => "Image",
-        Format::Txt => "Text",
+        Format::Image => tr("Image"),
+        Format::Txt => tr("Text"),
         Format::Markdown => "Markdown",
         Format::AsciiDoc => "AsciiDoc",
-        Format::Code => "Text",
+        Format::Code => tr("Text"),
     }
 }
 
@@ -102,11 +103,6 @@ fn group_digits(n: u64) -> String {
 /// Every entry in the contents, nested ones too.
 fn count_outline(items: &[kitab_core::OutlineItem]) -> usize {
     items.iter().map(|i| 1 + count_outline(&i.children)).sum()
-}
-
-fn plural(n: usize, one: &str, many: &str) -> String {
-    let word = if n == 1 { one } else { many };
-    format!("{n} {word}")
 }
 
 impl Reader {
@@ -148,9 +144,10 @@ impl Reader {
         row(
             "Format",
             match lang {
-                Some(lang) => super::kinds::file_kind(&self.path)
-                    .map_or(lang.label(), |k| k.label)
-                    .to_string(),
+                Some(lang) => crate::i18n::tr_any(
+                    super::kinds::file_kind(&self.path).map_or(lang.label(), |k| k.label),
+                )
+                .to_string(),
                 None => format_label(info.format).to_string(),
             },
         );
@@ -182,20 +179,31 @@ impl Reader {
                             .get(self.current_page())
                             .copied()
                             .unwrap_or(*first);
-                        format!("{} on this page; sizes vary", paper(here.w, here.h))
+                        crate::i18n::trf(
+                            "{paper} on this page; sizes vary",
+                            &[("paper", &paper(here.w, here.h))],
+                        )
                     } else {
                         paper(first.w, first.h)
                     },
                 );
             }
             if !info.outline.is_empty() {
+                let n = count_outline(&info.outline);
                 row(
                     "Contents",
-                    plural(count_outline(&info.outline), "entry", "entries"),
+                    if n == 1 {
+                        crate::i18n::tr("1 entry").to_string()
+                    } else {
+                        crate::i18n::trf("{n} entries", &[("n", &n.to_string())])
+                    },
                 );
             }
             if info.right_to_left {
-                row("Direction", "Pages run right to left".into());
+                row(
+                    "Direction",
+                    crate::i18n::tr("Pages run right to left").into(),
+                );
             }
         }
         if let Some(bytes) = self.file_size {
@@ -204,35 +212,44 @@ impl Reader {
                 if bytes < 1024 {
                     human_size(bytes)
                 } else {
-                    format!("{} ({} bytes)", human_size(bytes), group_digits(bytes))
+                    crate::i18n::trf(
+                        "{size} ({bytes} bytes)",
+                        &[
+                            ("size", &human_size(bytes)),
+                            ("bytes", &group_digits(bytes)),
+                        ],
+                    )
                 },
             );
         }
         // Only a PDF can be locked; a book or a Markdown file says nothing.
         match &info.encryption {
-            Some(e) => row("Security", format!("Encrypted ({e})")),
+            Some(e) => row(
+                "Security",
+                crate::i18n::trf("Encrypted ({enc})", &[("enc", e.as_str())]),
+            ),
             None if self.md.is_none() && info.format == Format::Pdf => {
-                row("Security", "Not encrypted".into())
+                row("Security", crate::i18n::tr("Not encrypted").into())
             }
             None => {}
         }
         let p = &info.permissions;
         let barred: Vec<&str> = [
-            (!p.print, "printing"),
-            (!p.copy, "copying text"),
-            (!p.annotate, "markup"),
-            (!p.modify, "changes"),
+            (!p.print, crate::i18n::tr("printing")),
+            (!p.copy, crate::i18n::tr("copying text")),
+            (!p.annotate, crate::i18n::tr("markup")),
+            (!p.modify, crate::i18n::tr("changes")),
         ]
         .into_iter()
         .filter_map(|(no, what)| no.then_some(what))
         .collect();
         if !barred.is_empty() {
-            row("Not allowed", barred.join(", "));
+            row("Not allowed", barred.join(crate::i18n::tr(", ")));
         }
         if info.repaired {
             row(
                 "Repaired",
-                "The file was damaged; Kitab repaired it to open it".into(),
+                crate::i18n::tr("The file was damaged; Kitab repaired it to open it").into(),
             );
         }
         row(
@@ -277,9 +294,10 @@ impl Reader {
             .and_then(|e| e.lang.map(|l| (l, e.buf.line_count())));
         if items.format {
             parts.push(match code {
-                Some((lang, _)) => super::kinds::file_kind(&self.path)
-                    .map_or(lang.label(), |k| k.label)
-                    .to_string(),
+                Some((lang, _)) => crate::i18n::tr_any(
+                    super::kinds::file_kind(&self.path).map_or(lang.label(), |k| k.label),
+                )
+                .to_string(),
                 // MDX reads as Markdown but is named as itself.
                 None if self
                     .path
@@ -296,38 +314,60 @@ impl Reader {
         {
             parts.push(human_size(bytes));
         }
+        let lines_text = |n: usize| {
+            if n == 1 {
+                crate::i18n::tr("1 line").to_string()
+            } else {
+                crate::i18n::trf("{n} lines", &[("n", &n.to_string())])
+            }
+        };
+        let words_text = |n: usize| {
+            if n == 1 {
+                crate::i18n::tr("1 word").to_string()
+            } else {
+                crate::i18n::trf("{n} words", &[("n", &n.to_string())])
+            }
+        };
         if let Some((lang, lines)) = code {
             if items.pages {
-                parts.push(plural(lines, "line", "lines"));
+                parts.push(lines_text(lines));
             }
             if lang == kitab_md::code::Lang::Plain
                 && let Some(md) = self.md.as_ref()
                 && items.words
             {
-                parts.push(plural(
-                    md.source.split_whitespace().count(),
-                    "word",
-                    "words",
-                ));
+                parts.push(words_text(md.source.split_whitespace().count()));
             }
         } else if let Some(md) = self.md.as_ref() {
             let words = md.source.split_whitespace().count();
             if items.pages {
-                parts.push(plural(md.source.lines().count(), "line", "lines"));
+                parts.push(lines_text(md.source.lines().count()));
             }
             if items.words {
-                parts.push(plural(words, "word", "words"));
+                parts.push(words_text(words));
             }
             if items.reading_time && words > 0 {
-                parts.push(format!("{} min read", words.div_ceil(WORDS_PER_MINUTE)));
+                let mins = words.div_ceil(WORDS_PER_MINUTE);
+                parts.push(crate::i18n::trf(
+                    "{n} min read",
+                    &[("n", &mins.to_string())],
+                ));
             }
         } else {
             if items.pages {
-                parts.push(plural(info.page_count as usize, "page", "pages"));
+                let n = info.page_count as usize;
+                parts.push(if n == 1 {
+                    crate::i18n::tr("1 page").to_string()
+                } else {
+                    crate::i18n::trf("{n} pages", &[("n", &n.to_string())])
+                });
             }
             if items.paper {
                 if let Some(pt) = self.book_text() {
-                    parts.push(format!("{pt:.0} pt text"));
+                    parts.push(crate::i18n::trf(
+                        "{pt} pt text",
+                        &[("pt", &format!("{pt:.0}"))],
+                    ));
                 } else if let Some(size) = info.page_sizes.get(self.current_page()) {
                     let paper = paper_name(size.w, size.h)
                         .map(str::to_string)
@@ -337,7 +377,7 @@ impl Reader {
             }
         }
         if info.encryption.is_some() {
-            parts.push("Encrypted".into());
+            parts.push(crate::i18n::tr("Encrypted").into());
         }
         // Last, so a long path is what gets cut short, not the facts.
         if items.path {
@@ -364,7 +404,10 @@ impl Reader {
             });
         if items.position {
             if let Some((line, col)) = caret {
-                parts.push(format!("Ln {line}, Col {col}"));
+                parts.push(crate::i18n::trf(
+                    "Ln {line}, Col {col}",
+                    &[("line", &line.to_string()), ("col", &col.to_string())],
+                ));
             } else if self.md.is_some() {
                 let at = self.current_page();
                 let percent = if count > 1 {
@@ -377,10 +420,20 @@ impl Reader {
                 let at = self.current_page();
                 let label = self.page_label(at, st);
                 if label == (at + 1).to_string() {
-                    parts.push(format!("Page {label} of {count}"));
+                    parts.push(crate::i18n::trf(
+                        "Page {label} of {count}",
+                        &[("label", &label), ("count", &count.to_string())],
+                    ));
                 } else {
                     // The label, and where it is: "Page iv (4 of 312)".
-                    parts.push(format!("Page {label} ({} of {count})", at + 1));
+                    parts.push(crate::i18n::trf(
+                        "Page {label} ({at} of {count})",
+                        &[
+                            ("label", &label),
+                            ("at", &(at + 1).to_string()),
+                            ("count", &count.to_string()),
+                        ],
+                    ));
                 }
             }
         }

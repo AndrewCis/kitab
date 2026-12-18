@@ -679,7 +679,7 @@ impl Reader {
                         .bg(gpui::black().opacity(0.7))
                         .text_color(gpui::white())
                         .text_size(px(18.0))
-                        .child(format!("Page {typed}")),
+                        .child(crate::i18n::trf("Page {n}", &[("n", &typed)])),
                 )
             })
             .when_some(badge.filter(|_| typed.is_empty()), |d, label| {

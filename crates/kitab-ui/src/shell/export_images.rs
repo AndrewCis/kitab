@@ -191,14 +191,22 @@ pub fn page_picture(
         // Never stale: the reader's own generations don't concern it.
         generation: u64::MAX,
     };
-    let bmp = engine
-        .render(doc, req)?
-        .ok_or_else(|| format!("page {} could not be drawn", page + 1))?;
+    let bmp = engine.render(doc, req)?.ok_or_else(|| {
+        crate::i18n::trf(
+            "page {n} could not be drawn",
+            &[("n", &(page + 1).to_string())],
+        )
+    })?;
     let encoded = match kind {
         ImageKind::Png => crate::reader::png_rgb_from_bgra(bmp.width, bmp.height, &bmp.bgra),
         ImageKind::Jpeg => crate::reader::jpeg_from_bgra(bmp.width, bmp.height, &bmp.bgra, quality),
     };
-    encoded.ok_or_else(|| format!("page {} could not be encoded", page + 1))
+    encoded.ok_or_else(|| {
+        crate::i18n::trf(
+            "page {n} could not be encoded",
+            &[("n", &(page + 1).to_string())],
+        )
+    })
 }
 
 /// The thumbnail's size in the tile's box, in logical pixels.
@@ -217,7 +225,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if !reader.read(cx).is_pdf() {
-            self.toast("Export as images works on PDFs.", true, None, cx);
+            self.toast(
+                crate::i18n::tr("Export as images works on PDFs."),
+                true,
+                None,
+                cx,
+            );
             return;
         }
         let (doc, sizes) = match reader.read(cx).print_source() {
@@ -428,11 +441,14 @@ impl Workspace {
     fn export_images_blocked(s: &ExportImagesSheet) -> Option<String> {
         let count = s.sizes.len() as u32;
         if parse_pages(&s.range, count).is_none() {
-            return Some(format!("Type pages from 1 to {count}, like 1-5, 8."));
+            return Some(crate::i18n::trf(
+                "Type pages from 1 to {count}, like 1-5, 8.",
+                &[("count", &count.to_string())],
+            ));
         }
         s.picked
             .is_empty()
-            .then(|| "Pick at least one page.".to_string())
+            .then(|| crate::i18n::tr("Pick at least one page.").to_string())
     }
 
     fn run_export_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -459,7 +475,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Save the pictures here".into()),
+            prompt: Some(crate::i18n::tr("Save the pictures here").into()),
         });
         let engine: Arc<dyn DocEngine> = self.engine.clone();
         cx.spawn(async move |this, cx| {
@@ -475,7 +491,14 @@ impl Workspace {
             let out = free_folder(folder.join(format!("{name} pages")));
             if let Err(e) = std::fs::create_dir_all(&out) {
                 let _ = this.update(cx, |ws, cx| {
-                    ws.report(Err(format!("Could not make the folder: {e}")), "", cx)
+                    ws.report(
+                        Err(crate::i18n::trf(
+                            "Could not make the folder: {error}",
+                            &[("error", &e.to_string())],
+                        )),
+                        "",
+                        cx,
+                    )
                 });
                 return;
             }
@@ -486,7 +509,13 @@ impl Workspace {
                     let _ = this.update(cx, |ws, cx| {
                         ws.progress_toast(
                             "image",
-                            format!("Exporting page {} of {total}…", done + 1),
+                            crate::i18n::trf(
+                                "Exporting page {done} of {total}…",
+                                &[
+                                    ("done", &(done + 1).to_string()),
+                                    ("total", &total.to_string()),
+                                ],
+                            ),
                             done,
                             total,
                             cx,
@@ -499,7 +528,12 @@ impl Workspace {
                     .background_spawn(async move {
                         let bytes =
                             page_picture(&*engine, doc, page, size, resolution, kind, quality)?;
-                        std::fs::write(&path, bytes).map_err(|e| format!("Could not save: {e}"))
+                        std::fs::write(&path, bytes).map_err(|e| {
+                            crate::i18n::trf(
+                                "Could not save: {error}",
+                                &[("error", &e.to_string())],
+                            )
+                        })
                     })
                     .await;
                 if let Err(e) = result {
@@ -508,9 +542,9 @@ impl Workspace {
                 }
             }
             let what = if total == 1 {
-                "Saved 1 picture to".to_string()
+                crate::i18n::tr("Saved 1 picture to").to_string()
             } else {
-                format!("Saved {total} pictures to")
+                crate::i18n::trf("Saved {n} pictures to", &[("n", &total.to_string())])
             };
             let _ = this.update(cx, |ws, cx| ws.report(Ok(out), &what, cx));
         })
@@ -565,11 +599,13 @@ impl Workspace {
                         kind,
                         QUALITIES[0].1,
                     )?;
-                    std::fs::write(&out, bytes).map_err(|e| format!("Could not save: {e}"))?;
+                    std::fs::write(&out, bytes).map_err(|e| {
+                        crate::i18n::trf("Could not save: {error}", &[("error", &e.to_string())])
+                    })?;
                     Ok(out)
                 })
                 .await;
-            let _ = this.update(cx, |ws, cx| ws.report(result, "Saved", cx));
+            let _ = this.update(cx, |ws, cx| ws.report(result, crate::i18n::tr("Saved"), cx));
         })
         .detach();
     }
@@ -644,16 +680,22 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .child(heading("Pages"))
+            .child(heading(crate::i18n::tr("Pages")))
             .child(
-                choice(("xi-scope", 0), "All pages".into(), String::new(), all).on_click(
+                choice(
+                    ("xi-scope", 0),
+                    crate::i18n::tr("All pages").into(),
+                    String::new(),
+                    all,
+                )
+                .on_click(
                     cx.listener(move |ws, _, _, cx| ws.export_images_set((0..count).collect(), cx)),
                 ),
             )
             .child(
                 choice(
                     ("xi-scope", 1),
-                    format!("This page ({})", current + 1),
+                    crate::i18n::trf("This page ({n})", &[("n", &(current + 1).to_string())]),
                     String::new(),
                     this_only && !all,
                 )
@@ -664,7 +706,7 @@ impl Workspace {
             .child(
                 choice(
                     ("xi-scope", 2),
-                    "Pick pages".into(),
+                    crate::i18n::tr("Pick pages").into(),
                     String::new(),
                     !all && !this_only,
                 )
@@ -719,14 +761,14 @@ impl Workspace {
             });
 
         let kinds = [
-            (ImageKind::Png, "PNG", "Exact, larger"),
-            (ImageKind::Jpeg, "JPEG", "Smaller files"),
+            (ImageKind::Png, "PNG", crate::i18n::tr("Exact, larger")),
+            (ImageKind::Jpeg, "JPEG", crate::i18n::tr("Smaller files")),
         ];
         let mut format_group = div()
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .child(heading("Format"));
+            .child(heading(crate::i18n::tr("Format")));
         for (ix, (kind, label, hint)) in kinds.into_iter().enumerate() {
             format_group = format_group.child(
                 choice(("xi-kind", ix), label.into(), hint.into(), s.kind == kind).on_click(
@@ -747,7 +789,12 @@ impl Workspace {
                 .rounded(st.px(|m| m.control_radius))
                 .bg(st.c(|c| c.hover))
                 .shadow(st.well());
-            for (ix, (label, q)) in QUALITIES.into_iter().enumerate() {
+            let qualities = [
+                (crate::i18n::tr("High"), QUALITIES[0].1),
+                (crate::i18n::tr("Medium"), QUALITIES[1].1),
+                (crate::i18n::tr("Small"), QUALITIES[2].1),
+            ];
+            for (ix, (label, q)) in qualities.into_iter().enumerate() {
                 let on = s.quality == q;
                 group = group.child(
                     div()
@@ -788,7 +835,7 @@ impl Workspace {
                         div()
                             .text_size(px(12.0))
                             .text_color(st.c(|c| c.faint))
-                            .child("Quality"),
+                            .child(crate::i18n::tr("Quality")),
                     )
                     .child(div().flex_1().child(group)),
             );
@@ -796,20 +843,38 @@ impl Workspace {
 
         let original_hint = match s.scan_dpi {
             None => String::new(),
-            Some(Some(d)) => format!("As scanned, {d} dpi"),
-            Some(None) => format!("Not a scan: {PLAIN_DPI} dpi"),
+            Some(Some(d)) => crate::i18n::trf("As scanned, {dpi} dpi", &[("dpi", &d.to_string())]),
+            Some(None) => {
+                crate::i18n::trf("Not a scan: {dpi} dpi", &[("dpi", &PLAIN_DPI.to_string())])
+            }
         };
         let resolutions = [
-            (Resolution::Original, "Original".to_string(), original_hint),
-            (Resolution::Dpi(300), "300 dpi".into(), "Print".into()),
-            (Resolution::Dpi(150), "150 dpi".into(), "Screen".into()),
-            (Resolution::Dpi(96), "96 dpi".into(), "Small".into()),
+            (
+                Resolution::Original,
+                crate::i18n::tr("Original").to_string(),
+                original_hint,
+            ),
+            (
+                Resolution::Dpi(300),
+                "300 dpi".into(),
+                crate::i18n::tr("Print").into(),
+            ),
+            (
+                Resolution::Dpi(150),
+                "150 dpi".into(),
+                crate::i18n::tr("Screen").into(),
+            ),
+            (
+                Resolution::Dpi(96),
+                "96 dpi".into(),
+                crate::i18n::tr("Small").into(),
+            ),
         ];
         let mut res_group = div()
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .child(heading("Resolution"));
+            .child(heading(crate::i18n::tr("Resolution")));
         for (ix, (res, label, hint)) in resolutions.into_iter().enumerate() {
             res_group = res_group.child(
                 choice(("xi-res", ix), label, hint, s.resolution == res).on_click(cx.listener(
@@ -842,16 +907,20 @@ impl Workspace {
                             .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(st.c(|c| c.text))
-                            .child("Export as images"),
+                            .child(crate::i18n::tr("Export as images")),
                     )
                     .child(
                         div()
                             .text_size(px(12.0))
                             .text_color(st.c(|c| c.muted))
-                            .child(format!(
-                                "{title} · {count} {}",
-                                if count == 1 { "page" } else { "pages" }
-                            )),
+                            .child(if count == 1 {
+                                crate::i18n::trf("{title} · 1 page", &[("title", &title)])
+                            } else {
+                                crate::i18n::trf(
+                                    "{title} · {count} pages",
+                                    &[("title", &title), ("count", &count.to_string())],
+                                )
+                            }),
                     ),
             )
             .child(pages_group)
@@ -875,12 +944,16 @@ impl Workspace {
                     .items_center()
                     .text_size(px(12.0))
                     .text_color(st.c(|c| c.faint))
-                    .child("Click a page to leave it in or out. Shift+click for a run.")
-                    .child(
-                        div()
-                            .ml_auto()
-                            .child(format!("{picked_n} of {count} pages")),
-                    ),
+                    .child(crate::i18n::tr(
+                        "Click a page to leave it in or out. Shift+click for a run.",
+                    ))
+                    .child(div().ml_auto().child(crate::i18n::trf(
+                        "{picked} of {count} pages",
+                        &[
+                            ("picked", &picked_n.to_string()),
+                            ("count", &count.to_string()),
+                        ],
+                    ))),
             )
             .child(
                 div()
@@ -897,9 +970,9 @@ impl Workspace {
             );
 
         let go = match picked_n {
-            0 => "Export…".to_string(),
-            1 => "Export 1 page…".to_string(),
-            n => format!("Export {n} pages…"),
+            0 => crate::i18n::tr("Export…").to_string(),
+            1 => crate::i18n::tr("Export 1 page…").to_string(),
+            n => crate::i18n::trf("Export {n} pages…", &[("n", &n.to_string())]),
         };
         let footer = div()
             .px(px(22.0))
@@ -918,12 +991,15 @@ impl Workspace {
                         st.c(|c| c.faint)
                     })
                     .child(blocked.clone().unwrap_or_else(|| {
-                        "You choose the folder next. The pictures go in a new folder there.".into()
+                        crate::i18n::tr(
+                            "You choose the folder next. The pictures go in a new folder there.",
+                        )
+                        .into()
                     })),
             )
             .child(div().flex_1())
             .child(
-                dialog_button(st, "xi-cancel", "Cancel", false)
+                dialog_button(st, "xi-cancel", crate::i18n::tr("Cancel"), false)
                     .on_click(cx.listener(|ws, _, window, cx| ws.close_export_images(window, cx))),
             )
             .child(

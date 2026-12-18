@@ -47,6 +47,7 @@ type PageLinks = (bool, Rc<Vec<LinkInfo>>);
 pub(super) struct LinkInfo {
     link: Link,
     tip: SharedString,
+    internal_page: bool,
 }
 
 impl Layers {
@@ -285,17 +286,26 @@ impl Reader {
                                 c, link.rect,
                             ))
                         });
+                        let internal_page =
+                            matches!(&link.target, LinkTarget::Page { .. }) && !note;
                         let tip: SharedString = match &link.target {
-                            LinkTarget::Page { .. } if note => "Show the note".into(),
-                            LinkTarget::Page { page, .. } => {
-                                format!("Go to page {}", page + 1).into()
+                            LinkTarget::Page { .. } if note => {
+                                crate::i18n::tr("Show the note").into()
                             }
+                            LinkTarget::Page { page, .. } => crate::i18n::trf(
+                                "Go to page {page}",
+                                &[("page", &(page + 1).to_string())],
+                            )
+                            .into(),
                             LinkTarget::Uri(u) if safe_uri(u) => u.clone().into(),
-                            LinkTarget::Uri(_) => "Kitab doesn't open this kind of link".into(),
+                            LinkTarget::Uri(_) => {
+                                crate::i18n::tr("Kitab doesn't open this kind of link").into()
+                            }
                         };
                         LinkInfo {
                             link: link.clone(),
                             tip,
+                            internal_page,
                         }
                     })
                     .collect(),
@@ -308,101 +318,124 @@ impl Reader {
         });
         info.iter()
             .enumerate()
-            .map(|(i, LinkInfo { link, tip })| {
-                let r = rect_to_view(link.rect, size, self.rotation, ppt);
-                let link = link.clone();
-                // A link within the document says how to preview it.
-                let previews = st.link_preview && matches!(link.target, LinkTarget::Page { .. });
-                let tip = if previews && tip.starts_with("Go to page") {
-                    SharedString::from(format!(
-                        "{tip} · Hold {} to preview",
-                        crate::shortcuts::for_os("Ctrl+").trim_end_matches('+')
-                    ))
-                } else {
-                    tip.clone()
-                };
-                div()
-                    .id(("link", ix * 10_000 + i))
-                    .absolute()
-                    .left(px(r.x))
-                    .top(px(r.y))
-                    .w(px(r.w))
-                    .h(px(r.h))
-                    .rounded(px(2.0))
-                    .cursor(CursorStyle::PointingHand)
-                    .hover(|d| d.bg(st.c(|c| c.accent).opacity(0.12)))
-                    .tip(tip)
-                    .on_click({
-                        let link = link.clone();
-                        cx.listener(move |r, e: &gpui::ClickEvent, window, cx| {
-                            // Ctrl+click (Cmd+click on a Mac, where Ctrl+click
-                            // is a right-click) previews; a plain click goes.
-                            if peek_held(&e.modifiers()) && previews {
-                                window.focus(&r.focus);
-                                r.close_note(cx);
-                                r.preview_link(&link, ix, e.position(), window.scale_factor(), cx);
-                            } else {
-                                r.click_link(ix, link.clone(), e.position(), cx)
-                            }
+            .map(
+                |(
+                    i,
+                    LinkInfo {
+                        link,
+                        tip,
+                        internal_page,
+                    },
+                )| {
+                    let r = rect_to_view(link.rect, size, self.rotation, ppt);
+                    let link = link.clone();
+                    // A link within the document says how to preview it.
+                    let previews =
+                        st.link_preview && matches!(link.target, LinkTarget::Page { .. });
+                    let tip = if previews && *internal_page {
+                        let key = crate::shortcuts::for_os("Ctrl+");
+                        SharedString::from(crate::i18n::trf(
+                            "{tip} · Hold {key} to preview",
+                            &[("tip", tip.as_ref()), ("key", key.trim_end_matches('+'))],
+                        ))
+                    } else {
+                        tip.clone()
+                    };
+                    div()
+                        .id(("link", ix * 10_000 + i))
+                        .absolute()
+                        .left(px(r.x))
+                        .top(px(r.y))
+                        .w(px(r.w))
+                        .h(px(r.h))
+                        .rounded(px(2.0))
+                        .cursor(CursorStyle::PointingHand)
+                        .hover(|d| d.bg(st.c(|c| c.accent).opacity(0.12)))
+                        .tip(tip)
+                        .on_click({
+                            let link = link.clone();
+                            cx.listener(move |r, e: &gpui::ClickEvent, window, cx| {
+                                // Ctrl+click (Cmd+click on a Mac, where Ctrl+click
+                                // is a right-click) previews; a plain click goes.
+                                if peek_held(&e.modifiers()) && previews {
+                                    window.focus(&r.focus);
+                                    r.close_note(cx);
+                                    r.preview_link(
+                                        &link,
+                                        ix,
+                                        e.position(),
+                                        window.scale_factor(),
+                                        cx,
+                                    );
+                                } else {
+                                    r.click_link(ix, link.clone(), e.position(), cx)
+                                }
+                            })
                         })
-                    })
-                    // Pointed at with Ctrl (Cmd) held: the card, after a moment.
-                    .on_hover({
-                        let link = link.clone();
-                        cx.listener(move |r, over: &bool, _, _| {
-                            if *over {
-                                r.hover_link = Some((ix, link.clone()));
-                            } else if r
-                                .hover_link
-                                .as_ref()
-                                .is_some_and(|(i, l)| *i == ix && l.rect == link.rect)
-                            {
-                                r.hover_link = None;
-                            }
+                        // Pointed at with Ctrl (Cmd) held: the card, after a moment.
+                        .on_hover({
+                            let link = link.clone();
+                            cx.listener(move |r, over: &bool, _, _| {
+                                if *over {
+                                    r.hover_link = Some((ix, link.clone()));
+                                } else if r
+                                    .hover_link
+                                    .as_ref()
+                                    .is_some_and(|(i, l)| *i == ix && l.rect == link.rect)
+                                {
+                                    r.hover_link = None;
+                                }
+                            })
                         })
-                    })
-                    .on_mouse_move({
-                        let link = link.clone();
-                        cx.listener(move |r, e: &MouseMoveEvent, window, cx| {
-                            if previews && peek_held(&e.modifiers) {
-                                r.arm_peek(ix, &link, window, cx);
-                            }
+                        .on_mouse_move({
+                            let link = link.clone();
+                            cx.listener(move |r, e: &MouseMoveEvent, window, cx| {
+                                if previews && peek_held(&e.modifiers) {
+                                    r.arm_peek(ix, &link, window, cx);
+                                }
+                            })
                         })
-                    })
-                    // Right-click on a link within the document: where it
-                    // goes, in a card (#36). A link out of it gets the page
-                    // menu, which starts with its items (Copy link…).
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |r, e: &MouseDownEvent, window, cx| {
-                            if let LinkTarget::Uri(uri) = &link.target {
-                                let text = r
-                                    .layers
-                                    .chars
-                                    .get(&page)
-                                    .map(|c| kitab_core::notes::text_in(c, link.rect))
-                                    .unwrap_or_default();
-                                r.set_menu_target(super::MenuTarget::Link {
-                                    uri: uri.clone(),
-                                    text,
-                                });
-                                return;
-                            }
-                            // Settings › Reading › Link previews (on unless
-                            // turned off); off, the page menu as before.
-                            if matches!(link.target, LinkTarget::Page { .. })
-                                && Style::get(cx).link_preview
-                            {
-                                cx.stop_propagation();
-                                // Keys come to this tab, so Escape closes it.
-                                window.focus(&r.focus);
-                                r.close_note(cx);
-                                r.preview_link(&link, ix, e.position, window.scale_factor(), cx);
-                            }
-                        }),
-                    )
-                    .into_any_element()
-            })
+                        // Right-click on a link within the document: where it
+                        // goes, in a card (#36). A link out of it gets the page
+                        // menu, which starts with its items (Copy link…).
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |r, e: &MouseDownEvent, window, cx| {
+                                if let LinkTarget::Uri(uri) = &link.target {
+                                    let text = r
+                                        .layers
+                                        .chars
+                                        .get(&page)
+                                        .map(|c| kitab_core::notes::text_in(c, link.rect))
+                                        .unwrap_or_default();
+                                    r.set_menu_target(super::MenuTarget::Link {
+                                        uri: uri.clone(),
+                                        text,
+                                    });
+                                    return;
+                                }
+                                // Settings › Reading › Link previews (on unless
+                                // turned off); off, the page menu as before.
+                                if matches!(link.target, LinkTarget::Page { .. })
+                                    && Style::get(cx).link_preview
+                                {
+                                    cx.stop_propagation();
+                                    // Keys come to this tab, so Escape closes it.
+                                    window.focus(&r.focus);
+                                    r.close_note(cx);
+                                    r.preview_link(
+                                        &link,
+                                        ix,
+                                        e.position,
+                                        window.scale_factor(),
+                                        cx,
+                                    );
+                                }
+                            }),
+                        )
+                        .into_any_element()
+                },
+            )
             .collect()
     }
 }

@@ -361,7 +361,7 @@ impl Render for TextField {
         let head = self.buf.head;
         let sel = self.buf.selection();
         let ranges: Vec<Range<usize>> = (0..lines).map(|i| self.buf.line_range(i)).collect();
-        let placeholder = self.placeholder.clone();
+        let placeholder: SharedString = crate::i18n::tr_any(&self.placeholder).to_string().into();
         // The app's own UI font, as the window's text style has it.
         let font = window.text_style().font();
         let caret_x = self.caret_x(head_line, head, window);

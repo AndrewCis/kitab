@@ -426,11 +426,13 @@ pub(super) fn zoom_group(
     let (out, inn) = (reader.clone(), reader);
     well(st)
         .child(
-            tool((id, 0usize), "minus", "Zoom out  -", st).on_click(move |_, _, cx| {
-                let _ = out.update(cx, |r, cx| {
-                    r.diagram_zoom(target, 1.0 / ZOOM_STEP, None, cx)
-                });
-            }),
+            tool((id, 0usize), "minus", crate::i18n::tr("Zoom out  -"), st).on_click(
+                move |_, _, cx| {
+                    let _ = out.update(cx, |r, cx| {
+                        r.diagram_zoom(target, 1.0 / ZOOM_STEP, None, cx)
+                    });
+                },
+            ),
         )
         .child(
             div()
@@ -442,9 +444,11 @@ pub(super) fn zoom_group(
                 .child(format!("{}%", (zoom * 100.0).round() as i32)),
         )
         .child(
-            tool((id, 1usize), "plus", "Zoom in  +", st).on_click(move |_, _, cx| {
-                let _ = inn.update(cx, |r, cx| r.diagram_zoom(target, ZOOM_STEP, None, cx));
-            }),
+            tool((id, 1usize), "plus", crate::i18n::tr("Zoom in  +"), st).on_click(
+                move |_, _, cx| {
+                    let _ = inn.update(cx, |r, cx| r.diagram_zoom(target, ZOOM_STEP, None, cx));
+                },
+            ),
         )
 }
 
@@ -464,14 +468,24 @@ pub(super) fn copy_save(
         tool_lit(
             (id, 0usize),
             if done { "check" } else { "copy" },
-            if done { "Copied" } else { "Copy image" },
+            if done {
+                crate::i18n::tr("Copied")
+            } else {
+                crate::i18n::tr("Copy image")
+            },
             done,
             st,
         )
         .on_click(move |_, _, cx| {
             let _ = reader.update(cx, |r, cx| r.copy_diagram(&copy_src, cx));
         }),
-        tool((id, 1usize), "download", "Save diagram as…", st).on_click(move |_, _, cx| {
+        tool(
+            (id, 1usize),
+            "download",
+            crate::i18n::tr("Save diagram as…"),
+            st,
+        )
+        .on_click(move |_, _, cx| {
             let _ = save_reader.update(cx, |_, cx| {
                 cx.emit(ReaderEvent::SaveDiagram {
                     src: save_src.clone(),
@@ -510,7 +524,7 @@ impl Reader {
     ) {
         let title = self
             .heading_before(ix)
-            .unwrap_or_else(|| "Mermaid diagram".to_string());
+            .unwrap_or_else(|| crate::i18n::tr("Mermaid diagram").to_string());
         self.diagram_serial += 1;
         self.diagram_box = Some(DiagBox {
             src: src.to_string(),
@@ -795,8 +809,9 @@ impl Reader {
                 .await;
             let _ = this.update(cx, |_, cx| match read {
                 Ok(image) => cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image)),
-                Err(e) => cx.emit(ReaderEvent::Message(format!(
-                    "Couldn't copy the image: {e}"
+                Err(e) => cx.emit(ReaderEvent::Message(crate::i18n::trf(
+                    "Couldn't copy the image: {error}",
+                    &[("error", &e.to_string())],
                 ))),
             });
         })
@@ -879,8 +894,9 @@ impl Reader {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
                     super::markdown::mark_copied(key, cx);
                 }
-                Err(e) => cx.emit(ReaderEvent::Message(format!(
-                    "Couldn't copy the diagram: {e}"
+                Err(e) => cx.emit(ReaderEvent::Message(crate::i18n::trf(
+                    "Couldn't copy the diagram: {error}",
+                    &[("error", &e.to_string())],
                 ))),
             });
         })
@@ -964,12 +980,14 @@ impl Reader {
             ))
             .child(
                 well(st)
-                    .child(tool("diagram-box-fit", "focus", "Fit  0", st).on_click({
-                        let reader = reader.clone();
-                        move |_, _, cx| {
-                            let _ = reader.update(cx, |r, cx| r.diagram_fit(Target::Box, cx));
-                        }
-                    }))
+                    .child(
+                        tool("diagram-box-fit", "focus", crate::i18n::tr("Fit  0"), st).on_click({
+                            let reader = reader.clone();
+                            move |_, _, cx| {
+                                let _ = reader.update(cx, |r, cx| r.diagram_fit(Target::Box, cx));
+                            }
+                        }),
+                    )
                     .child(
                         crate::kbd::stop(div().id("diagram-box-actual"), st)
                             .h(px(28.0))
@@ -981,7 +999,7 @@ impl Reader {
                             .text_size(px(12.5))
                             .text_color(st.c(|c| c.muted))
                             .hover(|d| d.bg(st.hover_bg()).text_color(st.c(|c| c.text)))
-                            .tip("Actual size  1")
+                            .tip(crate::i18n::tr("Actual size  1"))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click({
                                 let reader = reader.clone();
@@ -999,8 +1017,15 @@ impl Reader {
             None => copy_save("diagram-box-act", &src, &title, st, reader.clone()),
         };
         let kind = match (from_page, &picture) {
-            (Some(_), Some((_, w, h))) => format!("{w} × {h} pixels · {file}"),
-            _ => format!("Mermaid diagram · {file}"),
+            (Some(_), Some((_, w, h))) => crate::i18n::trf(
+                "{w} × {h} pixels · {file}",
+                &[
+                    ("w", &w.to_string()),
+                    ("h", &h.to_string()),
+                    ("file", &file),
+                ],
+            ),
+            _ => crate::i18n::trf("Mermaid diagram · {file}", &[("file", &file)]),
         };
         let head = div()
             .h(px(BOX_HEAD))
@@ -1036,7 +1061,15 @@ impl Reader {
             .child(copy)
             .child(save)
             .child(divider(st))
-            .child(tool("diagram-box-close", "close", "Close  Esc", st).on_click(close.clone()));
+            .child(
+                tool(
+                    "diagram-box-close",
+                    "close",
+                    crate::i18n::tr("Close  Esc"),
+                    st,
+                )
+                .on_click(close.clone()),
+            );
 
         let body = match (&picture, view) {
             (Some((image, w, h)), Some(v)) => stage(
@@ -1063,7 +1096,7 @@ impl Reader {
                 .justify_center()
                 .text_size(px(13.0))
                 .text_color(st.c(|c| c.faint))
-                .child("Drawing the diagram…")
+                .child(crate::i18n::tr("Drawing the diagram…"))
                 .into_any_element(),
         };
 
@@ -1073,7 +1106,9 @@ impl Reader {
             .bottom(px(16.0))
             .text_size(px(11.5))
             .text_color(st.c(|c| c.faint))
-            .child("Scroll to zoom · drag to move · Esc closes");
+            .child(crate::i18n::tr(
+                "Scroll to zoom · drag to move · Esc closes",
+            ));
 
         let panel = div()
             .id("diagram-box")
@@ -1148,7 +1183,11 @@ fn picture_copy_save(
         tool_lit(
             ("picture-box-act", 0usize),
             if done { "check" } else { "copy" },
-            if done { "Copied" } else { "Copy picture" },
+            if done {
+                crate::i18n::tr("Copied")
+            } else {
+                crate::i18n::tr("Copy picture")
+            },
             done,
             st,
         )
@@ -1158,7 +1197,7 @@ fn picture_copy_save(
         tool(
             ("picture-box-act", 1usize),
             "download",
-            "Save picture as…",
+            crate::i18n::tr("Save picture as…"),
             st,
         )
         .on_click(move |_, _, cx| {
@@ -1202,7 +1241,10 @@ impl Reader {
                     r.diagram_serial += 1;
                     r.diagram_box = Some(DiagBox {
                         src: String::new(),
-                        title: format!("Picture on page {}", page + 1),
+                        title: crate::i18n::trf(
+                            "Picture on page {page}",
+                            &[("page", &(page + 1).to_string())],
+                        ),
                         pan: Pan::default(),
                         serial: r.diagram_serial,
                         picture: Some(BoxPicture {
@@ -1216,7 +1258,7 @@ impl Reader {
                     cx.notify();
                 }
                 None => cx.emit(ReaderEvent::Message(
-                    "Couldn't open the picture.".to_string(),
+                    crate::i18n::tr("Couldn't open the picture.").to_string(),
                 )),
             });
         })
@@ -1238,7 +1280,7 @@ impl Reader {
                     super::markdown::mark_copied(picture_key(page, index), cx);
                 }
                 None => cx.emit(ReaderEvent::Message(
-                    "Couldn't copy the picture.".to_string(),
+                    crate::i18n::tr("Couldn't copy the picture.").to_string(),
                 )),
             });
         })

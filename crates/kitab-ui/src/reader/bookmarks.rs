@@ -31,10 +31,13 @@ pub(super) fn title_for(page: u32, outline: &[OutlineItem], pages: bool) -> Stri
     let mut best = None;
     walk(outline, page, &mut best);
     match (best, pages) {
-        (Some((_, title)), true) => format!("{title} · page {}", page + 1),
+        (Some((_, title)), true) => crate::i18n::trf(
+            "{title} · page {page}",
+            &[("title", title), ("page", &(page + 1).to_string())],
+        ),
         (Some((_, title)), false) => title.to_string(),
-        (None, true) => format!("Page {}", page + 1),
-        (None, false) => "Start".to_string(),
+        (None, true) => crate::i18n::trf("Page {n}", &[("n", &(page + 1).to_string())]),
+        (None, false) => crate::i18n::tr("Start").to_string(),
     }
 }
 

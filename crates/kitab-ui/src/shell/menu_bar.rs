@@ -384,7 +384,7 @@ impl Workspace {
         Some(
             super::icon_button("menu-button", "menu", on, st)
                 .flex_none()
-                .tip("Menus  Alt+F")
+                .tip(crate::i18n::tr("Menus  Alt+F"))
                 // A click while a menu is open is the menu's: outside it,
                 // it closes the menu (`bar_press`).
                 .on_click(cx.listener(|ws, _, window, cx| {

@@ -16,42 +16,47 @@ use kitab_core::{SigCoverage, SigModification, SignatureCheck};
 
 /// What the check found, line by line, in plain words.
 pub fn findings(c: &SignatureCheck) -> Vec<String> {
+    use crate::i18n::{tr, trf};
     let mut out = Vec::new();
     if let Some(p) = &c.problem {
-        out.push(format!("Couldn't be checked: {p}."));
+        out.push(trf("Couldn't be checked: {problem}.", &[("problem", p)]));
         return out;
     }
     out.push(if c.intact {
-        "The version that was signed is intact.".into()
+        tr("The version that was signed is intact.").into()
     } else {
-        "The signed bytes were altered after signing.".into()
+        tr("The signed bytes were altered after signing.").into()
     });
     if !c.valid {
-        out.push("The signature doesn't match the signer's certificate.".into());
+        out.push(tr("The signature doesn't match the signer's certificate.").into());
     }
     match c.coverage {
         SigCoverage::EntireFile => {}
         SigCoverage::EntireRevision => match c.modification {
-            SigModification::None => out.push("Later revisions add nothing that matters.".into()),
+            SigModification::None => {
+                out.push(tr("Later revisions add nothing that matters.").into())
+            }
             SigModification::FormFilling => {
-                out.push("Later, form fields were filled or others signed.".into())
+                out.push(tr("Later, form fields were filled or others signed.").into())
             }
             SigModification::Annotations => {
-                out.push("Later, comments or markup were added.".into())
+                out.push(tr("Later, comments or markup were added.").into())
             }
-            SigModification::Other => out.push("Later, the document itself was changed.".into()),
+            SigModification::Other => {
+                out.push(tr("Later, the document itself was changed.").into())
+            }
         },
         SigCoverage::Partial => {
-            out.push("Parts of the file aren't covered by the signature.".into())
+            out.push(tr("Parts of the file aren't covered by the signature.").into())
         }
     }
     if c.trusted {
-        out.push("The signer's certificate is one you trust.".into());
+        out.push(tr("The signer's certificate is one you trust.").into());
     } else {
-        out.push("The signer's certificate isn't one you trust.".into());
+        out.push(tr("The signer's certificate isn't one you trust.").into());
     }
     if c.expired {
-        out.push("The certificate wasn't valid when it signed.".into());
+        out.push(tr("The certificate wasn't valid when it signed.").into());
     }
     out
 }
@@ -76,7 +81,7 @@ impl Workspace {
                         .px(px(6.0))
                         .text_size(st.px(|m| m.ui_text))
                         .text_color(st.c(|c| c.faint))
-                        .child("This document has no signatures."),
+                        .child(crate::i18n::tr("This document has no signatures.")),
                 )
                 .into_any_element();
         }
@@ -112,7 +117,7 @@ impl Workspace {
                         .child(
                             c.signer_name
                                 .clone()
-                                .unwrap_or_else(|| "Unknown signer".into()),
+                                .unwrap_or_else(|| crate::i18n::tr("Unknown signer").into()),
                         ),
                 )
                 .child(
@@ -120,13 +125,26 @@ impl Workspace {
                         .text_size(px(11.5))
                         .text_color(st.c(|c| c.muted))
                         .child(match (&c.when, page) {
-                            (Some(w), Some(p)) => format!("{w} · {} · page {}", c.field, p + 1),
+                            (Some(w), Some(p)) => crate::i18n::trf(
+                                "{when} · {field} · page {page}",
+                                &[
+                                    ("when", w.as_str()),
+                                    ("field", c.field.as_str()),
+                                    ("page", &(p + 1).to_string()),
+                                ],
+                            ),
                             (Some(w), None) => format!("{w} · {}", c.field),
-                            (None, Some(p)) => format!("{} · page {}", c.field, p + 1),
+                            (None, Some(p)) => crate::i18n::trf(
+                                "{field} · page {page}",
+                                &[("field", c.field.as_str()), ("page", &(p + 1).to_string())],
+                            ),
                             (None, None) => c.field.clone(),
                         }),
                 );
-            for (label, extra) in [("Reason", &c.reason), ("Place", &c.location)] {
+            for (label, extra) in [
+                (crate::i18n::tr("Reason"), &c.reason),
+                (crate::i18n::tr("Place"), &c.location),
+            ] {
                 if let Some(extra) = extra {
                     card = card.child(
                         div()
@@ -168,20 +186,21 @@ impl Workspace {
                         .gap(px(14.0))
                         .pt(px(2.0))
                         .when_some(page, |d, p| {
-                            d.child(link("sig-go", "Go to page").on_click(move |_, _, cx| {
-                                jump.update(cx, |r, cx| r.jump_to(p, cx))
-                            }))
+                            d.child(link("sig-go", crate::i18n::tr("Go to page")).on_click(
+                                move |_, _, cx| jump.update(cx, |r, cx| r.jump_to(p, cx)),
+                            ))
                         })
                         .when(!c.trusted && c.intact && c.valid, |d| {
-                            d.child(link("sig-trust", "Trusted certificates…").on_click(
-                                cx.listener(|ws, _, window, cx| {
-                                    ws.open_settings_at(
-                                        crate::settings_view::Section::Signing,
-                                        window,
-                                        cx,
-                                    )
-                                }),
-                            ))
+                            d.child(
+                                link("sig-trust", crate::i18n::tr("Trusted certificates…"))
+                                    .on_click(cx.listener(|ws, _, window, cx| {
+                                        ws.open_settings_at(
+                                            crate::settings_view::Section::Signing,
+                                            window,
+                                            cx,
+                                        )
+                                    })),
+                            )
                         }),
                 );
             col = col.child(card);

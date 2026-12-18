@@ -17,20 +17,22 @@ use kitab_core::{SigStatus, SignatureCheck, overall_status};
 /// A signature's status in a few words, naming what changed after signing.
 pub fn check_words(c: &SignatureCheck, st: &Style) -> (&'static str, Hsla) {
     match (c.status(), c.modification) {
-        (SigStatus::Changed, kitab_core::SigModification::Annotations) => {
-            ("Comments added after signing", st.c(|c| c.warn))
-        }
+        (SigStatus::Changed, kitab_core::SigModification::Annotations) => (
+            crate::i18n::tr("Comments added after signing"),
+            st.c(|c| c.warn),
+        ),
         (s, _) => status_words(s, st),
     }
 }
 
 /// A status in a few words, and its colour.
 pub fn status_words(s: SigStatus, st: &Style) -> (&'static str, Hsla) {
+    use crate::i18n::tr;
     match s {
-        SigStatus::Valid => ("Valid", st.c(|c| c.ok)),
-        SigStatus::Unknown => ("Signer not trusted", st.c(|c| c.warn)),
-        SigStatus::Changed => ("Changed after signing", st.c(|c| c.warn)),
-        SigStatus::Broken => ("Broken", st.c(|c| c.bad)),
+        SigStatus::Valid => (tr("Valid"), st.c(|c| c.ok)),
+        SigStatus::Unknown => (tr("Signer not trusted"), st.c(|c| c.warn)),
+        SigStatus::Changed => (tr("Changed after signing"), st.c(|c| c.warn)),
+        SigStatus::Broken => (tr("Broken"), st.c(|c| c.bad)),
     }
 }
 
@@ -76,13 +78,24 @@ impl Reader {
         let (words, colour) = status_words(status, st);
         let label = if sigs.len() == 1 {
             match (status, sigs[0].signer_name.as_deref()) {
-                (SigStatus::Valid, Some(who)) => format!("Signed by {who}"),
-                _ => format!("Signature: {}", words.to_lowercase()),
+                (SigStatus::Valid, Some(who)) => {
+                    crate::i18n::trf("Signed by {who}", &[("who", who)])
+                }
+                _ => crate::i18n::trf("Signature: {status}", &[("status", &words.to_lowercase())]),
             }
         } else if status == SigStatus::Valid {
-            format!("{} signatures, all valid", sigs.len())
+            crate::i18n::trf(
+                "{n} signatures, all valid",
+                &[("n", &sigs.len().to_string())],
+            )
         } else {
-            format!("{} signatures: {}", sigs.len(), words.to_lowercase())
+            crate::i18n::trf(
+                "{n} signatures: {status}",
+                &[
+                    ("n", &sigs.len().to_string()),
+                    ("status", &words.to_lowercase()),
+                ],
+            )
         };
         Some(
             div()
@@ -100,7 +113,7 @@ impl Reader {
                 .cursor_pointer()
                 .text_color(colour)
                 .hover(|d| d.bg(st.hover_bg()))
-                .tip("Show signatures")
+                .tip(crate::i18n::tr("Show signatures"))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ReaderEvent::ShowSignatures)))
                 .child(
                     svg()

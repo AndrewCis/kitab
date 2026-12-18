@@ -46,10 +46,7 @@ pub(super) struct SaveDiagramDialog {
     pub serial: u64,
 }
 
-const FORMATS: [(DiagramFormat, &str, &str, &str); 2] = [
-    (DiagramFormat::Png, "PNG", "image", "Opens anywhere"),
-    (DiagramFormat::Svg, "SVG", "code", "Sharp at any size"),
-];
+const FORMATS: [DiagramFormat; 2] = [DiagramFormat::Png, DiagramFormat::Svg];
 
 /// A file name from the diagram's heading: what Windows, macOS and Linux
 /// all accept, not too long.
@@ -164,12 +161,15 @@ impl Workspace {
                     if out == from {
                         return Ok(out);
                     }
-                    std::fs::copy(&from, &out)
-                        .map(|_| out)
-                        .map_err(|e| format!("Couldn't save the image: {e}"))
+                    std::fs::copy(&from, &out).map(|_| out).map_err(|e| {
+                        crate::i18n::trf(
+                            "Couldn't save the image: {error}",
+                            &[("error", &e.to_string())],
+                        )
+                    })
                 })
                 .await;
-            let _ = this.update(cx, |ws, cx| ws.report(result, "Saved", cx));
+            let _ = this.update(cx, |ws, cx| ws.report(result, crate::i18n::tr("Saved"), cx));
         })
         .detach();
     }
@@ -209,13 +209,16 @@ impl Workspace {
                 .background_spawn(async move {
                     let (png, ..) = engine
                         .page_picture(doc, page, index)
-                        .ok_or_else(|| "Couldn't read the picture.".to_string())?;
-                    std::fs::write(&out, png)
-                        .map(|_| out)
-                        .map_err(|e| format!("Couldn't save the picture: {e}"))
+                        .ok_or_else(|| crate::i18n::tr("Couldn't read the picture.").to_string())?;
+                    std::fs::write(&out, png).map(|_| out).map_err(|e| {
+                        crate::i18n::trf(
+                            "Couldn't save the picture: {error}",
+                            &[("error", &e.to_string())],
+                        )
+                    })
                 })
                 .await;
-            let _ = this.update(cx, |ws, cx| ws.report(result, "Saved", cx));
+            let _ = this.update(cx, |ws, cx| ws.report(result, crate::i18n::tr("Saved"), cx));
         })
         .detach();
     }
@@ -258,13 +261,22 @@ impl Workspace {
                         }
                         DiagramFormat::Svg => diagram_svg(&src, &theme, bg).map(String::into_bytes),
                     }
-                    .map_err(|e| format!("Couldn't save the diagram: {e}"))?;
-                    std::fs::write(&out, bytes)
-                        .map_err(|e| format!("Couldn't save the diagram: {e}"))?;
+                    .map_err(|e| {
+                        crate::i18n::trf(
+                            "Couldn't save the diagram: {error}",
+                            &[("error", &e.to_string())],
+                        )
+                    })?;
+                    std::fs::write(&out, bytes).map_err(|e| {
+                        crate::i18n::trf(
+                            "Couldn't save the diagram: {error}",
+                            &[("error", &e.to_string())],
+                        )
+                    })?;
                     Ok(out)
                 })
                 .await;
-            let _ = this.update(cx, |ws, cx| ws.report(result, "Saved", cx));
+            let _ = this.update(cx, |ws, cx| ws.report(result, crate::i18n::tr("Saved"), cx));
         })
         .detach();
     }
@@ -285,18 +297,25 @@ impl Workspace {
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        let about = format!("The diagram under “{}” in {file}.", d.title);
+        let about = crate::i18n::trf(
+            "The diagram under “{title}” in {file}.",
+            &[("title", &d.title), ("file", &file)],
+        );
         let note = match (format, d.natural) {
             (DiagramFormat::Png, Some((w, h))) => {
                 let s = crate::reader::diagram_save_scale(w, h, size as f32);
-                format!(
-                    "{} × {} pixels",
-                    (w * s).ceil() as u32,
-                    (h * s).ceil() as u32
+                crate::i18n::trf(
+                    "{w} × {h} pixels",
+                    &[
+                        ("w", &((w * s).ceil() as u32).to_string()),
+                        ("h", &((h * s).ceil() as u32).to_string()),
+                    ],
                 )
             }
             (DiagramFormat::Png, None) => String::new(),
-            (DiagramFormat::Svg, _) => "Text stays text; lines stay sharp at any size.".into(),
+            (DiagramFormat::Svg, _) => {
+                crate::i18n::tr("Text stays text; lines stay sharp at any size.").into()
+            }
         };
 
         let label = |text: &'static str| {
@@ -309,7 +328,11 @@ impl Workspace {
         };
 
         let mut cards = div().flex_1().min_w_0().flex().gap(px(8.0));
-        for (ix, (f, name, glyph, sub)) in FORMATS.into_iter().enumerate() {
+        for (ix, f) in FORMATS.into_iter().enumerate() {
+            let (name, glyph, sub) = match f {
+                DiagramFormat::Png => ("PNG", "image", crate::i18n::tr("Opens anywhere")),
+                DiagramFormat::Svg => ("SVG", "code", crate::i18n::tr("Sharp at any size")),
+            };
             let on = f == format;
             cards = cards.child(
                 crate::kbd::stop_fill(div().id(("diagram-format", ix)), st, st.c(|c| c.raised))
@@ -431,7 +454,7 @@ impl Workspace {
         let size_row = (format == DiagramFormat::Png).then(|| {
             let chosen = SIZES.iter().position(|s| *s == size).unwrap_or(1);
             row(
-                "Size",
+                crate::i18n::tr("Size"),
                 segmented(
                     "diagram-size",
                     &["1×", "2×", "4×"],
@@ -442,10 +465,10 @@ impl Workspace {
             )
         });
         let colours_row = row(
-            "Colours",
+            crate::i18n::tr("Colours"),
             segmented(
                 "diagram-colours",
-                &["This theme", "Light"],
+                &[crate::i18n::tr("This theme"), crate::i18n::tr("Light")],
                 usize::from(colours == Colours::Light),
                 |d, ix| {
                     d.colours = if ix == 0 {
@@ -458,10 +481,10 @@ impl Workspace {
             ),
         );
         let background_row = row(
-            "Background",
+            crate::i18n::tr("Background"),
             segmented(
                 "diagram-background",
-                &["Filled", "Transparent"],
+                &[crate::i18n::tr("Filled"), crate::i18n::tr("Transparent")],
                 usize::from(transparent),
                 |d, ix| d.transparent = ix == 1,
                 cx,
@@ -494,7 +517,7 @@ impl Workspace {
                             .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(st.c(|c| c.text))
-                            .child("Save diagram"),
+                            .child(crate::i18n::tr("Save diagram")),
                     )
                     .child(
                         div()
@@ -507,7 +530,7 @@ impl Workspace {
                 div()
                     .flex()
                     .items_center()
-                    .child(label("Format"))
+                    .child(label(crate::i18n::tr("Format")))
                     .child(cards),
             )
             .children(size_row)
@@ -525,14 +548,18 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "save-diagram-cancel", "Cancel", false).on_click(
-                            cx.listener(|ws, _, window, cx| ws.close_save_diagram(window, cx)),
-                        ),
+                        dialog_button(st, "save-diagram-cancel", crate::i18n::tr("Cancel"), false)
+                            .on_click(
+                                cx.listener(|ws, _, window, cx| ws.close_save_diagram(window, cx)),
+                            ),
                     )
                     .child(
-                        dialog_button(st, "save-diagram-ok", "Save…", true).on_click(
-                            cx.listener(|ws, _, window, cx| ws.confirm_save_diagram(window, cx)),
-                        ),
+                        dialog_button(st, "save-diagram-ok", crate::i18n::tr("Save…"), true)
+                            .on_click(
+                                cx.listener(|ws, _, window, cx| {
+                                    ws.confirm_save_diagram(window, cx)
+                                }),
+                            ),
                     ),
             );
         Some(self.modal_layer(

@@ -51,7 +51,7 @@ impl Workspace {
             return;
         };
         let Some((encrypted, restricted)) = reader.read(cx).lock_state() else {
-            self.toast("Passwords are for PDFs.", true, None, cx);
+            self.toast(crate::i18n::tr("Passwords are for PDFs."), true, None, cx);
             return;
         };
         self.menu = None;
@@ -63,8 +63,8 @@ impl Workspace {
                 f
             })
         };
-        let first = field("Password", cx);
-        let again = field("Type it again", cx);
+        let first = field(crate::i18n::tr("Password"), cx);
+        let again = field(crate::i18n::tr("Type it again"), cx);
         let next = again.clone();
         let sub_first = cx.subscribe_in(
             &first,
@@ -118,21 +118,27 @@ impl Workspace {
             return Err(String::new());
         };
         if s.restricted {
-            return Err("This PDF's owner restricts it. Open it with the owner password to change its password.".into());
+            return Err(crate::i18n::tr(
+                "This PDF's owner restricts it. Open it with the owner password to change its password.",
+            )
+            .into());
         }
         if s.mode == Mode::Remove {
             return Ok(None);
         }
         let (a, b) = (s.first.read(cx).text(), s.again.read(cx).text());
         if a.chars().count() > MAX_CHARS {
-            return Err(format!("Up to {MAX_CHARS} characters."));
+            return Err(crate::i18n::trf(
+                "Up to {n} characters.",
+                &[("n", &MAX_CHARS.to_string())],
+            ));
         }
         if a.is_empty() || b.is_empty() {
             return Err(String::new());
         }
         // Only once the second is as long as the first: not while typing.
         if a != b && b.chars().count() >= a.chars().count() {
-            return Err("The two don't match.".into());
+            return Err(crate::i18n::tr("The two don't match.").into());
         }
         if a != b {
             return Err(String::new());
@@ -173,9 +179,9 @@ impl Workspace {
                 out.set_extension("pdf");
             }
             let what = if new_password.is_some() {
-                "Saved a copy with a password to"
+                crate::i18n::tr("Saved a copy with a password to")
             } else {
-                "Saved a copy without a password to"
+                crate::i18n::tr("Saved a copy without a password to")
             };
             let result = cx
                 .background_spawn(async move {
@@ -210,19 +216,19 @@ impl Workspace {
             })
         };
         let heading = if s.encrypted {
-            "Change or remove the password"
+            crate::i18n::tr("Change or remove the password")
         } else {
-            "Add a password"
+            crate::i18n::tr("Add a password")
         };
         let about = match s.mode {
-            Mode::Set => format!(
-                "Kitab saves a copy of {title} that asks for this password to open. The original file stays as it is. Keep the password somewhere safe: nobody can recover it."
+            Mode::Set => crate::i18n::trf(
+                "Kitab saves a copy of {title} that asks for this password to open. The original file stays as it is. Keep the password somewhere safe: nobody can recover it.",
+                &[("title", &title)],
             ),
-            Mode::Remove => {
-                format!(
-                    "Kitab saves a copy of {title} that anyone can open. The original keeps its password."
-                )
-            }
+            Mode::Remove => crate::i18n::trf(
+                "Kitab saves a copy of {title} that anyone can open. The original keeps its password.",
+                &[("title", &title)],
+            ),
         };
         let field = |f: &Entity<TextField>, bad: bool| {
             div()
@@ -268,12 +274,12 @@ impl Workspace {
                 d.child(segmented(
                     vec![
                         (
-                            SharedString::from("New password"),
+                            SharedString::from(crate::i18n::tr("New password")),
                             s.mode == Mode::Set,
                             set(Mode::Set),
                         ),
                         (
-                            SharedString::from("No password"),
+                            SharedString::from(crate::i18n::tr("No password")),
                             s.mode == Mode::Remove,
                             set(Mode::Remove),
                         ),
@@ -305,12 +311,13 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "password-cancel", "Cancel", false).on_click(
-                            cx.listener(|ws, _, window, cx| ws.close_password(window, cx)),
-                        ),
+                        dialog_button(st, "password-cancel", crate::i18n::tr("Cancel"), false)
+                            .on_click(
+                                cx.listener(|ws, _, window, cx| ws.close_password(window, cx)),
+                            ),
                     )
                     .child(
-                        dialog_button(st, "password-save", "Save copy…", true)
+                        dialog_button(st, "password-save", crate::i18n::tr("Save copy…"), true)
                             .when(!ready, |b| b.opacity(0.45))
                             .on_click(cx.listener(|ws, _, window, cx| ws.run_password(window, cx))),
                     ),

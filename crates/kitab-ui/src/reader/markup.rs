@@ -68,20 +68,21 @@ impl Tool {
     }
 
     fn label(self) -> &'static str {
+        use crate::i18n::tr;
         match self {
-            Tool::Select => "Select  drag a mark to move it, Delete removes it",
-            Tool::Pen => "Pen",
-            Tool::Highlighter => "Highlighter",
-            Tool::Line => "Line  Shift keeps it at 45°",
-            Tool::Arrow => "Arrow  Shift keeps it at 45°",
-            Tool::Rect => "Rectangle  Shift for a square",
+            Tool::Select => tr("Select  drag a mark to move it, Delete removes it"),
+            Tool::Pen => tr("Pen"),
+            Tool::Highlighter => tr("Highlighter"),
+            Tool::Line => tr("Line  Shift keeps it at 45°"),
+            Tool::Arrow => tr("Arrow  Shift keeps it at 45°"),
+            Tool::Rect => tr("Rectangle  Shift for a square"),
             Tool::Cover => {
-                "Cover  a filled box over what you hide (the text under it stays in the file)"
+                tr("Cover  a filled box over what you hide (the text under it stays in the file)")
             }
-            Tool::Ellipse => "Ellipse  Shift for a circle",
-            Tool::Text => "Text  click where it goes",
-            Tool::Note => "Note  click to pin one",
-            Tool::Eraser => "Eraser  click a mark",
+            Tool::Ellipse => tr("Ellipse  Shift for a circle"),
+            Tool::Text => tr("Text  click where it goes"),
+            Tool::Note => tr("Note  click to pin one"),
+            Tool::Eraser => tr("Eraser  click a mark"),
         }
     }
 }
@@ -609,24 +610,34 @@ impl Reader {
                 .child(label)
         };
         let mut out: Vec<gpui::AnyElement> = vec![
-            letter("text-bold", "B", s.bold, "Bold")
+            letter("text-bold", "B", s.bold, crate::i18n::tr("Bold"))
                 .font_weight(gpui::FontWeight::BOLD)
                 .on_click(cx.listener(|r, _, _, cx| r.set_text_style(|s| s.bold = !s.bold, cx)))
                 .into_any_element(),
-            letter("text-italic", "I", s.italic, "Italic")
+            letter("text-italic", "I", s.italic, crate::i18n::tr("Italic"))
                 .italic()
                 .on_click(cx.listener(|r, _, _, cx| r.set_text_style(|s| s.italic = !s.italic, cx)))
                 .into_any_element(),
-            letter("text-underline", "U", s.underline, "Underline")
-                .underline()
-                .on_click(
-                    cx.listener(|r, _, _, cx| r.set_text_style(|s| s.underline = !s.underline, cx)),
-                )
-                .into_any_element(),
-            letter("text-strike", "S", s.strike, "Strikethrough")
-                .line_through()
-                .on_click(cx.listener(|r, _, _, cx| r.set_text_style(|s| s.strike = !s.strike, cx)))
-                .into_any_element(),
+            letter(
+                "text-underline",
+                "U",
+                s.underline,
+                crate::i18n::tr("Underline"),
+            )
+            .underline()
+            .on_click(
+                cx.listener(|r, _, _, cx| r.set_text_style(|s| s.underline = !s.underline, cx)),
+            )
+            .into_any_element(),
+            letter(
+                "text-strike",
+                "S",
+                s.strike,
+                crate::i18n::tr("Strikethrough"),
+            )
+            .line_through()
+            .on_click(cx.listener(|r, _, _, cx| r.set_text_style(|s| s.strike = !s.strike, cx)))
+            .into_any_element(),
         ];
         // One button for the alignment: it shows the current one and goes
         // on to the next (left, centre, right), so the bar stays short.
@@ -634,13 +645,17 @@ impl Reader {
         let (icon, tip, next) = match s.align {
             TextAlign::Left => (
                 "align-left",
-                "Aligned left (click: centre)",
+                crate::i18n::tr("Aligned left (click: centre)"),
                 TextAlign::Centre,
             ),
-            TextAlign::Centre => ("align-centre", "Centred (click: right)", TextAlign::Right),
+            TextAlign::Centre => (
+                "align-centre",
+                crate::i18n::tr("Centred (click: right)"),
+                TextAlign::Right,
+            ),
             TextAlign::Right => (
                 "align-right",
-                "Aligned right (click: left)",
+                crate::i18n::tr("Aligned right (click: left)"),
                 TextAlign::Left,
             ),
         };
@@ -663,17 +678,17 @@ impl Reader {
         let (icon, tip, next) = match s.valign {
             TextVAlign::Top => (
                 "valign-top",
-                "At the top (click: middle)",
+                crate::i18n::tr("At the top (click: middle)"),
                 TextVAlign::Middle,
             ),
             TextVAlign::Middle => (
                 "valign-middle",
-                "In the middle (click: bottom)",
+                crate::i18n::tr("In the middle (click: bottom)"),
                 TextVAlign::Bottom,
             ),
             TextVAlign::Bottom => (
                 "valign-bottom",
-                "At the bottom (click: top)",
+                crate::i18n::tr("At the bottom (click: top)"),
                 TextVAlign::Top,
             ),
         };
@@ -782,8 +797,11 @@ impl Reader {
             self.open(password, cx);
         }
         if n > 0 {
-            let what = if n == 1 { "change" } else { "changes" };
-            self.markup.note = Some(format!("Discarded {n} {what}").into());
+            self.markup.note = Some(if n == 1 {
+                crate::i18n::tr("Discarded 1 change").into()
+            } else {
+                crate::i18n::trf("Discarded {n} changes", &[("n", &n.to_string())]).into()
+            });
         }
         cx.notify();
     }
@@ -1086,9 +1104,9 @@ impl Reader {
         cx: &mut Context<Self>,
     ) {
         let placeholder = if note {
-            "Write a note"
+            crate::i18n::tr("Write a note")
         } else {
-            "Type on the page"
+            crate::i18n::tr("Type on the page")
         };
         let field = cx.new(|cx| crate::text_field::TextField::new(&text, true, placeholder, cx));
         field.read(cx).focus(window);
@@ -1342,10 +1360,10 @@ impl Reader {
         let ppt = self.px_per_pt(ix);
         let at = gpui::point(b.origin.x + px(u * ppt), b.origin.y + px(v * ppt + 22.0));
         let title = match (w.file.is_some(), w.note) {
-            (true, true) => "Edit note",
-            (true, false) => "Edit text",
-            (false, true) => "Note",
-            (false, false) => "Text",
+            (true, true) => crate::i18n::tr("Edit note"),
+            (true, false) => crate::i18n::tr("Edit text"),
+            (false, true) => crate::i18n::tr("Note"),
+            (false, false) => crate::i18n::tr("Text"),
         };
         let button = |id: &'static str, label: &'static str, primary: bool| {
             div()
@@ -1362,6 +1380,11 @@ impl Reader {
                 .when(!primary, |d| d.hover(|d| d.bg(st.hover_bg())))
                 .child(label)
         };
+        let hint = crate::i18n::trf(
+            "{title}  ·  Ctrl+Enter to keep, Esc to drop",
+            &[("title", title)],
+        );
+        let hint = crate::shortcuts::for_os(&hint).into_owned();
         Some(
             gpui::deferred(
                 gpui::anchored().position(at).child(crate::motion::enter(
@@ -1382,7 +1405,7 @@ impl Reader {
                             div()
                                 .text_size(px(11.0))
                                 .text_color(st.c(|c| c.muted))
-                                .child(format!("{title}  ·  Ctrl+Enter to keep, Esc to drop")),
+                                .child(hint),
                         )
                         .child(
                             div()
@@ -1399,11 +1422,11 @@ impl Reader {
                                 .justify_end()
                                 .gap(px(6.0))
                                 .child(
-                                    button("writer-cancel", "Cancel", false)
+                                    button("writer-cancel", crate::i18n::tr("Cancel"), false)
                                         .on_click(cx.listener(|r, _, _, cx| r.cancel_writing(cx))),
                                 )
                                 .child(
-                                    button("writer-done", "Done", true)
+                                    button("writer-done", crate::i18n::tr("Done"), true)
                                         .on_click(cx.listener(|r, _, _, cx| r.finish_writing(cx))),
                                 ),
                         ),
@@ -1664,7 +1687,7 @@ impl Reader {
         }
         let Some(doc) = self.doc else { return };
         self.markup.saving = true;
-        self.markup.note = Some("Saving…".into());
+        self.markup.note = Some(crate::i18n::tr("Saving…").into());
         self.save_now(cx);
         let (marks, edits) = self.pending_marks();
         let (engine, library, path) =
@@ -1707,13 +1730,18 @@ impl Reader {
                 self.file_annots = None;
                 self.markup.undo.clear();
                 self.markup.redo.clear();
-                let what = if n == 1 { "change" } else { "changes" };
-                self.markup.note = Some(format!("Saved {n} {what} into the PDF").into());
+                self.markup.note = Some(if n == 1 {
+                    crate::i18n::tr("Saved 1 change into the PDF").into()
+                } else {
+                    crate::i18n::trf("Saved {n} changes into the PDF", &[("n", &n.to_string())])
+                        .into()
+                });
             }
             Err(e) => {
                 // The marks stay, on the page and in the library.
                 log::warn!("saving marks failed: {e}");
-                self.markup.note = Some(format!("Couldn't save: {e}").into());
+                self.markup.note =
+                    Some(crate::i18n::trf("Couldn't save: {error}", &[("error", &e)]).into());
             }
         }
         // Open the file again (it was closed for the save), at the same place.
@@ -1807,7 +1835,13 @@ impl Reader {
                             .rounded(px(7.0))
                             .when(m.size == i, |d| d.bg(st.selected_bg()))
                             .hover(|d| d.bg(st.hover_bg()))
-                            .tip(["Thin", "Medium", "Thick"][i])
+                            .tip(
+                                [
+                                    crate::i18n::tr("Thin"),
+                                    crate::i18n::tr("Medium"),
+                                    crate::i18n::tr("Thick"),
+                                ][i],
+                            )
                             .child(div().size(px(dot)).rounded_full().bg(st.c(|c| c.text)))
                             .on_click(cx.listener(move |r, _, _, cx| {
                                 r.markup.size = i;
@@ -1819,13 +1853,13 @@ impl Reader {
                     .child(sep())
                     .child(
                         dock::dock_button("markup-undo", "undo", false, st)
-                            .tip("Undo  Ctrl+Z")
+                            .tip(crate::i18n::tr("Undo  Ctrl+Z"))
                             .when(m.undo.is_empty(), |b| b.opacity(0.4))
                             .on_click(cx.listener(|r, _, _, cx| r.markup_undo(cx))),
                     )
                     .child(
                         dock::dock_button("markup-redo", "redo", false, st)
-                            .tip("Redo  Ctrl+Y")
+                            .tip(crate::i18n::tr("Redo  Ctrl+Y"))
                             .when(m.redo.is_empty(), |b| b.opacity(0.4))
                             .on_click(cx.listener(|r, _, _, cx| r.markup_redo(cx))),
                     ),
@@ -1835,7 +1869,10 @@ impl Reader {
         let note = m
             .note
             .clone()
-            .or_else(|| (!self.is_pdf() && !m.marks.is_empty()).then(|| "Kept in Kitab".into()))
+            .or_else(|| {
+                (!self.is_pdf() && !m.marks.is_empty())
+                    .then(|| crate::i18n::tr("Kept in Kitab").into())
+            })
             .filter(|_| !m.picker);
         // Bold, italic and alignment for text boxes: a small row under the
         // bar (the bar itself is full with the sidebar open).
@@ -1963,7 +2000,7 @@ impl Reader {
             .collect();
         out.push(
             swatch(("markup-colour", 99), custom_on || m.picker, custom)
-                .tip("More colours")
+                .tip(crate::i18n::tr("More colours"))
                 .on_click(cx.listener(|r, _, _, cx| {
                     r.markup.picker = !r.markup.picker;
                     r.markup.hex = None;
@@ -2088,7 +2125,7 @@ impl Reader {
             .cursor_text()
             .text_size(px(12.0))
             .text_color(st.c(|c| c.text))
-            .tip("Type a hex colour, like #2E8B57")
+            .tip(crate::i18n::tr("Type a hex colour, like #2E8B57"))
             .child(shown)
             .when(editing, |d| {
                 d.child(
@@ -2120,7 +2157,7 @@ impl Reader {
                 div()
                     .text_size(px(11.0))
                     .text_color(st.c(|c| c.faint))
-                    .child("Hex, e.g. #2E8B57"),
+                    .child(crate::i18n::tr("Hex, e.g. #2E8B57")),
             )
             .into_any_element()
     }

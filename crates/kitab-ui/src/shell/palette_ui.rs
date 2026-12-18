@@ -289,7 +289,11 @@ impl Workspace {
                 Hit::Tab(_, t) => (tr("Tab"), t.clone().into(), None),
                 Hit::Recent(_, t) => (tr("Recent"), t.clone().into(), None),
                 Hit::Heading(_, t) => (tr("Contents"), t.clone().into(), None),
-                Hit::Setting(s, t) => (tr("Setting"), format!("{} › {t}", s.label()).into(), None),
+                Hit::Setting(s, t) => (
+                    tr("Setting"),
+                    format!("{} › {}", s.label(), crate::i18n::tr_any(t)).into(),
+                    None,
+                ),
             };
             let Some(ix) = ix else {
                 list = list.child(
@@ -436,7 +440,7 @@ impl Workspace {
                     .text_size(px(11.5))
                     .text_color(st.c(|c| c.faint))
                     .font_weight(FontWeight::NORMAL)
-                    .child("↑ ↓ to choose · Enter to run · Esc to close"),
+                    .child(tr("↑ ↓ to choose · Enter to run · Esc to close")),
             );
         // It opens from a key, often many times a day: a quick fade and a
         // 4 px drop, short enough never to be in the way.

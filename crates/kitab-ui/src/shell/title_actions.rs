@@ -52,9 +52,9 @@ impl Workspace {
                         icon: Some(tool.icon()),
                         text: String::new(),
                         tip: if tool == Tool::Open {
-                            "Open file…  Ctrl+O".into()
+                            crate::i18n::tr("Open file…  Ctrl+O").into()
                         } else {
-                            "More".into()
+                            crate::i18n::tr("More").into()
                         },
                         on: false,
                         enabled: true,
@@ -115,7 +115,9 @@ impl Workspace {
                 // Shown "on", in the accent colour: a mode that is on.
                 icon_button("title-private", "eye-off", true, st)
                     .flex_none()
-                    .tip("Private reading is on: Kitab doesn't remember what you open. Click to turn it off.")
+                    .tip(crate::i18n::tr(
+                        "Private reading is on: Kitab doesn't remember what you open. Click to turn it off.",
+                    ))
                     .on_click(cx.listener(|ws, _, window, cx| ws.toggle_private(window, cx))),
             );
         }

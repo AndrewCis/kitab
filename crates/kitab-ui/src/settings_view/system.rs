@@ -118,7 +118,7 @@ pub(super) fn button(
         .cursor_pointer()
         .hover(|b| b.bg(st.raised_hover()))
         .on_click(move |_, window, cx| on_click(window, cx))
-        .child(label.to_string())
+        .child(crate::i18n::tr_any(label).to_string())
         .into_any_element()
 }
 
@@ -160,7 +160,7 @@ fn status(text: &str, on: bool, st: &Style) -> AnyElement {
                 .border_color(st.c(|c| c.accent))
         })
         .when(!on, |d| d.text_color(st.c(|c| c.faint)))
-        .child(text.to_string())
+        .child(crate::i18n::tr_any(text).to_string())
         .into_any_element()
 }
 
@@ -188,29 +188,31 @@ fn icon_style(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     } else {
         IconStyle::Classic
     };
-    let place = if cfg!(windows) {
-        "File Explorer"
+    let subtitle = if cfg!(windows) {
+        crate::i18n::tr("How PDFs, books and the other files Kitab opens look in File Explorer.")
     } else if cfg!(target_os = "macos") {
-        "Finder"
+        crate::i18n::tr("How PDFs, books and the other files Kitab opens look in Finder.")
     } else {
-        "your file manager"
+        crate::i18n::tr(
+            "How PDFs, books and the other files Kitab opens look in your file manager.",
+        )
     };
     let note = if can && cfg!(windows) {
-        "For the file types Kitab is set up for. File Explorer shows the new icons at once."
-            .to_string()
+        crate::i18n::tr(
+            "For the file types Kitab is set up for. File Explorer shows the new icons at once.",
+        )
     } else if can {
-        "For the file types Kitab is set up for. Some file managers show them only in a new window."
-            .to_string()
+        crate::i18n::tr(
+            "For the file types Kitab is set up for. Some file managers show them only in a new window.",
+        )
     } else if cfg!(target_os = "macos") {
-        "On a Mac the icons are part of the signed app, so they stay Classic.".to_string()
+        crate::i18n::tr("On a Mac the icons are part of the signed app, so they stay Classic.")
+    } else if kitab_os::update::managed_by() == Some("Flatpak") {
+        crate::i18n::tr("The icons of a Flatpak are part of its package, so they stay Classic.")
     } else {
-        let by = kitab_os::update::managed_by().unwrap_or("the package");
-        let by = if by == "Flatpak" {
-            "a Flatpak"
-        } else {
-            "the Microsoft Store version"
-        };
-        format!("The icons of {by} are part of its package, so they stay Classic.")
+        crate::i18n::tr(
+            "The icons of the Microsoft Store version are part of its package, so they stay Classic.",
+        )
     };
     let ws2 = ws.clone();
     let spot = super::DropAnchor::default();
@@ -231,7 +233,7 @@ fn icon_style(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
         .text_size(st.px(|m| m.ui_text))
         .text_color(st.c(|c| c.text))
         .child(super::doc_icon_strip(style, 16, st))
-        .child(style.name())
+        .child(crate::i18n::tr_any(style.name()).to_string())
         .child(
             svg()
                 .path(crate::icons::icon("chevron-down"))
@@ -274,11 +276,14 @@ fn icon_style(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                             div()
                                 .text_size(st.px(|m| m.ui_text))
                                 .text_color(st.c(|c| c.text))
-                                .child("Icon style"),
+                                .child(crate::i18n::tr("Icon style")),
                         )
-                        .child(div().text_size(px(12.0)).text_color(st.c(|c| c.muted)).child(format!(
-                            "How PDFs, books and the other files Kitab opens look in {place}."
-                        ))),
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(st.c(|c| c.muted))
+                                .child(subtitle),
+                        ),
                 )
                 .child(picker),
         )
@@ -318,13 +323,17 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
         let store = by != "Flatpak";
         let (title, about) = if store {
             (
-                "The Microsoft Store set up Kitab's file types",
-                "Explorer shows page thumbnails drawn by Kitab. To open PDFs and ebooks in Kitab by default, pick it in Default apps, or with Open with in File Explorer.",
+                crate::i18n::tr("The Microsoft Store set up Kitab's file types"),
+                crate::i18n::tr(
+                    "Explorer shows page thumbnails drawn by Kitab. To open PDFs and ebooks in Kitab by default, pick it in Default apps, or with Open with in File Explorer.",
+                ),
             )
         } else {
             (
-                "Flatpak set up Kitab's file types",
-                "To open PDFs and ebooks in Kitab by default, choose it in your system's Default Applications settings, or with Open With in your file manager.",
+                crate::i18n::tr("Flatpak set up Kitab's file types"),
+                crate::i18n::tr(
+                    "To open PDFs and ebooks in Kitab by default, choose it in your system's Default Applications settings, or with Open With in your file manager.",
+                ),
             )
         };
         let control = if store {
@@ -371,19 +380,23 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
         };
         let control = match s {
             None => status("…", false, st),
-            Some(s) if s.default == Some(true) => status("Default", true, st),
-            Some(s) if !s.registered => {
-                button(TYPE_IDS[i % TYPE_IDS.len()], "Set up", false, st, set_up)
-            }
-            Some(s) if s.default.is_none() => status("Set up", false, st),
+            Some(s) if s.default == Some(true) => status(crate::i18n::tr("Default"), true, st),
+            Some(s) if !s.registered => button(
+                TYPE_IDS[i % TYPE_IDS.len()],
+                crate::i18n::tr("Set up"),
+                false,
+                st,
+                set_up,
+            ),
+            Some(s) if s.default.is_none() => status(crate::i18n::tr("Set up"), false, st),
             Some(_) => div()
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .child(status("Another app", false, st))
+                .child(status(crate::i18n::tr("Another app"), false, st))
                 .child(button(
                     TYPE_IDS[i % TYPE_IDS.len()],
-                    "Make default",
+                    crate::i18n::tr("Make default"),
                     false,
                     st,
                     set_up,
@@ -429,11 +442,17 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
             }),
         ));
     let note = if windows {
-        "Kitab opens these files when you double-click them. Set up registers a type for your account (Set up all does every one); Windows then asks you to pick Kitab in Default apps."
+        crate::i18n::tr(
+            "Kitab opens these files when you double-click them. Set up registers a type for your account (Set up all does every one); Windows then asks you to pick Kitab in Default apps.",
+        )
     } else if cfg!(target_os = "macos") {
-        "Kitab opens these files when you double-click them. Set up makes Kitab the default app for that type in Finder; Set up all does every one but plain text."
+        crate::i18n::tr(
+            "Kitab opens these files when you double-click them. Set up makes Kitab the default app for that type in Finder; Set up all does every one but plain text.",
+        )
     } else {
-        "Kitab opens these files when you double-click them. Set up adds Kitab to your apps if it isn't there and makes it the default for that type; Set up all does every one but plain text."
+        crate::i18n::tr(
+            "Kitab opens these files when you double-click them. Set up adds Kitab to your apps if it isn't there and makes it the default for that type; Set up all does every one but plain text.",
+        )
     };
     let thumbs = info.types.as_ref().map(|v| v.iter().any(|s| s.thumbnails));
     let mut col = div()
@@ -454,13 +473,17 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
     if !cfg!(target_os = "macos") {
         let (about, label) = if windows {
             (
-                "Page previews of PDFs, books and Markdown in File Explorer, drawn by Kitab. Make default turns them on.",
-                "File Explorer thumbnails",
+                crate::i18n::tr(
+                    "Page previews of PDFs, books and Markdown in File Explorer, drawn by Kitab. Make default turns them on.",
+                ),
+                crate::i18n::tr("File Explorer thumbnails"),
             )
         } else {
             (
-                "Page previews of PDFs, books and Markdown in your file manager, drawn by Kitab. Set up turns them on.",
-                "File manager thumbnails",
+                crate::i18n::tr(
+                    "Page previews of PDFs, books and Markdown in your file manager, drawn by Kitab. Set up turns them on.",
+                ),
+                crate::i18n::tr("File manager thumbnails"),
             )
         };
         col = col.child(group(
@@ -472,8 +495,8 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
                 "",
                 match thumbs {
                     None => status("…", false, st),
-                    Some(true) => status("On", true, st),
-                    Some(false) => status("Off", false, st),
+                    Some(true) => status(crate::i18n::tr("On"), true, st),
+                    Some(false) => status(crate::i18n::tr("Off"), false, st),
                 },
                 st,
             ),
@@ -488,9 +511,13 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
             Some("trash"),
             "Remove Kitab's file types",
             if cfg!(target_os = "macos") {
-                "Hands PDFs, EPUBs and text back to Preview, Books and TextEdit. Your files are not touched."
+                crate::i18n::tr(
+                    "Hands PDFs, EPUBs and text back to Preview, Books and TextEdit. Your files are not touched.",
+                )
             } else {
-                "Takes Kitab off the Open with lists and stops its thumbnails, for your account. Your files are not touched."
+                crate::i18n::tr(
+                    "Takes Kitab off the Open with lists and stops its thumbnails, for your account. Your files are not touched.",
+                )
             },
             button(
                 "assoc-remove",
@@ -511,11 +538,17 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
 fn right_click_tools(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     let windows = cfg!(windows);
     let about = if windows {
-        "Right-click PDFs or pictures in File Explorer: Combine into one PDF, Make a PDF from pictures, Make a smaller copy, Export as Markdown or text. Kitab opens the tool with the files filled in."
+        crate::i18n::tr(
+            "Right-click PDFs or pictures in File Explorer: Combine into one PDF, Make a PDF from pictures, Make a smaller copy, Export as Markdown or text. Kitab opens the tool with the files filled in.",
+        )
     } else if cfg!(target_os = "macos") {
-        "Right-click PDFs or pictures in Finder, under Quick Actions: Combine into one PDF, Make a PDF from pictures, Make a smaller copy, Export as Markdown or text."
+        crate::i18n::tr(
+            "Right-click PDFs or pictures in Finder, under Quick Actions: Combine into one PDF, Make a PDF from pictures, Make a smaller copy, Export as Markdown or text.",
+        )
     } else {
-        "Right-click PDFs or pictures in Files, Dolphin, Nemo or Thunar: Combine into one PDF, Make a PDF from pictures, Make a smaller copy, Export as Markdown or text."
+        crate::i18n::tr(
+            "Right-click PDFs or pictures in Files, Dolphin, Nemo or Thunar: Combine into one PDF, Make a PDF from pictures, Make a smaller copy, Export as Markdown or text.",
+        )
     };
     let control = if kitab_os::context_menu::manages_menu() {
         let on = st
@@ -531,14 +564,14 @@ fn right_click_tools(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
             }),
         )
     } else {
-        status("On", true, st)
+        status(crate::i18n::tr("On"), true, st)
     };
     let label = if windows {
-        "In File Explorer's right-click menu"
+        crate::i18n::tr("In File Explorer's right-click menu")
     } else if cfg!(target_os = "macos") {
-        "In Finder's Quick Actions"
+        crate::i18n::tr("In Finder's Quick Actions")
     } else {
-        "In your file manager's right-click menu"
+        crate::i18n::tr("In your file manager's right-click menu")
     };
     group(
         "Right-click tools",
@@ -600,8 +633,10 @@ pub(super) fn library(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style)
                     // Asked first: say what leaves and what stays.
                     list.push(icon_row(
                         Some("folder-open"),
-                        &format!("Stop watching {name}?"),
-                        "Documents found only in this folder leave your library. Ones you've opened, favourites and documents in a collection stay. Nothing on disk is touched.",
+                        &crate::i18n::trf("Stop watching {name}?", &[("name", &name)]),
+                        crate::i18n::tr(
+                            "Documents found only in this folder leave your library. Ones you've opened, favourites and documents in a collection stay. Nothing on disk is touched.",
+                        ),
                         div()
                             .flex()
                             .gap(px(8.0))
@@ -615,7 +650,13 @@ pub(super) fn library(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style)
                         Some("folder-open"),
                         &name,
                         &f.display().to_string(),
-                        button(WATCH_IDS[i % WATCH_IDS.len()], "Remove…", false, st, ask),
+                        button(
+                            WATCH_IDS[i % WATCH_IDS.len()],
+                            crate::i18n::tr("Remove…"),
+                            false,
+                            st,
+                            ask,
+                        ),
                         st,
                     ));
                 }
@@ -719,10 +760,14 @@ pub(super) fn signing(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style)
 }
 
 pub(super) fn advanced(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -> AnyElement {
-    let size = info
-        .db_size
-        .map(|b| format!(" It takes {} now.", crate::reader::human_size(b)))
-        .unwrap_or_default();
+    let db_body = match info.db_size {
+        Some(b) => crate::i18n::trf(
+            "Compacts the file that holds your library, marks and bookmarks. It takes {size} now.",
+            &[("size", &crate::reader::human_size(b))],
+        ),
+        None => crate::i18n::tr("Compacts the file that holds your library, marks and bookmarks.")
+            .to_string(),
+    };
     let clear_control = if info.confirm_clear {
         div()
             .flex()
@@ -781,7 +826,7 @@ pub(super) fn advanced(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style
     };
     let folder = kitab_os::data_dir()
         .map(|d| d.display().to_string())
-        .unwrap_or_else(|| "Not available".into());
+        .unwrap_or_else(|| crate::i18n::tr("Not available").into());
     div()
         .flex()
         .flex_col()
@@ -823,9 +868,13 @@ pub(super) fn advanced(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style
                 Some("refresh"),
                 "Restore default settings",
                 if info.confirm_reset {
-                    "Put every setting back the way Kitab comes? Your library, marks, bookmarks and open tabs stay."
+                    crate::i18n::tr(
+                        "Put every setting back the way Kitab comes? Your library, marks, bookmarks and open tabs stay.",
+                    )
                 } else {
-                    "Theme, layout, reading and every other setting go back to how Kitab comes. Your library, marks and bookmarks stay."
+                    crate::i18n::tr(
+                        "Theme, layout, reading and every other setting go back to how Kitab comes. Your library, marks and bookmarks stay.",
+                    )
                 },
                 reset_control,
                 st,
@@ -839,9 +888,13 @@ pub(super) fn advanced(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style
                 Some("history"),
                 "Clear reading history",
                 if info.confirm_clear {
-                    "Forget Recent files, reading positions and closed tabs? This can't be undone."
+                    crate::i18n::tr(
+                        "Forget Recent files, reading positions and closed tabs? This can't be undone.",
+                    )
                 } else {
-                    "Forgets Recent files, reading positions and closed tabs. Your marks, bookmarks and open tabs stay."
+                    crate::i18n::tr(
+                        "Forgets Recent files, reading positions and closed tabs. Your marks, bookmarks and open tabs stay.",
+                    )
                 },
                 clear_control,
                 st,
@@ -857,7 +910,7 @@ pub(super) fn advanced(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style
                 icon_row(
                     Some("database"),
                     "Optimize the database",
-                    &format!("Compacts the file that holds your library, marks and bookmarks.{size}"),
+                    &db_body,
                     button("db-optimize", "Optimize", false, st, act(ws, |ws, cx| ws.optimize_db(cx))),
                     st,
                 ),
@@ -884,27 +937,30 @@ fn backup_group(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -> An
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
             let days = (now - r.created_ms).max(0) / 86_400_000;
             let when = match days {
-                0 => "today".to_string(),
-                1 => "yesterday".to_string(),
-                n => format!("{n} days ago"),
+                0 => crate::i18n::tr("today").to_string(),
+                1 => crate::i18n::tr("yesterday").to_string(),
+                n => crate::i18n::trf("{n} days ago", &[("n", &n.to_string())]),
             };
             let docs = if r.documents == 1 {
-                "1 document".to_string()
+                crate::i18n::tr("1 document").to_string()
             } else {
-                format!("{} documents", r.documents)
+                crate::i18n::trf("{n} documents", &[("n", &r.documents.to_string())])
             };
-            let home = if r.moved_home {
-                " Paths in your old home folder now point to this one."
+            let body = if r.moved_home {
+                crate::i18n::trf(
+                    "A backup made {when} by Kitab {version}, with {docs}. Paths in your old home folder now point to this one. It replaces your settings and library when Kitab next opens; the current ones are kept in the data folder under before-restore.",
+                    &[("when", &when), ("version", &r.version), ("docs", &docs)],
+                )
             } else {
-                ""
+                crate::i18n::trf(
+                    "A backup made {when} by Kitab {version}, with {docs}. It replaces your settings and library when Kitab next opens; the current ones are kept in the data folder under before-restore.",
+                    &[("when", &when), ("version", &r.version), ("docs", &docs)],
+                )
             };
             icon_row(
                 Some("history"),
                 "Restore is ready",
-                &format!(
-                    "A backup made {when} by Kitab {}, with {docs}.{home} It replaces your settings and library when Kitab next opens; the current ones are kept in the data folder under before-restore.",
-                    r.version
-                ),
+                &body,
                 div()
                     .flex()
                     .gap(px(8.0))
@@ -950,7 +1006,11 @@ fn backup_group(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -> An
                 "Your settings, shortcuts, library, collections, reading places, bookmarks, notes and trusted certificates, in one file. Your documents themselves aren't in it.",
                 button(
                     "backup-make",
-                    if busy { "Working…" } else { "Back up…" },
+                    if busy {
+                        crate::i18n::tr("Working…")
+                    } else {
+                        crate::i18n::tr("Back up…")
+                    },
                     false,
                     st,
                     act(ws, |ws, cx| ws.back_up(cx)),
@@ -1062,7 +1122,7 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
     let version = crate::shell::VERSION;
     let (line, control) = match &info.update {
         UpdateState::Idle => (
-            format!("You have version {version}."),
+            crate::i18n::trf("You have version {version}.", &[("version", version)]),
             button(
                 "update-check",
                 "Check now",
@@ -1071,9 +1131,15 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
                 act(ws, |ws, cx| ws.check_for_updates(true, cx)),
             ),
         ),
-        UpdateState::Checking => ("Checking…".to_string(), status("Checking", false, st)),
+        UpdateState::Checking => (
+            crate::i18n::tr("Checking…").to_string(),
+            status(crate::i18n::tr("Checking"), false, st),
+        ),
         UpdateState::UpToDate => (
-            format!("Kitab {version} is the latest version."),
+            crate::i18n::trf(
+                "Kitab {version} is the latest version.",
+                &[("version", version)],
+            ),
             button(
                 "update-check",
                 "Check again",
@@ -1083,7 +1149,10 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
             ),
         ),
         UpdateState::Available(r) if kitab_os::install::supported().is_some() => (
-            format!("Kitab {} is available. You have {version}.", r.version),
+            crate::i18n::trf(
+                "Kitab {new} is available. You have {version}.",
+                &[("new", &r.version), ("version", version)],
+            ),
             button(
                 "update-install",
                 "Install",
@@ -1093,10 +1162,16 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
             ),
         ),
         UpdateState::Available(r) if kitab_os::update::package_command().is_some() => (
-            format!(
-                "Kitab {} is available. You have {version}. Quit Kitab, then run {} in a terminal.",
-                r.version,
-                kitab_os::update::package_command().unwrap_or_default()
+            crate::i18n::trf(
+                "Kitab {new} is available. You have {version}. Quit Kitab, then run {cmd} in a terminal.",
+                &[
+                    ("new", &r.version),
+                    ("version", version),
+                    (
+                        "cmd",
+                        kitab_os::update::package_command().unwrap_or_default(),
+                    ),
+                ],
             ),
             button(
                 "update-scoop",
@@ -1107,7 +1182,10 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
             ),
         ),
         UpdateState::Available(r) => (
-            format!("Kitab {} is available. You have {version}.", r.version),
+            crate::i18n::trf(
+                "Kitab {new} is available. You have {version}.",
+                &[("new", &r.version), ("version", version)],
+            ),
             button(
                 "update-view",
                 "View update",
@@ -1118,13 +1196,13 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
             ),
         ),
         UpdateState::Downloading(r) => (
-            format!("Downloading Kitab {}…", r.version),
-            status("Downloading", false, st),
+            crate::i18n::trf("Downloading Kitab {version}…", &[("version", &r.version)]),
+            status(crate::i18n::tr("Downloading"), false, st),
         ),
         UpdateState::Ready(r) => (
-            format!(
-                "Kitab {} is ready. It installs when Kitab quits, or restart now.",
-                r.version
+            crate::i18n::trf(
+                "Kitab {version} is ready. It installs when Kitab quits, or restart now.",
+                &[("version", &r.version)],
             ),
             button(
                 "update-restart",
@@ -1135,7 +1213,7 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
             ),
         ),
         UpdateState::Failed(e) => (
-            e.clone(),
+            crate::i18n::tr_any(e).to_string(),
             button(
                 "update-check",
                 "Try again",
@@ -1192,15 +1270,17 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
                         .id("about-version")
                         .text_size(px(12.5))
                         .text_color(st.c(|c| c.muted))
-                        .tip("The version you're running")
-                        .child(format!("Version {version}")),
+                        .tip(crate::i18n::tr("The version you're running"))
+                        .child(crate::i18n::trf("Version {version}", &[("version", version)])),
                 )
                 .child(
                     div()
                         .pt(px(4.0))
                         .text_size(px(12.5))
                         .text_color(st.c(|c| c.muted))
-                        .child("Your library has a fast lane now. Rust underneath, a calm page on top. Free software by t21."),
+                        .child(crate::i18n::tr(
+                            "Your library has a fast lane now. Rust underneath, a calm page on top. Free software by t21.",
+                        )),
                 ),
         )
         .when_some(kitab_os::update::managed_by(), |d, by| {
@@ -1209,7 +1289,7 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
                 None,
                 rows(vec![icon_row(
                     Some("download"),
-                    &format!("Updates come through {by}"),
+                    &crate::i18n::trf("Updates come through {by}", &[("by", by)]),
                     kitab_os::update::managed_hint(by),
                     div().into_any_element(),
                     st,
@@ -1275,14 +1355,14 @@ pub(super) fn about(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -
 fn auto_update_hint(method: &kitab_os::install::Method) -> &'static str {
     use kitab_os::install::Method;
     match method {
-        Method::WindowsSetup { .. } => {
-            "When a check finds a new version, Kitab downloads it, checks it and installs it when you quit. Windows asks for administrator permission then."
-        }
-        Method::WindowsPortable { .. } => {
-            "When a check finds a new version, Kitab downloads it, checks it and puts it in this folder when you quit. Your data folder stays as it is."
-        }
-        Method::MacBundle { .. } | Method::AppImage { .. } => {
-            "When a check finds a new version, Kitab downloads it, checks it and installs it when you quit."
-        }
+        Method::WindowsSetup { .. } => crate::i18n::tr(
+            "When a check finds a new version, Kitab downloads it, checks it and installs it when you quit. Windows asks for administrator permission then.",
+        ),
+        Method::WindowsPortable { .. } => crate::i18n::tr(
+            "When a check finds a new version, Kitab downloads it, checks it and puts it in this folder when you quit. Your data folder stays as it is.",
+        ),
+        Method::MacBundle { .. } | Method::AppImage { .. } => crate::i18n::tr(
+            "When a check finds a new version, Kitab downloads it, checks it and installs it when you quit.",
+        ),
     }
 }

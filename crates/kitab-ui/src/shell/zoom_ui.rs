@@ -41,7 +41,15 @@ pub(crate) fn parse_percent(text: &str) -> Result<f32, String> {
     if t.is_empty() {
         return Err(String::new());
     }
-    let range = || format!("A zoom from {MIN_PERCENT:.0} % to {MAX_PERCENT:.0} %.");
+    let range = || {
+        crate::i18n::trf(
+            "A zoom from {min} % to {max} %.",
+            &[
+                ("min", &format!("{MIN_PERCENT:.0}")),
+                ("max", &format!("{MAX_PERCENT:.0}")),
+            ],
+        )
+    };
     let Ok(p) = t.parse::<f32>() else {
         return Err(range());
     };
@@ -59,7 +67,10 @@ pub(crate) fn parse_line(text: &str, lines: usize) -> Result<usize, String> {
     }
     match t.parse::<usize>() {
         Ok(n) if (1..=lines).contains(&n) => Ok(n),
-        _ => Err(format!("A line from 1 to {lines}.")),
+        _ => Err(crate::i18n::trf(
+            "A line from 1 to {lines}.",
+            &[("lines", &lines.to_string())],
+        )),
     }
 }
 
@@ -76,7 +87,7 @@ impl Workspace {
         self.open_sheet(
             reader,
             now.to_string(),
-            "Line number",
+            crate::i18n::tr("Line number"),
             Some(lines),
             window,
             cx,
@@ -95,7 +106,9 @@ impl Workspace {
         // A book or a text file zooms its text size, not the page.
         if r.is_book() || r.is_code() {
             self.toast(
-                "Zoom changes the text size here: use Ctrl+= and Ctrl+-.",
+                crate::shortcuts::for_os(crate::i18n::tr(
+                    "Zoom changes the text size here: use Ctrl+= and Ctrl+-.",
+                )),
                 false,
                 None,
                 cx,
@@ -103,7 +116,7 @@ impl Workspace {
             return;
         }
         let now = r.zoom_percent().to_string();
-        self.open_sheet(reader, now, "Zoom in %", None, window, cx);
+        self.open_sheet(reader, now, crate::i18n::tr("Zoom in %"), None, window, cx);
     }
 
     fn open_sheet(
@@ -225,9 +238,9 @@ impl Workspace {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
                     .child(if lines.is_some() {
-                        "Go to line"
+                        crate::i18n::tr("Go to line")
                     } else {
-                        "Custom zoom"
+                        crate::i18n::tr("Custom zoom")
                     }),
             )
             .child(
@@ -235,9 +248,16 @@ impl Workspace {
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.muted))
                     .child(match lines {
-                        Some(n) => format!("Type a line from 1 to {n}."),
-                        None => format!(
-                            "Type a zoom from {MIN_PERCENT:.0} % to {MAX_PERCENT:.0} %, or pick one. 100 % is the page's actual size."
+                        Some(n) => crate::i18n::trf(
+                            "Type a line from 1 to {n}.",
+                            &[("n", &n.to_string())],
+                        ),
+                        None => crate::i18n::trf(
+                            "Type a zoom from {min} % to {max} %, or pick one. 100 % is the page's actual size.",
+                            &[
+                                ("min", &format!("{MIN_PERCENT:.0}")),
+                                ("max", &format!("{MAX_PERCENT:.0}")),
+                            ],
                         ),
                     }),
             )
@@ -285,15 +305,18 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "zoom-cancel", "Cancel", false).on_click(
-                            cx.listener(|ws, _, window, cx| ws.close_zoom(window, cx)),
-                        ),
+                        dialog_button(st, "zoom-cancel", crate::i18n::tr("Cancel"), false)
+                            .on_click(cx.listener(|ws, _, window, cx| ws.close_zoom(window, cx))),
                     )
                     .child(
                         dialog_button(
                             st,
                             "zoom-ok",
-                            if lines.is_some() { "Go" } else { "Zoom" },
+                            if lines.is_some() {
+                                crate::i18n::tr("Go")
+                            } else {
+                                crate::i18n::tr("Zoom")
+                            },
                             true,
                         )
                             .when(!ready, |b| b.opacity(0.45))

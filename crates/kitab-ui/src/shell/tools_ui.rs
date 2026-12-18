@@ -130,6 +130,8 @@ pub(super) fn dialog_button(
     label: impl Into<gpui::SharedString>,
     primary: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    let label: SharedString = label.into();
+    let label: SharedString = crate::i18n::tr_any(&label).to_string().into();
     crate::kbd::stop_solid(div().id(id), st)
         .h(st.px(|m| m.control_height))
         .px(px(16.0))
@@ -149,7 +151,7 @@ pub(super) fn dialog_button(
                 .shadow(st.elev())
                 .hover(|b| b.bg(st.raised_hover()))
         })
-        .child(label.into())
+        .child(label)
 }
 
 impl Workspace {
@@ -160,9 +162,13 @@ impl Workspace {
     /// without one, Open file did nothing at all.
     pub(super) fn picker_failed(&mut self, cx: &mut Context<Self>) {
         let text = if cfg!(target_os = "linux") || cfg!(target_os = "freebsd") {
-            "Couldn't open the file picker. Kitab uses your desktop's: install xdg-desktop-portal and the one for your desktop (xdg-desktop-portal-kde on KDE, -gnome on GNOME, -gtk elsewhere), then try again. Dropping a file on the window works meanwhile."
+            crate::i18n::tr(
+                "Couldn't open the file picker. Kitab uses your desktop's: install xdg-desktop-portal and the one for your desktop (xdg-desktop-portal-kde on KDE, -gnome on GNOME, -gtk elsewhere), then try again. Dropping a file on the window works meanwhile.",
+            )
         } else {
-            "Couldn't open the file picker. Try again, or drop a file on the window."
+            crate::i18n::tr(
+                "Couldn't open the file picker. Try again, or drop a file on the window.",
+            )
         };
         self.toast(text, true, None, cx);
     }
@@ -318,7 +324,11 @@ impl Workspace {
                     }
                     ws.dismiss_toast(serial, cx);
                 }))
-                .child(if is_pdf { "Open" } else { "Show in folder" })
+                .child(if is_pdf {
+                    crate::i18n::tr("Open")
+                } else {
+                    crate::i18n::tr("Show in folder")
+                })
         });
         let pill = div()
             .relative()
@@ -549,9 +559,9 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |ws, cx| {
                 let what = if n == 1 {
-                    "Saved 1 page to".to_string()
+                    crate::i18n::tr("Saved 1 page to").to_string()
                 } else {
-                    format!("Saved {n} pages to")
+                    crate::i18n::trf("Saved {n} pages to", &[("n", &n.to_string())])
                 };
                 ws.report(result, &what, cx)
             });
@@ -572,7 +582,12 @@ impl Workspace {
         let (src, unlock) = (r.path.clone(), r.unlock());
         let (marks, edits) = r.pending_marks();
         if marks.is_empty() && edits.is_empty() {
-            self.toast("There are no marks to save yet.", false, None, cx);
+            self.toast(
+                crate::i18n::tr("There are no marks to save yet."),
+                false,
+                None,
+                cx,
+            );
             return;
         }
         let rx =
@@ -603,7 +618,11 @@ impl Workspace {
                 })
                 .await;
             let _ = this.update(cx, |ws, cx| {
-                ws.report(result, "Saved a copy with your marks to", cx)
+                ws.report(
+                    result,
+                    crate::i18n::tr("Saved a copy with your marks to"),
+                    cx,
+                )
             });
         })
         .detach();
@@ -622,8 +641,11 @@ impl Workspace {
         let parsed = parse_page_ranges(&d.text, count);
         let focused = self.tools.dialog_focus.is_focused(window);
         let (note, bad) = match &parsed {
-            Ok(p) if p.len() == 1 => ("1 page".to_string(), false),
-            Ok(p) => (format!("{} pages", p.len()), false),
+            Ok(p) if p.len() == 1 => (crate::i18n::tr("1 page").to_string(), false),
+            Ok(p) => (
+                crate::i18n::trf("{n} pages", &[("n", &p.len().to_string())]),
+                false,
+            ),
             Err(e) => (e.clone(), true),
         };
         let can_save = parsed.is_ok();
@@ -680,14 +702,15 @@ impl Workspace {
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
-                    .child("Save pages as a new PDF"),
+                    .child(crate::i18n::tr("Save pages as a new PDF")),
             )
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.muted))
-                    .child(format!(
-                        "From {title} ({count} pages). Type pages and ranges, like 1-3, 7, 10-."
+                    .child(crate::i18n::trf(
+                        "From {title} ({count} pages). Type pages and ranges, like 1-3, 7, 10-.",
+                        &[("title", &title), ("count", &count.to_string())],
                     )),
             )
             .child(field)
@@ -707,12 +730,13 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "extract-cancel", "Cancel", false).on_click(
-                            cx.listener(|ws, _, window, cx| ws.close_extract(window, cx)),
-                        ),
+                        dialog_button(st, "extract-cancel", crate::i18n::tr("Cancel"), false)
+                            .on_click(
+                                cx.listener(|ws, _, window, cx| ws.close_extract(window, cx)),
+                            ),
                     )
                     .child(
-                        dialog_button(st, "extract-save", "Save…", true)
+                        dialog_button(st, "extract-save", crate::i18n::tr("Save…"), true)
                             .when(!can_save, |b| b.opacity(0.45))
                             .on_click(
                                 cx.listener(|ws, _, window, cx| ws.confirm_extract(window, cx)),
@@ -864,7 +888,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Add to combine".into()),
+            prompt: Some(crate::i18n::tr("Add to combine").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let picked = rx.await;
@@ -925,7 +949,10 @@ impl Workspace {
             let _ = this.update(cx, |ws, cx| match result {
                 Ok((out, pages)) => ws.report(
                     Ok(out),
-                    &format!("Combined {n} PDFs ({pages} pages) into"),
+                    &crate::i18n::trf(
+                        "Combined {n} PDFs ({pages} pages) into",
+                        &[("n", &n.to_string()), ("pages", &pages.to_string())],
+                    ),
                     cx,
                 ),
                 Err(e) => ws.report(Err(e), "", cx),
@@ -1009,7 +1036,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Make a PDF".into()),
+            prompt: Some(crate::i18n::tr("Make a PDF").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let picked = rx.await;
@@ -1034,7 +1061,10 @@ impl Workspace {
         let mut pictures: Vec<PathBuf> = paths.into_iter().filter(|p| is_picture(p)).collect();
         if pictures.is_empty() {
             self.report(
-                Err("those aren't pictures Kitab can put in a PDF (JPEG, PNG, WebP, TIFF, BMP, GIF)".into()),
+                Err(crate::i18n::tr(
+                    "those aren't pictures Kitab can put in a PDF (JPEG, PNG, WebP, TIFF, BMP, GIF)",
+                )
+                .into()),
                 "",
                 cx,
             );
@@ -1073,9 +1103,9 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |ws, cx| {
                 let what = if n == 1 {
-                    "Made a PDF of 1 picture:".to_string()
+                    crate::i18n::tr("Made a PDF of 1 picture:").to_string()
                 } else {
-                    format!("Made a PDF of {n} pictures:")
+                    crate::i18n::trf("Made a PDF of {n} pictures:", &[("n", &n.to_string())])
                 };
                 ws.report(result, &what, cx)
             });
@@ -1103,7 +1133,7 @@ impl Workspace {
                 pdfs.sort_by_cached_key(|p| natural_key(p));
                 if pdfs.len() < 2 {
                     self.report(
-                        Err("Select two or more PDFs to combine them.".into()),
+                        Err(crate::i18n::tr("Select two or more PDFs to combine them.").into()),
                         "",
                         cx,
                     );
@@ -1114,7 +1144,11 @@ impl Workspace {
             Tool::Pictures => self.pictures_to_pdf(paths, window, cx),
             Tool::ExportImages => {
                 let Some(pdf) = paths.into_iter().find(is_pdf) else {
-                    self.report(Err("Export as images works on PDFs.".into()), "", cx);
+                    self.report(
+                        Err(crate::i18n::tr("Export as images works on PDFs.").into()),
+                        "",
+                        cx,
+                    );
                     return;
                 };
                 self.open_tab(pdf, window, cx);
@@ -1130,7 +1164,11 @@ impl Workspace {
                     _ => None,
                 };
                 let Some(pdf) = paths.into_iter().find(is_pdf) else {
-                    self.report(Err("Page tools work on PDFs.".into()), "", cx);
+                    self.report(
+                        Err(crate::i18n::tr("Page tools work on PDFs.").into()),
+                        "",
+                        cx,
+                    );
                     return;
                 };
                 self.open_tab(pdf, window, cx);

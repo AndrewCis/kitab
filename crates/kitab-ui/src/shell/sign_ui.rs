@@ -70,12 +70,14 @@ impl Workspace {
         };
         match reader.read(cx).lock_state() {
             None => {
-                self.toast("Only PDFs can be signed.", true, None, cx);
+                self.toast(crate::i18n::tr("Only PDFs can be signed."), true, None, cx);
                 return;
             }
             Some((true, _)) => {
                 self.toast(
-                    "This PDF has a password. Save a copy without it (Password…) to sign it.",
+                    crate::i18n::tr(
+                        "This PDF has a password. Save a copy without it (Password…) to sign it.",
+                    ),
                     true,
                     None,
                     cx,
@@ -93,9 +95,9 @@ impl Workspace {
                 f
             })
         };
-        let password = field("The certificate file's password", true, cx);
-        let reason = field("Reason (optional)", false, cx);
-        let location = field("Place (optional)", false, cx);
+        let password = field(crate::i18n::tr("The certificate file's password"), true, cx);
+        let reason = field(crate::i18n::tr("Reason (optional)"), false, cx);
+        let location = field(crate::i18n::tr("Place (optional)"), false, cx);
         let mut subs = Vec::new();
         for f in [&password, &reason, &location] {
             subs.push(
@@ -139,7 +141,7 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose certificate".into()),
+            prompt: Some(crate::i18n::tr("Choose certificate").into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = rx.await;
@@ -168,7 +170,8 @@ impl Workspace {
             return;
         };
         let Some(key_file) = s.key_file.clone() else {
-            s.error = Some("Choose a certificate file (.pfx or .p12) first.".into());
+            s.error =
+                Some(crate::i18n::tr("Choose a certificate file (.pfx or .p12) first.").into());
             cx.notify();
             return;
         };
@@ -194,7 +197,8 @@ impl Workspace {
                 match who {
                     Err(e) => {
                         sheet.checking = false;
-                        sheet.error = Some(format!("Can't use it: {e}."));
+                        sheet.error =
+                            Some(crate::i18n::trf("Can't use it: {error}.", &[("error", &e)]));
                         cx.notify();
                     }
                     Ok((name, subject)) => {
@@ -288,12 +292,14 @@ impl Workspace {
         let src = c.plan.reader.read(cx).path.clone();
         let (req, out) = (c.plan.req, c.out);
         let engine = self.engine.clone();
-        self.toast("Signing…", false, None, cx);
+        self.toast(crate::i18n::tr("Signing…"), false, None, cx);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move { engine.sign_pdf(&src, &req, &out).map(|_| out) })
                 .await;
-            let _ = this.update(cx, |ws, cx| ws.report(result, "Signed and saved to", cx));
+            let _ = this.update(cx, |ws, cx| {
+                ws.report(result, crate::i18n::tr("Signed and saved to"), cx)
+            });
         })
         .detach();
         cx.notify();
@@ -328,32 +334,30 @@ impl Workspace {
                 .border_color(st.c(|c| c.line))
                 .child(f.clone())
         };
-        let key_row = div()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.5))
-                    .text_color(if s.key_file.is_some() {
-                        st.c(|c| c.text)
-                    } else {
-                        st.c(|c| c.faint)
-                    })
-                    .child(
-                        s.key_file
-                            .as_deref()
-                            .map(file_name)
-                            .unwrap_or_else(|| "No certificate file chosen".into()),
-                    ),
-            )
-            .child(
-                dialog_button(st, "sign-choose", "Choose…", false)
-                    .on_click(cx.listener(|ws, _, _, cx| ws.choose_sign_key(cx))),
-            );
+        let key_row =
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.5))
+                        .text_color(if s.key_file.is_some() {
+                            st.c(|c| c.text)
+                        } else {
+                            st.c(|c| c.faint)
+                        })
+                        .child(s.key_file.as_deref().map(file_name).unwrap_or_else(|| {
+                            crate::i18n::tr("No certificate file chosen").into()
+                        })),
+                )
+                .child(
+                    dialog_button(st, "sign-choose", crate::i18n::tr("Choose…"), false)
+                        .on_click(cx.listener(|ws, _, _, cx| ws.choose_sign_key(cx))),
+                );
         let ready = s.key_file.is_some() && !s.checking;
         let panel = Self::sign_panel(st)
             .child(
@@ -361,14 +365,15 @@ impl Workspace {
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
-                    .child("Sign this PDF"),
+                    .child(crate::i18n::tr("Sign this PDF")),
             )
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.muted))
-                    .child(format!(
-                        "Sign {title} with your certificate file (.pfx or .p12). Next you click where the signature goes; Kitab saves a signed copy."
+                    .child(crate::i18n::trf(
+                        "Sign {title} with your certificate file (.pfx or .p12). Next you click where the signature goes; Kitab saves a signed copy.",
+                        &[("title", &title)],
                     )),
             )
             .child(key_row)
@@ -389,14 +394,18 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "sign-cancel", "Cancel", false)
+                        dialog_button(st, "sign-cancel", crate::i18n::tr("Cancel"), false)
                             .on_click(cx.listener(|ws, _, window, cx| ws.close_sign(window, cx))),
                     )
                     .child(
                         dialog_button(
                             st,
                             "sign-next",
-                            if s.checking { "Checking…" } else { "Next: place it" },
+                            if s.checking {
+                                crate::i18n::tr("Checking…")
+                            } else {
+                                crate::i18n::tr("Next: place it")
+                            },
                             true,
                         )
                         .when(!ready, |b| b.opacity(0.45))
@@ -456,26 +465,39 @@ impl Workspace {
                         }),
                 )
         };
-        let mut what = format!("A new signature on page {} of {title}", c.plan.req.page + 1);
-        if let Some(r) = &c.plan.req.reason {
-            what.push_str(&format!(", reason: {r}"));
-        }
+        let what = match &c.plan.req.reason {
+            Some(r) => crate::i18n::trf(
+                "A new signature on page {page} of {title}, reason: {reason}",
+                &[
+                    ("page", &(c.plan.req.page + 1).to_string()),
+                    ("title", &title),
+                    ("reason", r.as_str()),
+                ],
+            ),
+            None => crate::i18n::trf(
+                "A new signature on page {page} of {title}",
+                &[
+                    ("page", &(c.plan.req.page + 1).to_string()),
+                    ("title", &title),
+                ],
+            ),
+        };
         let panel = Self::sign_panel(st)
             .child(
                 div()
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
-                    .child("Sign it?"),
+                    .child(crate::i18n::tr("Sign it?")),
             )
             .child(row(
-                "Signer",
+                crate::i18n::tr("Signer"),
                 c.plan.name.clone(),
                 Some(c.plan.subject.clone()),
             ))
-            .child(row("Signature", what, None))
+            .child(row(crate::i18n::tr("Signature"), what, None))
             .child(row(
-                "Saved as",
+                crate::i18n::tr("Saved as"),
                 file_name(&c.out),
                 Some(
                     c.out
@@ -488,9 +510,9 @@ impl Workspace {
                 div()
                     .text_size(px(12.0))
                     .text_color(st.c(|c| c.faint))
-                    .child(
+                    .child(crate::i18n::tr(
                         "The original stays as it is. Signatures already in the file stay valid.",
-                    ),
+                    )),
             )
             .child(
                 div()
@@ -498,12 +520,13 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "sign-confirm-cancel", "Cancel", false).on_click(
-                            cx.listener(|ws, _, window, cx| ws.close_sign_confirm(window, cx)),
-                        ),
+                        dialog_button(st, "sign-confirm-cancel", crate::i18n::tr("Cancel"), false)
+                            .on_click(
+                                cx.listener(|ws, _, window, cx| ws.close_sign_confirm(window, cx)),
+                            ),
                     )
                     .child(
-                        dialog_button(st, "sign-confirm-go", "Sign", true)
+                        dialog_button(st, "sign-confirm-go", crate::i18n::tr("Sign"), true)
                             .on_click(cx.listener(|ws, _, window, cx| ws.run_sign(window, cx))),
                     ),
             );

@@ -114,7 +114,12 @@ impl Workspace {
                     ws.md_print = Some(m);
                     ws.start_print(reader, window, cx);
                 }
-                Err(e) => ws.toast(format!("Couldn't print: {e}"), true, None, cx),
+                Err(e) => ws.toast(
+                    crate::i18n::trf("Couldn't print: {error}", &[("error", &e)]),
+                    true,
+                    None,
+                    cx,
+                ),
             });
         })
         .detach();
@@ -124,7 +129,12 @@ impl Workspace {
     /// printing, written to a PDF the user names.
     pub(super) fn save_markdown_pdf(&mut self, reader: Entity<Reader>, cx: &mut Context<Self>) {
         let Some(paper) = md_paper(&reader, cx) else {
-            self.toast("Save as PDF works on Markdown.", true, None, cx);
+            self.toast(
+                crate::i18n::tr("Save as PDF works on Markdown."),
+                true,
+                None,
+                cx,
+            );
             return;
         };
         let src = reader.read(cx).path.clone();
@@ -156,9 +166,9 @@ impl Workspace {
             let _ = this.update(cx, |ws, cx| match result {
                 Ok((out, n)) => {
                     let what = if n == 1 {
-                        "Saved as a PDF of 1 page:".to_string()
+                        crate::i18n::tr("Saved as a PDF of 1 page:").to_string()
                     } else {
-                        format!("Saved as a PDF of {n} pages:")
+                        crate::i18n::trf("Saved as a PDF of {n} pages:", &[("n", &n.to_string())])
                     };
                     ws.report(Ok(out), &what, cx)
                 }
@@ -322,7 +332,7 @@ impl Workspace {
                 return;
             };
             self.refocus(window, cx);
-            self.toast("Sending to the printer…", false, None, cx);
+            self.toast(crate::i18n::tr("Sending to the printer…"), false, None, cx);
             let engine: Arc<dyn DocEngine> = self.engine.clone();
             let total = pages.len();
             cx.spawn(async move |this, cx| {
@@ -340,15 +350,22 @@ impl Workspace {
                 let _ = this.update(cx, |ws, _| ws.finish_md_print());
                 let _ = this.update(cx, |ws, cx| match result {
                     Ok(()) => {
-                        let what = if total == 1 { "page" } else { "pages" };
-                        ws.toast(
-                            format!("Sent {total} {what} to the printer."),
-                            false,
-                            None,
-                            cx,
-                        )
+                        let msg = if total == 1 {
+                            crate::i18n::tr("Sent 1 page to the printer.").to_string()
+                        } else {
+                            crate::i18n::trf(
+                                "Sent {n} pages to the printer.",
+                                &[("n", &total.to_string())],
+                            )
+                        };
+                        ws.toast(msg, false, None, cx)
                     }
-                    Err(e) => ws.toast(format!("Couldn't print: {e}"), true, None, cx),
+                    Err(e) => ws.toast(
+                        crate::i18n::trf("Couldn't print: {error}", &[("error", &e)]),
+                        true,
+                        None,
+                        cx,
+                    ),
                 });
             })
             .detach();
@@ -404,7 +421,7 @@ impl Workspace {
                         };
                         match engine.render(doc, req)? {
                             Some(b) => Ok((b.bgra, b.width, b.height)),
-                            None => Err("it didn't draw".to_string()),
+                            None => Err(crate::i18n::tr("it didn't draw").to_string()),
                         }
                     },
                     |done| {
@@ -420,7 +437,10 @@ impl Workspace {
                     let _ = watcher.update(cx, |ws, cx| {
                         ws.progress_toast(
                             "print",
-                            format!("Printing page {done} of {total}…"),
+                            crate::i18n::trf(
+                                "Printing page {done} of {total}…",
+                                &[("done", &done.to_string()), ("total", &total.to_string())],
+                            ),
                             done,
                             total,
                             cx,
@@ -433,16 +453,23 @@ impl Workspace {
             let _ = this.update(cx, |ws, _| ws.finish_md_print());
             let _ = this.update(cx, |ws, cx| match result {
                 Ok(true) => {
-                    let what = if total == 1 { "page" } else { "pages" };
-                    ws.toast(
-                        format!("Sent {total} {what} to the printer."),
-                        false,
-                        None,
-                        cx,
-                    )
+                    let msg = if total == 1 {
+                        crate::i18n::tr("Sent 1 page to the printer.").to_string()
+                    } else {
+                        crate::i18n::trf(
+                            "Sent {n} pages to the printer.",
+                            &[("n", &total.to_string())],
+                        )
+                    };
+                    ws.toast(msg, false, None, cx)
                 }
                 Ok(false) => ws.end_progress(cx),
-                Err(e) => ws.toast(format!("Couldn't print: {e}"), true, None, cx),
+                Err(e) => ws.toast(
+                    crate::i18n::trf("Couldn't print: {error}", &[("error", &e)]),
+                    true,
+                    None,
+                    cx,
+                ),
             });
         })
         .detach();
@@ -466,7 +493,12 @@ impl Workspace {
         };
         let engine: Arc<dyn DocEngine> = self.engine.clone();
         if count > 40 {
-            self.toast("Getting the pages ready to print…", false, None, cx);
+            self.toast(
+                crate::i18n::tr("Getting the pages ready to print…"),
+                false,
+                None,
+                cx,
+            );
         }
         cx.spawn_in(window, async move |this, cx| {
             let tmp = kitab_print::temp_pdf();
@@ -482,7 +514,12 @@ impl Workspace {
             if let Err(e) = written {
                 let _ = std::fs::remove_file(&tmp);
                 let _ = this.update(cx, |ws, cx| {
-                    ws.toast(format!("Couldn't print: {e}"), true, None, cx)
+                    ws.toast(
+                        crate::i18n::trf("Couldn't print: {error}", &[("error", &e)]),
+                        true,
+                        None,
+                        cx,
+                    )
                 });
                 return;
             }
@@ -505,14 +542,19 @@ impl Workspace {
             };
             let _ = this.update_in(cx, |ws, window, cx| match result {
                 Ok(Outcome::Printed) if !cfg!(target_os = "macos") => {
-                    ws.toast("Sent to the printer.", false, None, cx)
+                    ws.toast(crate::i18n::tr("Sent to the printer."), false, None, cx)
                 }
                 Ok(_) => {}
                 Err(Failure::Unavailable) => {
                     ws.print_no_portal = true;
                     ws.open_print_sheet(reader, window, cx);
                 }
-                Err(Failure::Failed(e)) => ws.toast(format!("Couldn't print: {e}"), true, None, cx),
+                Err(Failure::Failed(e)) => ws.toast(
+                    crate::i18n::trf("Couldn't print: {error}", &[("error", &e)]),
+                    true,
+                    None,
+                    cx,
+                ),
             });
         })
         .detach();
@@ -557,7 +599,12 @@ impl Workspace {
                 Err(e) => {
                     let _ = this.update(cx, |ws, cx| {
                         ws.finish_md_print();
-                        ws.toast(format!("Couldn't print: {e}"), true, None, cx)
+                        ws.toast(
+                            crate::i18n::trf("Couldn't print: {error}", &[("error", &e)]),
+                            true,
+                            None,
+                            cx,
+                        )
                     });
                     return;
                 }
@@ -566,7 +613,7 @@ impl Workspace {
             let job = cx.background_spawn(async move {
                 let pages = chosen.pages(count, current);
                 if pages.is_empty() {
-                    return Err("those pages aren't in this document".to_string());
+                    return Err(crate::i18n::tr("those pages aren't in this document").to_string());
                 }
                 let total = pages.len();
                 let list: Vec<(u32, PageSize)> = pages
@@ -600,7 +647,7 @@ impl Workspace {
                         };
                         match engine.render(doc, req)? {
                             Some(b) => Ok((b.bgra, b.width, b.height)),
-                            None => Err("it didn't draw".to_string()),
+                            None => Err(crate::i18n::tr("it didn't draw").to_string()),
                         }
                     },
                     |done| {
@@ -615,7 +662,10 @@ impl Workspace {
                     let _ = watcher.update(cx, |ws, cx| {
                         ws.progress_toast(
                             "print",
-                            format!("Printing page {done} of {total}…"),
+                            crate::i18n::trf(
+                                "Printing page {done} of {total}…",
+                                &[("done", &done.to_string()), ("total", &total.to_string())],
+                            ),
                             done,
                             total,
                             cx,
@@ -628,11 +678,20 @@ impl Workspace {
             let _ = this.update(cx, |ws, _| ws.finish_md_print());
             let _ = this.update(cx, |ws, cx| match result {
                 Ok(Some(n)) => {
-                    let what = if n == 1 { "page" } else { "pages" };
-                    ws.toast(format!("Sent {n} {what} to the printer."), false, None, cx)
+                    let msg = if n == 1 {
+                        crate::i18n::tr("Sent 1 page to the printer.").to_string()
+                    } else {
+                        crate::i18n::trf("Sent {n} pages to the printer.", &[("n", &n.to_string())])
+                    };
+                    ws.toast(msg, false, None, cx)
                 }
                 Ok(None) => ws.end_progress(cx),
-                Err(e) => ws.toast(format!("Couldn't print: {e}"), true, None, cx),
+                Err(e) => ws.toast(
+                    crate::i18n::trf("Couldn't print: {error}", &[("error", &e)]),
+                    true,
+                    None,
+                    cx,
+                ),
             });
         })
         .detach();
@@ -661,17 +720,17 @@ impl Workspace {
         let which = segmented(
             vec![
                 (
-                    SharedString::from("All"),
+                    SharedString::from(crate::i18n::tr("All")),
                     s.which == Which::All,
                     set(|s| s.which = Which::All),
                 ),
                 (
-                    SharedString::from("This page"),
+                    SharedString::from(crate::i18n::tr("This page")),
                     s.which == Which::Current,
                     set(|s| s.which = Which::Current),
                 ),
                 (
-                    SharedString::from("Pages…"),
+                    SharedString::from(crate::i18n::tr("Pages…")),
                     s.which == Which::Range,
                     set(|s| s.which = Which::Range),
                 ),
@@ -681,17 +740,17 @@ impl Workspace {
         let size = segmented(
             vec![
                 (
-                    SharedString::from("Fit to paper"),
+                    SharedString::from(crate::i18n::tr("Fit to paper")),
                     s.scale == Scale::Fit,
                     set(|s| s.scale = Scale::Fit),
                 ),
                 (
-                    SharedString::from("Actual size"),
+                    SharedString::from(crate::i18n::tr("Actual size")),
                     s.scale == Scale::Actual,
                     set(|s| s.scale = Scale::Actual),
                 ),
                 (
-                    SharedString::from("Shrink to fit"),
+                    SharedString::from(crate::i18n::tr("Shrink to fit")),
                     s.scale == Scale::Shrink,
                     set(|s| s.scale = Scale::Shrink),
                 ),
@@ -701,12 +760,12 @@ impl Workspace {
         let turn = segmented(
             vec![
                 (
-                    SharedString::from("Turn to match the paper"),
+                    SharedString::from(crate::i18n::tr("Turn to match the paper")),
                     s.rotate,
                     set(|s| s.rotate = true),
                 ),
                 (
-                    SharedString::from("As they are"),
+                    SharedString::from(crate::i18n::tr("As they are")),
                     !s.rotate,
                     set(|s| s.rotate = false),
                 ),
@@ -730,8 +789,8 @@ impl Workspace {
                 .child(control)
         };
         let note = match &pages {
-            Ok(p) if p.len() == 1 => "1 page".to_string(),
-            Ok(p) => format!("{} pages", p.len()),
+            Ok(p) if p.len() == 1 => crate::i18n::tr("1 page").to_string(),
+            Ok(p) => crate::i18n::trf("{n} pages", &[("n", &p.len().to_string())]),
             Err(e) => e.clone(),
         };
         let bad = pages.is_err();
@@ -753,22 +812,25 @@ impl Workspace {
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
-                    .child("Print"),
+                    .child(crate::i18n::tr("Print")),
             )
             .child(
                 div()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.muted))
-                    .child(format!(
-                        "{title} ({count} pages).{}",
-                        if kitab_print::SYSTEM_DIALOG {
-                            " The printer and copies are chosen next."
-                        } else {
-                            ""
-                        }
-                    )),
+                    .child(if kitab_print::SYSTEM_DIALOG {
+                        crate::i18n::trf(
+                            "{title} ({count} pages). The printer and copies are chosen next.",
+                            &[("title", &title), ("count", &count.to_string())],
+                        )
+                    } else {
+                        crate::i18n::trf(
+                            "{title} ({count} pages).",
+                            &[("title", &title), ("count", &count.to_string())],
+                        )
+                    }),
             )
-            .child(row("Pages", which))
+            .child(row(crate::i18n::tr("Pages"), which))
             .when(s.which == Which::Range, |d| {
                 d.child(
                     div()
@@ -789,8 +851,8 @@ impl Workspace {
             .when(!kitab_print::SYSTEM_DIALOG, |d| {
                 d.child(self.printer_rows(st, cx))
             })
-            .child(row("Size", size))
-            .child(row("Pages turn", turn))
+            .child(row(crate::i18n::tr("Size"), size))
+            .child(row(crate::i18n::tr("Pages turn"), turn))
             .child(
                 div()
                     .text_size(px(12.0))
@@ -807,11 +869,11 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "print-cancel", "Cancel", false)
+                        dialog_button(st, "print-cancel", crate::i18n::tr("Cancel"), false)
                             .on_click(cx.listener(|ws, _, window, cx| ws.close_print(window, cx))),
                     )
                     .child(
-                        dialog_button(st, "print-go", "Print…", true)
+                        dialog_button(st, "print-go", crate::i18n::tr("Print…"), true)
                             .when(bad, |b| b.opacity(0.45))
                             .on_click(cx.listener(|ws, _, window, cx| ws.run_print(window, cx))),
                     ),
@@ -846,7 +908,7 @@ impl Workspace {
             None => div()
                 .text_size(px(12.5))
                 .text_color(st.c(|c| c.faint))
-                .child("Looking for printers…")
+                .child(crate::i18n::tr("Looking for printers…"))
                 .into_any_element(),
             Some(Err(e)) => div()
                 .text_size(px(12.5))
@@ -890,7 +952,7 @@ impl Workspace {
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(st.c(|c| c.faint))
-                                        .child("Default"),
+                                        .child(crate::i18n::tr("Default")),
                                 )
                             }),
                     );
@@ -927,7 +989,7 @@ impl Workspace {
                     .flex()
                     .items_start()
                     .gap(px(12.0))
-                    .child(label("Printer"))
+                    .child(label(crate::i18n::tr("Printer")))
                     .child(
                         // Many printers scroll in their box.
                         div()
@@ -944,7 +1006,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(12.0))
-                    .child(label("Copies"))
+                    .child(label(crate::i18n::tr("Copies")))
                     .child(step("copies-less", "−", -1))
                     .child(
                         div()

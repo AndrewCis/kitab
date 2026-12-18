@@ -220,22 +220,41 @@ impl Workspace {
                 }
                 if report.collections == 0 {
                     if say {
-                        ws.toast("No collections follow a folder.", false, None, cx);
+                        ws.toast(
+                            crate::i18n::tr("No collections follow a folder."),
+                            false,
+                            None,
+                            cx,
+                        );
                     }
                     cx.notify();
                     return;
                 }
+                let new_docs = |n: usize| {
+                    if n == 1 {
+                        crate::i18n::tr("1 new document").to_string()
+                    } else {
+                        crate::i18n::trf("{n} new documents", &[("n", &n.to_string())])
+                    }
+                };
+                let docs = |n: usize| {
+                    if n == 1 {
+                        crate::i18n::tr("1 document").to_string()
+                    } else {
+                        crate::i18n::trf("{n} documents", &[("n", &n.to_string())])
+                    }
+                };
                 let mut text = match (report.added, report.removed) {
-                    (0, 0) => "Collections are up to date with their folders.".to_string(),
-                    (a, 0) => format!("Synced folders: {}.", count(a, "new document", "new documents")),
-                    (0, r) => format!(
-                        "Synced folders: {} gone from their folders.",
-                        count(r, "document", "documents")
+                    (0, 0) => crate::i18n::tr("Collections are up to date with their folders.")
+                        .to_string(),
+                    (a, 0) => crate::i18n::trf("Synced folders: {added}.", &[("added", &new_docs(a))]),
+                    (0, r) => crate::i18n::trf(
+                        "Synced folders: {removed} gone from their folders.",
+                        &[("removed", &docs(r))],
                     ),
-                    (a, r) => format!(
-                        "Synced folders: {}, {} gone.",
-                        count(a, "new document", "new documents"),
-                        count(r, "document", "documents")
+                    (a, r) => crate::i18n::trf(
+                        "Synced folders: {added}, {removed} gone.",
+                        &[("added", &new_docs(a)), ("removed", &docs(r))],
                     ),
                 };
                 if let Some(folder) = report.offline.first() {
@@ -244,14 +263,18 @@ impl Workspace {
                         .map_or_else(|| folder.display().to_string(), |n| {
                             n.to_string_lossy().into_owned()
                         });
-                    text = if report.offline.len() == 1 {
-                        format!("{text} {name} can't be seen right now (a drive or share that isn't connected?), so its collection was left as it was.")
+                    let offline = if report.offline.len() == 1 {
+                        crate::i18n::trf(
+                            "{name} can't be seen right now (a drive or share that isn't connected?), so its collection was left as it was.",
+                            &[("name", &name)],
+                        )
                     } else {
-                        format!(
-                            "{text} {name} and {} more folders can't be seen right now, so their collections were left as they were.",
-                            report.offline.len() - 1
+                        crate::i18n::trf(
+                            "{name} and {n} more folders can't be seen right now, so their collections were left as they were.",
+                            &[("name", &name), ("n", &(report.offline.len() - 1).to_string())],
                         )
                     };
+                    text = format!("{text} {offline}");
                 }
                 if changed || say || !report.offline.is_empty() {
                     ws.toast(text, false, None, cx);
@@ -283,9 +306,15 @@ impl Workspace {
                 }
                 if added > 0 || say {
                     let text = match added {
-                        0 => "No new documents in your watched folders.".to_string(),
-                        1 => "Found 1 new document. It's on Home under All.".to_string(),
-                        n => format!("Found {n} new documents. They're on Home under All."),
+                        0 => {
+                            crate::i18n::tr("No new documents in your watched folders.").to_string()
+                        }
+                        1 => crate::i18n::tr("Found 1 new document. It's on Home under All.")
+                            .to_string(),
+                        n => crate::i18n::trf(
+                            "Found {n} new documents. They're on Home under All.",
+                            &[("n", &n.to_string())],
+                        ),
                     };
                     ws.toast(text, false, None, cx);
                 }
@@ -304,33 +333,39 @@ impl Workspace {
 
     fn shelf_name(&self, kind: ShelfKind) -> String {
         match kind {
-            ShelfKind::Recent => "Recent".into(),
-            ShelfKind::All => "All documents".into(),
-            ShelfKind::Favourites => "Favourites".into(),
-            ShelfKind::InProgress => "In progress".into(),
-            ShelfKind::Finished => "Finished".into(),
-            ShelfKind::Series => "Series".into(),
+            ShelfKind::Recent => crate::i18n::tr("Recent").into(),
+            ShelfKind::All => crate::i18n::tr("All documents").into(),
+            ShelfKind::Favourites => crate::i18n::tr("Favourites").into(),
+            ShelfKind::InProgress => crate::i18n::tr("In progress").into(),
+            ShelfKind::Finished => crate::i18n::tr("Finished").into(),
+            ShelfKind::Series => crate::i18n::tr("Series").into(),
             ShelfKind::Collection(id) => self
                 .shelves
                 .collections
                 .iter()
                 .find(|c| c.id == id)
-                .map_or_else(|| "Collection".into(), |c| c.name.clone()),
+                .map_or_else(|| crate::i18n::tr("Collection").into(), |c| c.name.clone()),
         }
     }
 
     /// The chips under Home's header.
     pub(super) fn shelf_chips(&mut self, st: &Style, cx: &mut Context<Self>) -> AnyElement {
         let mut kinds = vec![
-            (ShelfKind::Recent, "Recent".to_string()),
-            (ShelfKind::All, "All".to_string()),
-            (ShelfKind::Favourites, "Favourites".to_string()),
-            (ShelfKind::InProgress, "In progress".to_string()),
-            (ShelfKind::Finished, "Finished".to_string()),
+            (ShelfKind::Recent, crate::i18n::tr("Recent").to_string()),
+            (ShelfKind::All, crate::i18n::tr("All").to_string()),
+            (
+                ShelfKind::Favourites,
+                crate::i18n::tr("Favourites").to_string(),
+            ),
+            (
+                ShelfKind::InProgress,
+                crate::i18n::tr("In progress").to_string(),
+            ),
+            (ShelfKind::Finished, crate::i18n::tr("Finished").to_string()),
         ];
         // Comics in series (GitHub #60): one card each.
         if self.shelves.has_series == Some(true) {
-            kinds.push((ShelfKind::Series, "Series".to_string()));
+            kinds.push((ShelfKind::Series, crate::i18n::tr("Series").to_string()));
         }
         kinds.extend(self.shelves.collections.iter().map(|c| {
             (
@@ -380,7 +415,9 @@ impl Workspace {
                                 .path(crate::icons::icon("link"))
                                 .text_color(st.c(|c| c.muted)),
                         )
-                        .tip("Follows a folder: new files join it, files gone from the folder leave it")
+                        .tip(crate::i18n::tr(
+                            "Follows a folder: new files join it, files gone from the folder leave it",
+                        ))
                 })
                 .child(div().min_w_0().truncate().child(label));
             if let ShelfKind::Collection(id) = kind {
@@ -408,7 +445,7 @@ impl Workspace {
                 .on_click(
                     cx.listener(|ws, _, window, cx| ws.name_collection(None, None, window, cx)),
                 )
-                .child("+ Collection"),
+                .child(crate::i18n::tr("+ Collection")),
         );
         row = row.child(
             div()
@@ -422,9 +459,11 @@ impl Workspace {
                 .text_color(st.c(|c| c.faint))
                 .cursor_pointer()
                 .hover(|d| d.bg(st.hover_bg()).text_color(st.c(|c| c.text)))
-                .tip("A new collection with every document in a folder, kept in step with it")
+                .tip(crate::i18n::tr(
+                    "A new collection with every document in a folder, kept in step with it",
+                ))
                 .on_click(cx.listener(|ws, _, _, cx| ws.collect_folder(None, cx)))
-                .child("+ From folder"),
+                .child(crate::i18n::tr("+ From folder")),
         );
         if self.shelves.collections.iter().any(|c| c.synced) {
             let syncing = self.shelves.syncing;
@@ -446,7 +485,9 @@ impl Workspace {
                                 cx.listener(|ws, _, _, cx| ws.sync_collections_then(true, cx)),
                             )
                     })
-                    .tip("Bring every collection that follows a folder up to date")
+                    .tip(crate::i18n::tr(
+                        "Bring every collection that follows a folder up to date",
+                    ))
                     .child(
                         gpui::svg()
                             .size(px(12.0))
@@ -455,9 +496,9 @@ impl Workspace {
                             .text_color(st.c(|c| c.faint)),
                     )
                     .child(if syncing {
-                        "Syncing…"
+                        crate::i18n::tr("Syncing…")
                     } else {
-                        "Sync folders"
+                        crate::i18n::tr("Sync folders")
                     }),
             );
         }
@@ -479,7 +520,7 @@ impl Workspace {
                     .text_color(st.c(|c| c.muted))
                     .cursor_pointer()
                     .hover(|d| d.bg(st.hover_bg()).text_color(st.c(|c| c.text)))
-                    .tip("How this shelf is ordered")
+                    .tip(crate::i18n::tr("How this shelf is ordered"))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |ws, e: &MouseDownEvent, window, cx| {
@@ -514,9 +555,9 @@ impl Workspace {
                     .hover(|d| d.bg(st.hover_bg()).text_color(st.c(|c| c.text)))
                     .on_click(cx.listener(|ws, _, window, cx| ws.clear_missing(window, cx)))
                     .child(if missing == 1 {
-                        "Remove 1 missing file".to_string()
+                        crate::i18n::tr("Remove 1 missing file").to_string()
                     } else {
-                        format!("Remove {missing} missing files")
+                        crate::i18n::trf("Remove {n} missing files", &[("n", &missing.to_string())])
                     }),
             );
         }
@@ -595,7 +636,9 @@ impl Workspace {
             if gone.is_empty() {
                 let _ = this.update(cx, |ws, cx| {
                     ws.toast(
-                        "The missing files' folders can't be seen right now (a drive or share that isn't connected?), so Kitab keeps them.",
+                        crate::i18n::tr(
+                            "The missing files' folders can't be seen right now (a drive or share that isn't connected?), so Kitab keeps them.",
+                        ),
                         false,
                         None,
                         cx,
@@ -608,16 +651,23 @@ impl Workspace {
                 window.prompt(
                     gpui::PromptLevel::Warning,
                     &if n == 1 {
-                        "Remove 1 missing file from Home?".to_string()
+                        crate::i18n::tr("Remove 1 missing file from Home?").to_string()
                     } else {
-                        format!("Remove {n} missing files from Home?")
+                        crate::i18n::trf(
+                            "Remove {n} missing files from Home?",
+                            &[("n", &n.to_string())],
+                        )
                     },
                     Some(if n == 1 {
-                        "Kitab forgets its reading place, bookmarks and notes. Files on a drive that isn't connected are kept."
+                        crate::i18n::tr(
+                            "Kitab forgets its reading place, bookmarks and notes. Files on a drive that isn't connected are kept.",
+                        )
                     } else {
-                        "Kitab forgets their reading places, bookmarks and notes. Files on a drive that isn't connected are kept."
+                        crate::i18n::tr(
+                            "Kitab forgets their reading places, bookmarks and notes. Files on a drive that isn't connected are kept.",
+                        )
                     }),
-                    &["Remove", "Cancel"],
+                    &[crate::i18n::tr("Remove"), crate::i18n::tr("Cancel")],
                     cx,
                 )
             }) else {
@@ -635,9 +685,12 @@ impl Workspace {
                 if removed > 0 {
                     ws.toast(
                         if removed == 1 {
-                            "Removed 1 missing file from Home.".to_string()
+                            crate::i18n::tr("Removed 1 missing file from Home.").to_string()
                         } else {
-                            format!("Removed {removed} missing files from Home.")
+                            crate::i18n::trf(
+                                "Removed {n} missing files from Home.",
+                                &[("n", &removed.to_string())],
+                            )
                         },
                         false,
                         None,
@@ -668,17 +721,19 @@ impl Workspace {
                         .text_size(st.px(|m| m.ui_text))
                         .text_color(st.c(|c| c.faint))
                         .child(match self.shelves.kind {
-                            ShelfKind::Favourites => {
-                                "No favourites yet. Right-click a book on Home and choose Favourite."
-                            }
-                            ShelfKind::InProgress => "Nothing in progress.",
-                            ShelfKind::Finished => {
-                                "Nothing finished yet. Books count as finished at the last page, or when you mark them."
-                            }
-                            ShelfKind::Collection(_) => {
-                                "This collection is empty. Right-click a book on Home to add it."
-                            }
-                            _ => "No documents yet. Open some, or add a watched folder in Settings › Library.",
+                            ShelfKind::Favourites => crate::i18n::tr(
+                                "No favourites yet. Right-click a book on Home and choose Favourite.",
+                            ),
+                            ShelfKind::InProgress => crate::i18n::tr("Nothing in progress."),
+                            ShelfKind::Finished => crate::i18n::tr(
+                                "Nothing finished yet. Books count as finished at the last page, or when you mark them.",
+                            ),
+                            ShelfKind::Collection(_) => crate::i18n::tr(
+                                "This collection is empty. Right-click a book on Home to add it.",
+                            ),
+                            _ => crate::i18n::tr(
+                                "No documents yet. Open some, or add a watched folder in Settings › Library.",
+                            ),
                         }),
                 )
                 .into_any_element(),
@@ -763,7 +818,7 @@ impl Workspace {
             let (id, on, p) = (c.id, inside.contains(&c.id), path.to_path_buf());
             items.push(
                 MenuItem::new(
-                    format!("In {}", c.name),
+                    crate::i18n::trf("In {name}", &[("name", &c.name)]),
                     self.on_ws(cx, move |ws, _, cx| {
                         let (library, p) = (ws.library.clone(), p.clone());
                         cx.spawn(async move |this, cx| {
@@ -834,7 +889,9 @@ impl Workspace {
                                 .await;
                             let _ = this.update(cx, |ws, cx| {
                                 ws.toast(
-                                    "The collection keeps its documents but no longer follows its folder.",
+                                    crate::i18n::tr(
+                                        "The collection keeps its documents but no longer follows its folder.",
+                                    ),
                                     false,
                                     None,
                                     cx,
@@ -877,7 +934,9 @@ impl Workspace {
                                 );
                             }
                             ws.toast(
-                                "Collection deleted. Its documents stay in your library.",
+                                crate::i18n::tr(
+                                    "Collection deleted. Its documents stay in your library.",
+                                ),
                                 false,
                                 None,
                                 cx,
@@ -904,7 +963,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Add".into()),
+            prompt: Some(crate::i18n::tr("Add").into()),
         });
         let library = self.library.clone();
         cx.spawn(async move |this, cx| {
@@ -922,7 +981,12 @@ impl Workspace {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| dir.display().to_string());
             let _ = this.update(cx, |ws, cx| {
-                ws.toast(format!("Looking in {folder}…"), false, None, cx);
+                ws.toast(
+                    crate::i18n::trf("Looking in {folder}…", &[("folder", &folder)]),
+                    false,
+                    None,
+                    cx,
+                );
             });
             let name = folder.clone();
             let done = cx
@@ -936,7 +1000,12 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |ws, cx| {
                 let Some((id, n)) = done else {
-                    ws.toast("Kitab couldn't make that collection.", true, None, cx);
+                    ws.toast(
+                        crate::i18n::tr("Kitab couldn't make that collection."),
+                        true,
+                        None,
+                        cx,
+                    );
                     return;
                 };
                 let name = ws
@@ -947,9 +1016,15 @@ impl Workspace {
                     .map(|c| c.name.clone())
                     .unwrap_or(folder);
                 let what = match n {
-                    0 => format!("{name}: no documents Kitab reads in that folder."),
-                    1 => format!("1 document in {name}."),
-                    n => format!("{n} documents in {name}."),
+                    0 => crate::i18n::trf(
+                        "{name}: no documents Kitab reads in that folder.",
+                        &[("name", &name)],
+                    ),
+                    1 => crate::i18n::trf("1 document in {name}.", &[("name", &name)]),
+                    n => crate::i18n::trf(
+                        "{n} documents in {name}.",
+                        &[("n", &n.to_string()), ("name", &name)],
+                    ),
                 };
                 ws.toast(what, false, None, cx);
                 ws.shelves.kind = ShelfKind::Collection(id);
@@ -1051,9 +1126,9 @@ impl Workspace {
     pub(super) fn naming_view(&mut self, st: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.shelves.naming.as_ref()?;
         let title = if s.rename.is_some() {
-            "Rename collection"
+            crate::i18n::tr("Rename collection")
         } else {
-            "New collection"
+            crate::i18n::tr("New collection")
         };
         let ready = !s.field.read(cx).text().trim().is_empty();
         let panel = div()
@@ -1092,7 +1167,7 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "name-cancel", "Cancel", false)
+                        dialog_button(st, "name-cancel", crate::i18n::tr("Cancel"), false)
                             .on_click(cx.listener(|ws, _, window, cx| ws.close_naming(window, cx))),
                     )
                     .child(
@@ -1100,9 +1175,9 @@ impl Workspace {
                             st,
                             "name-go",
                             if s.rename.is_some() {
-                                "Rename"
+                                crate::i18n::tr("Rename")
                             } else {
-                                "Create"
+                                crate::i18n::tr("Create")
                             },
                             true,
                         )
@@ -1119,14 +1194,5 @@ impl Workspace {
             Self::close_naming,
             cx,
         ))
-    }
-}
-
-/// "1 thing" or "n things".
-fn count(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!("{n} {many}")
     }
 }

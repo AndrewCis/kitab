@@ -10,7 +10,7 @@ use super::Workspace;
 use super::next_book::next_in_folder;
 use crate::reader::Reader;
 use gpui::{AppContext, Context, Entity, EntityId, Window};
-use kitab_os::trash::{TRASH_NAME, move_to_trash};
+use kitab_os::trash::move_to_trash;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -57,9 +57,9 @@ impl Workspace {
         }
         let path = reader.read(cx).path.clone();
         self.toast(
-            format!(
-                "Press Del again to move {} to the {TRASH_NAME}.",
-                name(&path)
+            crate::i18n::trf(
+                "Press Del again to move {name} to the {trash}.",
+                &[("name", &name(&path)), ("trash", crate::i18n::trash_name())],
             ),
             false,
             None,
@@ -80,13 +80,18 @@ impl Workspace {
             return;
         };
         let path = reader.read(cx).path.clone();
+        let trash = crate::i18n::trash_name();
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            &format!("Move {} to the {TRASH_NAME}?", name(&path)),
-            Some(&format!(
-                "The file goes to the {TRASH_NAME}, where you can put it back from, and the next file in its folder opens."
+            &crate::i18n::trf(
+                "Move {name} to the {trash}?",
+                &[("name", &name(&path)), ("trash", trash)],
+            ),
+            Some(&crate::i18n::trf(
+                "The file goes to the {trash}, where you can put it back from, and the next file in its folder opens.",
+                &[("trash", trash)],
             )),
-            &["Move", "Cancel"],
+            &[crate::i18n::tr("Move"), crate::i18n::tr("Cancel")],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -151,13 +156,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let trash = crate::i18n::trash_name();
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
-            &format!("Move {} to the {TRASH_NAME}?", name(&path)),
-            Some(&format!(
-                "The file goes to the {TRASH_NAME}, where you can put it back from. Kitab forgets its reading place, bookmarks and notes."
+            &crate::i18n::trf(
+                "Move {name} to the {trash}?",
+                &[("name", &name(&path)), ("trash", trash)],
+            ),
+            Some(&crate::i18n::trf(
+                "The file goes to the {trash}, where you can put it back from. Kitab forgets its reading place, bookmarks and notes.",
+                &[("trash", trash)],
             )),
-            &["Move", "Cancel"],
+            &[crate::i18n::tr("Move"), crate::i18n::tr("Cancel")],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -192,19 +202,29 @@ impl Workspace {
                 })
                 .await;
             let _ = this.update(cx, |ws, cx| {
+                let trash = crate::i18n::trash_name();
                 match done {
                     Ok(()) => ws.toast(
-                        format!("Moved {} to the {TRASH_NAME}.", name(&path)),
+                        crate::i18n::trf(
+                            "Moved {name} to the {trash}.",
+                            &[("name", &name(&path)), ("trash", trash)],
+                        ),
                         false,
                         None,
                         cx,
                     ),
-                    Err(e) => ws.toast(
-                        format!("Couldn't move {} to the {TRASH_NAME}: {e}.", name(&path)),
-                        true,
-                        None,
-                        cx,
-                    ),
+                    Err(e) => {
+                        let err = e.to_string();
+                        ws.toast(
+                            crate::i18n::trf(
+                                "Couldn't move {name} to the {trash}: {error}.",
+                                &[("name", &name(&path)), ("trash", trash), ("error", &err)],
+                            ),
+                            true,
+                            None,
+                            cx,
+                        );
+                    }
                 }
                 ws.refresh_recent(cx);
             });

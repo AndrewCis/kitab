@@ -88,7 +88,7 @@ pub(super) fn editor(ws: &WeakEntity<Workspace>, st: &Style, sel: Option<Tool>) 
             .child(
                 div()
                     .text_color(st.c(|c| c.ring))
-                    .child("·  drag to reorder"),
+                    .child(crate::i18n::tr("·  drag to reorder")),
             )
     };
     let mut col = div().flex().flex_col().gap(px(10.0));
@@ -96,7 +96,7 @@ pub(super) fn editor(ws: &WeakEntity<Workspace>, st: &Style, sel: Option<Tool>) 
         col = col.child(tip(ws, st));
     }
     col = col
-        .child(label("Title bar"))
+        .child(label(crate::i18n::tr("Title bar")))
         .child(title_strip(ws, st, sel))
         .when(sel_bar == Some(Bar::Title), |d| {
             d.children(sel.map(|t| action_line(ws, st, t)))
@@ -106,7 +106,7 @@ pub(super) fn editor(ws: &WeakEntity<Workspace>, st: &Style, sel: Option<Tool>) 
                 .flex()
                 .items_center()
                 .mt(px(4.0))
-                .child(div().flex_1().child(label("Dock")))
+                .child(div().flex_1().child(label(crate::i18n::tr("Dock"))))
                 .child(align_group(ws, st)),
         )
         .child(dock_strip(ws, st, sel))
@@ -183,13 +183,17 @@ fn tip(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                 .gap(px(8.0))
                 .child(item(
                     drag_glyph,
-                    "Drag a button to move it",
-                    "Along its bar, or onto the other one. Or click it for Earlier, Later and Take away.",
+                    crate::i18n::tr("Drag a button to move it"),
+                    crate::i18n::tr(
+                        "Along its bar, or onto the other one. Or click it for Earlier, Later and Take away.",
+                    ),
                 ))
                 .child(item(
                     add_glyph,
-                    "+ adds a button at the end",
-                    "Every button Kitab has is in its list, even ones you haven't seen.",
+                    crate::i18n::tr("+ adds a button at the end"),
+                    crate::i18n::tr(
+                        "Every button Kitab has is in its list, even ones you haven't seen.",
+                    ),
                 )),
         )
         .child(
@@ -204,7 +208,7 @@ fn tip(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                 .shadow(st.elev())
                 .cursor_pointer()
                 .text_color(st.c(|c| c.text))
-                .child("Got it")
+                .child(crate::i18n::tr("Got it"))
                 .on_click(on_ws(ws, |ws, _, cx| {
                     ws.change_style(&|s: &mut Style| s.toolbar_tip_seen = true, cx)
                 })),
@@ -267,8 +271,17 @@ fn tool_item(
         .when(!selected, |d| d.hover(|d| d.bg(st.c(|c| c.hover))))
         .cursor(CursorStyle::OpenHand)
         .tip(match tool.only_in() {
-            Some(only) => format!("{}: drag to move, click for options. {only}.", tool.label()),
-            None => format!("{}: drag to move, click for options", tool.label()),
+            Some(only) => crate::i18n::trf(
+                "{label}: drag to move, click for options. {only}.",
+                &[
+                    ("label", crate::i18n::tr_any(tool.label())),
+                    ("only", crate::i18n::tr_any(only)),
+                ],
+            ),
+            None => crate::i18n::trf(
+                "{label}: drag to move, click for options",
+                &[("label", crate::i18n::tr_any(tool.label()))],
+            ),
         });
     for part in parts(tool) {
         item = item.child(match part {
@@ -351,7 +364,10 @@ fn add_button(ws: &WeakEntity<Workspace>, st: &Style, bar: Bar) -> AnyElement {
     .border_color(accent.opacity(0.7))
     .cursor_pointer()
     .hover(|d| d.bg(accent.opacity(0.12)))
-    .tip(format!("Add a button to the {}", bar.name()))
+    .tip(match bar {
+        Bar::Title => crate::i18n::tr("Add a button to the title bar"),
+        Bar::Dock => crate::i18n::tr("Add a button to the dock"),
+    })
     .child(svg().path(icon("plus")).size(px(13.0)).text_color(accent))
     .on_click(move |e: &gpui::ClickEvent, window, cx| {
         let at = e.position();
@@ -421,7 +437,7 @@ fn title_strip(ws: &WeakEntity<Workspace>, st: &Style, sel: Option<Tool>) -> Any
             .bg(st.c(|c| c.hover))
             .text_size(px(12.5))
             .text_color(st.c(|c| c.faint))
-            .child("Your book"),
+            .child(crate::i18n::tr("Your book")),
     )
     .child(div().flex_1())
     .child(buttons)
@@ -529,19 +545,23 @@ fn align_group(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
             DockAlign::Start,
             "align-left",
             if upright {
-                "Dock at the top"
+                crate::i18n::tr("Dock at the top")
             } else {
-                "Dock on the left"
+                crate::i18n::tr("Dock on the left")
             },
         ),
-        (DockAlign::Centre, "align-centre", "Dock in the middle"),
+        (
+            DockAlign::Centre,
+            "align-centre",
+            crate::i18n::tr("Dock in the middle"),
+        ),
         (
             DockAlign::End,
             "align-right",
             if upright {
-                "Dock at the bottom"
+                crate::i18n::tr("Dock at the bottom")
             } else {
-                "Dock on the right"
+                crate::i18n::tr("Dock on the right")
             },
         ),
     ] {
@@ -598,13 +618,31 @@ fn action_line(ws: &WeakEntity<Workspace>, st: &Style, tool: Tool) -> AnyElement
                     .hover(|d| d.bg(st.c(|c| c.hover)))
             })
             .when(!enabled, |d| d.text_color(st.c(|c| c.ring)))
-            .child(label)
+            .child(crate::i18n::tr_any(label.as_ref()).to_string())
     };
     let to_other = match bar {
-        Bar::Title => "Move to the dock",
-        Bar::Dock => "Move to the title bar",
+        Bar::Title => crate::i18n::tr("Move to the dock"),
+        Bar::Dock => crate::i18n::tr("Move to the title bar"),
     };
     let other = bar.other();
+    let place = match bar {
+        Bar::Title => crate::i18n::trf(
+            "{label} · {pos} of {total} in the title bar",
+            &[
+                ("label", crate::i18n::tr_any(tool.label())),
+                ("pos", &(i + 1).to_string()),
+                ("total", &n.to_string()),
+            ],
+        ),
+        Bar::Dock => crate::i18n::trf(
+            "{label} · {pos} of {total} in the dock",
+            &[
+                ("label", crate::i18n::tr_any(tool.label())),
+                ("pos", &(i + 1).to_string()),
+                ("total", &n.to_string()),
+            ],
+        ),
+    };
     div()
         .flex()
         .items_center()
@@ -620,19 +658,13 @@ fn action_line(ws: &WeakEntity<Workspace>, st: &Style, tool: Tool) -> AnyElement
                 .flex_1()
                 .flex()
                 .flex_col()
-                .child(div().text_color(text).child(format!(
-                    "{} · {} of {} in the {}",
-                    tool.label(),
-                    i + 1,
-                    n,
-                    bar.name()
-                )))
+                .child(div().text_color(text).child(place))
                 .when_some(tool.only_in(), |d, only| {
                     d.child(
                         div()
                             .text_size(px(11.5))
                             .text_color(st.c(|c| c.muted))
-                            .child(only),
+                            .child(crate::i18n::tr_any(only).to_string()),
                     )
                 }),
         )
@@ -671,7 +703,7 @@ fn action_line(ws: &WeakEntity<Workspace>, st: &Style, tool: Tool) -> AnyElement
                 .rounded(px(7.0))
                 .cursor_pointer()
                 .hover(|d| d.bg(st.c(|c| c.hover)))
-                .tip("Done")
+                .tip(crate::i18n::tr("Done"))
                 .child(
                     svg()
                         .path(icon("close"))

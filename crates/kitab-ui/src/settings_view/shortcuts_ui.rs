@@ -71,6 +71,21 @@ fn caps(keys: &str, st: &Style) -> gpui::Div {
     row
 }
 
+/// Translate a command label, falling back to its `"…"` form when
+/// `keys_edit` trimmed a trailing ellipsis off a palette entry.
+fn tr_cmd(label: &str) -> String {
+    let t = crate::i18n::tr_any(label);
+    if t != label {
+        return t.to_string();
+    }
+    let with_dots = format!("{label}…");
+    let t2 = crate::i18n::tr_any(&with_dots);
+    if t2 != with_dots {
+        return t2.trim_end_matches('…').to_string();
+    }
+    label.to_string()
+}
+
 fn ghost(id: impl Into<ElementId>, label: &str, st: &Style, click: Click) -> AnyElement {
     crate::kbd::stop(div().id(id.into()), st)
         .flex_none()
@@ -84,7 +99,7 @@ fn ghost(id: impl Into<ElementId>, label: &str, st: &Style, click: Click) -> Any
         .cursor_pointer()
         .hover(|d| d.bg(st.hover_bg()).text_color(st.c(|c| c.text)))
         .on_click(click)
-        .child(label.to_string())
+        .child(crate::i18n::tr_any(label).to_string())
         .into_any_element()
 }
 
@@ -110,7 +125,7 @@ fn button(id: &'static str, label: &str, primary: bool, st: &Style, click: Click
                 .hover(|b| b.bg(st.raised_hover()))
         })
         .on_click(click)
-        .child(label.to_string())
+        .child(crate::i18n::tr_any(label).to_string())
         .into_any_element()
 }
 
@@ -138,9 +153,11 @@ pub(super) fn editor(ws: &WeakEntity<Workspace>, v: KeysView, st: &Style) -> Any
         }
         if !q.is_empty() {
             let hay = format!(
-                "{} {} {}",
+                "{} {} {} {} {}",
                 c.label,
+                tr_cmd(c.label),
                 c.group,
+                crate::i18n::tr_any(c.group),
                 keys.iter()
                     .map(|k| keys_edit::pretty(&k.keys))
                     .collect::<Vec<_>>()
@@ -174,7 +191,7 @@ pub(super) fn editor(ws: &WeakEntity<Workspace>, v: KeysView, st: &Style) -> Any
                     div()
                         .text_size(px(12.0))
                         .text_color(st.c(|c| c.faint))
-                        .child("No key"),
+                        .child(crate::i18n::tr("No key")),
                 )
             }
         }
@@ -221,7 +238,7 @@ pub(super) fn editor(ws: &WeakEntity<Workspace>, v: KeysView, st: &Style) -> Any
                             .truncate()
                             .text_size(st.px(|m| m.ui_text))
                             .text_color(st.c(|c| c.text))
-                            .child(crate::i18n::tr_any(c.label).to_string()),
+                            .child(tr_cmd(c.label)),
                     )
                     .when(!c.where_short().is_empty(), |d| {
                         d.child(
@@ -229,7 +246,7 @@ pub(super) fn editor(ws: &WeakEntity<Workspace>, v: KeysView, st: &Style) -> Any
                                 .flex_none()
                                 .text_size(px(11.5))
                                 .text_color(st.c(|c| c.faint))
-                                .child(c.where_short()),
+                                .child(crate::i18n::tr_any(c.where_short()).to_string()),
                         )
                     })
                     .when(is_changed, |d| {
@@ -252,9 +269,9 @@ pub(super) fn editor(ws: &WeakEntity<Workspace>, v: KeysView, st: &Style) -> Any
                 .text_size(px(12.5))
                 .text_color(st.c(|c| c.faint))
                 .child(if v.ed.changed_only && q.is_empty() {
-                    "You haven't changed any keys."
+                    crate::i18n::tr("You haven't changed any keys.")
                 } else {
-                    "No command matches."
+                    crate::i18n::tr("No command matches.")
                 }),
         );
     }
@@ -262,7 +279,7 @@ pub(super) fn editor(ws: &WeakEntity<Workspace>, v: KeysView, st: &Style) -> Any
     let filter = super::segmented(
         vec![
             (
-                SharedString::from("All"),
+                SharedString::from(crate::i18n::tr("All")),
                 !v.ed.changed_only,
                 Box::new({
                     let ws = ws.clone();
@@ -272,7 +289,10 @@ pub(super) fn editor(ws: &WeakEntity<Workspace>, v: KeysView, st: &Style) -> Any
                 }),
             ),
             (
-                SharedString::from(format!("Changed · {n_changed}")),
+                SharedString::from(crate::i18n::trf(
+                    "Changed · {n}",
+                    &[("n", &n_changed.to_string())],
+                )),
                 v.ed.changed_only,
                 Box::new({
                     let ws = ws.clone();
@@ -370,11 +390,11 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
         .border_l_1()
         .border_color(st.c(|c| c.line))
         .bg(st.c(|c| c.panel));
-    let label = |text: &str| {
+    let label = |text: &'static str| {
         div()
             .text_size(px(12.0))
             .text_color(st.c(|c| c.muted))
-            .child(text.to_string())
+            .child(crate::i18n::tr(text))
     };
     let footer = div()
         .flex()
@@ -382,7 +402,7 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
         .gap(px(6.0))
         .text_size(px(12.0))
         .text_color(st.c(|c| c.faint))
-        .child("Saved to keymap.json and applied at once.")
+        .child(crate::i18n::tr("Saved to keymap.json and applied at once."))
         .child(
             div()
                 .id("keys-edit-file")
@@ -390,7 +410,7 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
                 .cursor_pointer()
                 .hover(|d| d.underline())
                 .on_click(on(ws, |ws, cx| ws.edit_keymap(cx)))
-                .child("Edit keymap.json for key sequences"),
+                .child(crate::i18n::tr("Edit keymap.json for key sequences")),
         );
     if let Err(e) = v.user {
         return panel
@@ -398,8 +418,9 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
                 div()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.bad))
-                    .child(format!(
-                        "keymap.json has a mistake ({e}). Fix it, or delete the file, to change keys here."
+                    .child(crate::i18n::trf(
+                        "keymap.json has a mistake ({error}). Fix it, or delete the file, to change keys here.",
+                        &[("error", e)],
                     )),
             )
             .child(div().flex_1())
@@ -412,7 +433,9 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
                 div()
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.faint))
-                    .child("Pick a command on the left to change its keys."),
+                    .child(crate::i18n::tr(
+                        "Pick a command on the left to change its keys.",
+                    )),
             )
             .child(div().flex_1())
             .child(footer)
@@ -423,9 +446,9 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
     let defaults = keys_edit::keys_of(&DEFAULTS, action);
     let changed = keys_edit::is_changed(&DEFAULTS, now, action);
     let where_long = match cmd.where_short() {
-        "Reading" => "Works while reading a document.",
-        "Find field" => "Works in the find field.",
-        _ => "Works everywhere in Kitab.",
+        "Reading" => crate::i18n::tr("Works while reading a document."),
+        "Find field" => crate::i18n::tr("Works in the find field."),
+        _ => crate::i18n::tr("Works everywhere in Kitab."),
     };
 
     let mut key_rows = div().flex().flex_col().gap(px(6.0));
@@ -458,7 +481,7 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
             div()
                 .text_size(px(12.5))
                 .text_color(st.c(|c| c.faint))
-                .child("No key yet."),
+                .child(crate::i18n::tr("No key yet.")),
         );
     }
     let rec = v.ed.rec.as_ref().filter(|r| r.action == action);
@@ -477,13 +500,13 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
                     .border_color(st.c(|c| c.accent))
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.text))
-                    .child("Press the new keys")
+                    .child(crate::i18n::tr("Press the new keys"))
                     .child(div().flex_1())
                     .child(
                         div()
                             .text_size(px(11.5))
                             .text_color(st.c(|c| c.faint))
-                            .child("Esc cancels"),
+                            .child(crate::i18n::tr("Esc cancels")),
                     ),
             )
         }
@@ -495,14 +518,27 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
             let names: Vec<String> = clash
                 .iter()
                 .map(|b| {
-                    let name = keys_edit::command(&b.action).map_or("another command", |c| c.label);
+                    let name = keys_edit::command(&b.action).map_or_else(
+                        || crate::i18n::tr("another command").to_string(),
+                        |c| tr_cmd(c.label),
+                    );
                     match keys_edit::context_name(b.context.as_deref()) {
-                        "Reading" => format!("{name}, while reading"),
-                        "Find field" => format!("{name}, in the find field"),
-                        _ => name.to_string(),
+                        "Reading" => crate::i18n::trf("{name}, while reading", &[("name", &name)]),
+                        "Find field" => {
+                            crate::i18n::trf("{name}, in the find field", &[("name", &name)])
+                        }
+                        _ => name,
                     }
                 })
                 .collect();
+            let joined = match names.as_slice() {
+                [only] => only.clone(),
+                [rest @ .., last] => crate::i18n::trf(
+                    "{list} and {last}",
+                    &[("list", &rest.join(crate::i18n::tr(", "))), ("last", last)],
+                ),
+                [] => String::new(),
+            };
             key_rows = key_rows
                 .child(
                     div()
@@ -530,10 +566,9 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
                             div()
                                 .text_size(px(12.5))
                                 .text_color(st.c(|c| c.text))
-                                .child(format!(
-                                    "{} is {}. Swap moves it here; that command keeps its other keys.",
-                                    keys_edit::pretty(new),
-                                    names.join(" and ")
+                                .child(crate::i18n::trf(
+                                    "{key} is {names}. Swap moves it here; that command keeps its other keys.",
+                                    &[("key", &keys_edit::pretty(new)), ("names", &joined)],
                                 )),
                         )
                         .child(
@@ -549,9 +584,9 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
             key_rows = key_rows.child(div().pt(px(2.0)).child(button(
                 "keys-add",
                 if keys.is_empty() {
-                    "Add a key"
+                    crate::i18n::tr("Add a key")
                 } else {
-                    "Add another key"
+                    crate::i18n::tr("Add another key")
                 },
                 false,
                 st,
@@ -566,7 +601,7 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
             div()
                 .text_size(px(12.5))
                 .text_color(st.c(|c| c.faint))
-                .child("No key"),
+                .child(crate::i18n::tr("No key")),
         );
     }
     for d in &defaults {
@@ -576,7 +611,7 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
     if changed {
         default_row = default_row.child(ghost(
             "keys-reset",
-            "Reset",
+            crate::i18n::tr("Reset"),
             st,
             on(ws, move |ws, cx| ws.keys_reset(action, cx)),
         ));
@@ -599,7 +634,7 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
                         .text_size(px(16.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(st.c(|c| c.text))
-                        .child(crate::i18n::tr_any(cmd.label).to_string()),
+                        .child(tr_cmd(cmd.label)),
                 )
                 .child(
                     div()
@@ -614,7 +649,7 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .child(label("Keys"))
+                .child(label(crate::i18n::tr("Keys")))
                 .child(key_rows),
         )
         .child(
@@ -622,7 +657,7 @@ fn side(ws: &WeakEntity<Workspace>, v: &KeysView, now: &[Bound], st: &Style) -> 
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(label("Default"))
+                .child(label(crate::i18n::tr("Default")))
                 .child(default_row),
         )
         .child(div().flex_1())

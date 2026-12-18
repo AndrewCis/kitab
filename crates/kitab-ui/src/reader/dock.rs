@@ -385,10 +385,14 @@ impl Reader {
                     .child(
                         dock_button("dock-save-marks", "save", false, st)
                             .relative()
-                            .tip(format!(
-                                "Save {n} mark{} into the PDF  Ctrl+S",
-                                if n == 1 { "" } else { "s" }
-                            ))
+                            .tip(if n == 1 {
+                                crate::i18n::tr("Save 1 mark into the PDF  Ctrl+S").to_string()
+                            } else {
+                                crate::i18n::trf(
+                                    "Save {n} marks into the PDF  Ctrl+S",
+                                    &[("n", &n.to_string())],
+                                )
+                            })
                             .when(saving, |b| b.opacity(0.5))
                             .on_click(cx.listener(|r, _, _, cx| r.save_marks(cx)))
                             .child(
@@ -412,17 +416,24 @@ impl Reader {
                     // Or let them go: asks first, the file stays as it is.
                     .child(
                         dock_button("dock-discard", "close", false, st)
-                            .tip("Discard unsaved changes")
+                            .tip(crate::i18n::tr("Discard unsaved changes"))
                             .when(saving, |b| b.opacity(0.5))
                             .on_click(cx.listener(move |_, _, window, cx| {
+                                let title = if n == 1 {
+                                    crate::i18n::tr("Discard 1 unsaved change?").to_string()
+                                } else {
+                                    crate::i18n::trf(
+                                        "Discard {n} unsaved changes?",
+                                        &[("n", &n.to_string())],
+                                    )
+                                };
                                 let answer = window.prompt(
                                     gpui::PromptLevel::Warning,
-                                    &format!(
-                                        "Discard {n} unsaved change{}?",
-                                        if n == 1 { "" } else { "s" }
-                                    ),
-                                    Some("Marks, deletions and form values not saved yet go. The file stays as it is."),
-                                    &["Discard", "Keep"],
+                                    &title,
+                                    Some(crate::i18n::tr(
+                                        "Marks, deletions and form values not saved yet go. The file stays as it is.",
+                                    )),
+                                    &[crate::i18n::tr("Discard"), crate::i18n::tr("Keep")],
                                     cx,
                                 );
                                 cx.spawn(async move |this, cx| {
@@ -438,7 +449,7 @@ impl Reader {
             if self.is_markdown() {
                 g = g.child(
                     dock_button("dock-md-type", "typography", false, st)
-                        .tip("Typography: font and size")
+                        .tip(crate::i18n::tr("Typography: font and size"))
                         .on_click(cx.listener(|_, e: &gpui::ClickEvent, _, cx| {
                             cx.emit(ReaderEvent::TypeMenu(e.position()))
                         })),
@@ -449,7 +460,7 @@ impl Reader {
         // Tuck the dock into a handle at its edge: always its last button.
         dock = dock.child(
             dock_button("dock-hide", toward_edge(at), false, st)
-                .tip("Hide the dock  Ctrl+.")
+                .tip(crate::i18n::tr("Hide the dock  Ctrl+."))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ReaderEvent::ToggleDock))),
         );
 
@@ -704,13 +715,17 @@ fn dock_handle(
         .hover(|d| d.border_color(st.c(|c| c.ring)))
         .relative()
         .cursor_pointer()
-        .tip(if pending > 0 {
-            gpui::SharedString::from(format!(
-                "Show the dock  Ctrl+.  ·  {pending} unsaved change{}",
-                if pending == 1 { "" } else { "s" }
+        .tip(if pending == 1 {
+            gpui::SharedString::from(crate::i18n::tr(
+                "Show the dock  Ctrl+.  ·  1 unsaved change",
+            ))
+        } else if pending > 1 {
+            gpui::SharedString::from(crate::i18n::trf(
+                "Show the dock  Ctrl+.  ·  {n} unsaved changes",
+                &[("n", &pending.to_string())],
             ))
         } else {
-            gpui::SharedString::from("Show the dock  Ctrl+.")
+            gpui::SharedString::from(crate::i18n::tr("Show the dock  Ctrl+."))
         })
         .on_click(show)
         .when(pending > 0, |d| {

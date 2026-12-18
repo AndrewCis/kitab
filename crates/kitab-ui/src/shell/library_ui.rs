@@ -52,9 +52,15 @@ impl LibraryState {
 pub fn duration_words(secs: i64) -> String {
     let mins = secs / 60;
     match mins {
-        0 => "under a minute".into(),
-        m if m < 60 => format!("{m} min"),
-        m => format!("{} h {:02} min", m / 60, m % 60),
+        0 => crate::i18n::tr("under a minute").into(),
+        m if m < 60 => crate::i18n::trf("{m} min", &[("m", &m.to_string())]),
+        m => crate::i18n::trf(
+            "{h} h {m} min",
+            &[
+                ("h", &(m / 60).to_string()),
+                ("m", &format!("{:02}", m % 60)),
+            ],
+        ),
     }
 }
 
@@ -237,21 +243,24 @@ impl Workspace {
                     div()
                         .text_size(st.px(|m| m.ui_text))
                         .text_color(st.c(|c| c.faint))
-                        .child("Searching…"),
+                        .child(crate::i18n::tr("Searching…")),
                 )
             }
             Some(hits) if hits.is_empty() => {
+                let n = indexed.to_string();
                 col = col.child(
                     div()
                         .text_size(st.px(|m| m.ui_text))
                         .text_color(st.c(|c| c.faint))
                         .child(if st.private {
-                            format!(
-                                "Nothing found in {indexed} documents. Private reading is on, so documents you open now aren't added."
+                            crate::i18n::trf(
+                                "Nothing found in {count} documents. Private reading is on, so documents you open now aren't added.",
+                                &[("count", &n)],
                             )
                         } else {
-                            format!(
-                                "Nothing found in {indexed} documents. Kitab searches the documents you've opened, a few seconds after each opens."
+                            crate::i18n::trf(
+                                "Nothing found in {count} documents. Kitab searches the documents you've opened, a few seconds after each opens.",
+                                &[("count", &n)],
                             )
                         }),
                 )
@@ -262,9 +271,9 @@ impl Workspace {
                         .text_size(px(12.0))
                         .text_color(st.c(|c| c.faint))
                         .child(if hits.len() == 1 {
-                            "1 page".to_string()
+                            crate::i18n::tr("1 page").to_string()
                         } else {
-                            format!("{} pages", hits.len())
+                            crate::i18n::trf("{count} pages", &[("count", &hits.len().to_string())])
                         }),
                 );
                 for (i, hit) in hits.into_iter().enumerate() {
@@ -332,7 +341,10 @@ impl Workspace {
                             .flex_none()
                             .text_size(px(11.5))
                             .text_color(st.c(|c| c.faint))
-                            .child(format!("page {}", page + 1))
+                            .child(crate::i18n::trf(
+                                "page {page}",
+                                &[("page", &(page + 1).to_string())],
+                            ))
                     })),
             )
             .child(line)
@@ -376,9 +388,9 @@ impl Workspace {
         };
         let days = |n: u32| {
             if n == 1 {
-                "1 day".to_string()
+                crate::i18n::tr("1 day").to_string()
             } else {
-                format!("{n} days")
+                crate::i18n::trf("{n} days", &[("n", &n.to_string())])
             }
         };
         let most = s.recent_days.iter().copied().max().unwrap_or(0).max(60);
@@ -412,21 +424,33 @@ impl Workspace {
                 .rounded(px(12.0))
                 .bg(st.c(|c| c.raised))
                 .shadow(st.elev())
-                .child(tile("clock", "Today", duration_words(s.today_seconds)))
+                .child(tile(
+                    "clock",
+                    crate::i18n::tr("Today"),
+                    duration_words(s.today_seconds),
+                ))
                 .child(tile(
                     "calendar",
-                    "This week",
+                    crate::i18n::tr("This week"),
                     duration_words(s.week_seconds),
                 ))
-                .child(tile("flame", "Streak", days(s.streak_days)))
-                .child(tile("trophy", "Longest", days(s.longest_streak)))
+                .child(tile(
+                    "flame",
+                    crate::i18n::tr("Streak"),
+                    days(s.streak_days),
+                ))
+                .child(tile(
+                    "trophy",
+                    crate::i18n::tr("Longest"),
+                    days(s.longest_streak),
+                ))
                 .child(div().flex_1())
                 .child(
                     div().flex().flex_col().gap(px(6.0)).child(bars).child(
                         div()
                             .text_size(px(11.0))
                             .text_color(st.c(|c| c.faint))
-                            .child("Last 4 weeks"),
+                            .child(crate::i18n::tr("Last 4 weeks")),
                     ),
                 )
                 .into_any_element(),

@@ -79,9 +79,9 @@ impl Reader {
     }
 
     /// Put `text` on the clipboard and say so.
-    fn copied(&self, text: String, what: &str, cx: &mut Context<Self>) {
+    fn copied(&self, text: String, note: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        cx.emit(ReaderEvent::Note(format!("Copied {what}.")));
+        cx.emit(ReaderEvent::Note(note));
     }
 
     /// JSON laid out with two spaces, or on one line. One undo takes it back.
@@ -109,10 +109,12 @@ impl Reader {
         };
         match code_tools::json_path_at(edit.buf.text(), edit.buf.head) {
             Some(path) => {
-                let what = path.clone();
-                self.copied(path, &what, cx);
+                let note = crate::i18n::trf("Copied {what}.", &[("what", &path)]);
+                self.copied(path, note, cx);
             }
-            None => cx.emit(ReaderEvent::Note("Put the caret on a value first.".into())),
+            None => cx.emit(ReaderEvent::Note(
+                crate::i18n::tr("Put the caret on a value first.").into(),
+            )),
         }
     }
 
@@ -136,7 +138,11 @@ impl Reader {
             return;
         };
         let table = code_tools::table_markdown(edit.buf.text(), sep);
-        self.copied(table, "as a Markdown table", cx);
+        self.copied(
+            table,
+            crate::i18n::tr("Copied as a Markdown table.").into(),
+            cx,
+        );
     }
 
     /// A log keeps (or stops keeping) its newest line in view.
@@ -174,9 +180,9 @@ impl Reader {
             }
             None => cx.emit(ReaderEvent::Note(
                 if warnings {
-                    "No errors or warnings in this log."
+                    crate::i18n::tr("No errors or warnings in this log.")
                 } else {
-                    "No errors in this log."
+                    crate::i18n::tr("No errors in this log.")
                 }
                 .into(),
             )),
@@ -212,7 +218,11 @@ impl Reader {
             return;
         };
         let keys = code_tools::env_keys(edit.buf.text());
-        self.copied(keys, "the keys without their values", cx);
+        self.copied(
+            keys,
+            crate::i18n::tr("Copied the keys without their values.").into(),
+            cx,
+        );
     }
 
     /// What a subtitle file says, without numbers or timings, copied.
@@ -221,7 +231,11 @@ impl Reader {
             return;
         };
         let text = code_tools::subtitle_text(edit.buf.text());
-        self.copied(text, "the text without timings", cx);
+        self.copied(
+            text,
+            crate::i18n::tr("Copied the text without timings.").into(),
+            cx,
+        );
     }
 
     /// The file as it is on disk now (nothing unsaved here: the menu greys
@@ -239,8 +253,9 @@ impl Reader {
                 edit.reload(String::from_utf8_lossy(&bytes).into_owned());
                 cx.notify();
             }
-            Err(e) => cx.emit(ReaderEvent::Message(format!(
-                "Couldn\u{2019}t read it: {e}"
+            Err(e) => cx.emit(ReaderEvent::Message(crate::i18n::trf(
+                "Couldn't read it: {error}",
+                &[("error", &e.to_string())],
             ))),
         }
     }

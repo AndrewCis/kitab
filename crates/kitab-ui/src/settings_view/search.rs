@@ -350,7 +350,14 @@ pub(super) fn matches(query: &str) -> Vec<(Section, &'static str)> {
         // Interface size is hidden where it doesn't work, so it isn't found.
         .filter(|(_, title, _)| crate::settings::UI_SCALE_WORKS || *title != "Interface size")
         .filter(|(s, title, extra)| {
-            let hay = format!("{} {} {}", title, extra, s.label()).to_lowercase();
+            let hay = format!(
+                "{} {} {} {}",
+                title,
+                crate::i18n::tr_any(title),
+                extra,
+                s.label()
+            )
+            .to_lowercase();
             words.iter().all(|w| hay.contains(w.as_str()))
         })
         .map(|(s, t, _)| (*s, *t))
@@ -365,9 +372,9 @@ pub(super) fn results(ws: &WeakEntity<Workspace>, query: &str, st: &Style) -> An
             .pt(px(24.0))
             .text_size(px(13.0))
             .text_color(st.c(|c| c.muted))
-            .child(format!(
-                "No setting matches \u{201c}{}\u{201d}.",
-                query.trim()
+            .child(crate::i18n::trf(
+                "No setting matches \u{201c}{query}\u{201d}.",
+                &[("query", query.trim())],
             ))
             .into_any_element();
     }
@@ -400,7 +407,7 @@ pub(super) fn results(ws: &WeakEntity<Workspace>, query: &str, st: &Style) -> An
                         .min_w_0()
                         .text_size(px(13.5))
                         .text_color(st.c(|c| c.text))
-                        .child(title),
+                        .child(crate::i18n::tr_any(title).to_string()),
                 )
                 .child(
                     div()

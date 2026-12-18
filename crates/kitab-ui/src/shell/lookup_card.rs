@@ -204,7 +204,7 @@ impl Workspace {
                 .rounded(px(7.0))
                 .cursor_pointer()
                 .hover(|d| d.bg(st.hover_bg()))
-                .tip(format!("Back to “{list}”"))
+                .tip(crate::i18n::trf("Back to “{list}”", &[("list", list)]))
                 .on_click(cx.listener(|ws, _, window, cx| ws.lookup_back(window, cx)))
                 .child(
                     svg()
@@ -238,8 +238,8 @@ impl Workspace {
                             .text_size(px(11.5))
                             .text_color(st.c(|c| c.faint))
                             .child(match site {
-                                Site::Wiktionary => "Wiktionary",
-                                _ => "Wikipedia",
+                                Site::Wiktionary => crate::i18n::tr("Wiktionary"),
+                                _ => crate::i18n::tr("Wikipedia"),
                             }),
                     )
                     .child({
@@ -264,7 +264,7 @@ impl Workspace {
                     .rounded(px(7.0))
                     .cursor_pointer()
                     .hover(|d| d.bg(st.hover_bg()))
-                    .tip("Close  Esc")
+                    .tip(crate::i18n::tr("Close  Esc"))
                     .on_click(cx.listener(|ws, _, window, cx| ws.close_lookup(window, cx)))
                     .child(
                         svg()
@@ -288,7 +288,7 @@ impl Workspace {
                 div()
                     .flex()
                     .child(
-                        card_button("lookup-retry", "Try again", "refresh", st)
+                        card_button("lookup-retry", crate::i18n::tr("Try again"), "refresh", st)
                             .on_click(cx.listener(|ws, _, window, cx| ws.retry_lookup(window, cx))),
                     )
                     .into_any_element(),
@@ -330,9 +330,14 @@ impl Workspace {
                     .child(site.credit()),
             )
             .child(
-                card_button("lookup-browser", "Open in browser", "external", st)
-                    .tip("Enter")
-                    .on_click(cx.listener(|ws, _, window, cx| ws.lookup_in_browser(window, cx))),
+                card_button(
+                    "lookup-browser",
+                    crate::i18n::tr("Open in browser"),
+                    "external",
+                    st,
+                )
+                .tip("Enter")
+                .on_click(cx.listener(|ws, _, window, cx| ws.lookup_in_browser(window, cx))),
             );
         let panel = div()
             .id("lookup-card")
@@ -468,7 +473,7 @@ pub(crate) fn card_button(
                 .size(px(13.0))
                 .text_color(st.c(|c| c.muted)),
         )
-        .child(label)
+        .child(crate::i18n::tr_any(label))
 }
 
 /// While the answer is on its way: grey bars in the shape of the text to
@@ -621,7 +626,7 @@ fn entry_body(e: &Entry, site: Site, st: &Style, cx: &mut Context<Workspace>) ->
                             .rounded(px(6.0))
                             .cursor_pointer()
                             .hover(|d| d.bg(st.hover_bg()))
-                            .tip(format!("Look up “{title}”"))
+                            .tip(crate::i18n::trf("Look up “{title}”", &[("title", &title)]))
                             .on_click(cx.listener(move |ws, _, window, cx| {
                                 ws.open_meaning(title.clone(), window, cx)
                             }))

@@ -206,9 +206,18 @@ fn series_at(
         ((at as f32 + done_in_it.min(0.995)) / total as f32).clamp(0.0, 1.0)
     };
     let line = if finished {
-        format!("Finished · {total} chapters")
+        crate::i18n::trf(
+            "Finished · {total} chapters",
+            &[("total", &total.to_string())],
+        )
     } else {
-        format!("Chapter {} of {total}", at + 1)
+        crate::i18n::trf(
+            "Chapter {chapter} of {total}",
+            &[
+                ("chapter", &(at + 1).to_string()),
+                ("total", &total.to_string()),
+            ],
+        )
     };
     let format = target
         .extension()

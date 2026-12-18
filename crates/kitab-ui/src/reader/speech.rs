@@ -79,7 +79,7 @@ pub(crate) fn preview(s: &crate::settings::ReadAloud) {
     PREVIEW.store(serial, Ordering::SeqCst);
     OWNER.store(serial, Ordering::SeqCst);
     speaker().speak(
-        "This is how Kitab reads your documents aloud.".into(),
+        crate::i18n::tr("This is how Kitab reads your documents aloud.").into(),
         s.voice(),
         s.params(),
         Box::new(|_| {}),
@@ -405,7 +405,8 @@ impl Reader {
         if self.speech.empty_pages >= EMPTY_PAGES_MAX {
             self.end_reading(cx);
             cx.emit(ReaderEvent::Message(
-                "Read aloud stopped: these pages have no text (they are images).".into(),
+                crate::i18n::tr("Read aloud stopped: these pages have no text (they are images).")
+                    .into(),
             ));
             return;
         }
@@ -473,8 +474,9 @@ impl Reader {
             }
             Event::Failed(why) => {
                 self.end_reading(cx);
-                cx.emit(ReaderEvent::Message(format!(
-                    "Read aloud couldn't start: {why}"
+                cx.emit(ReaderEvent::Message(crate::i18n::trf(
+                    "Read aloud couldn't start: {error}",
+                    &[("error", &why)],
                 )));
             }
         }

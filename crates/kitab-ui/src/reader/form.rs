@@ -200,7 +200,13 @@ impl Reader {
                         r.form.edits.remove(i);
                         r.work_serial += 1;
                     }
-                    r.markup.note = Some(format!("Couldn't fill in the field: {e}").into());
+                    r.markup.note = Some(
+                        crate::i18n::trf(
+                            "Couldn't fill in the field: {error}",
+                            &[("error", &e.to_string())],
+                        )
+                        .into(),
+                    );
                     cx.notify();
                 }
             });
@@ -541,7 +547,7 @@ impl Reader {
                         .py(px(5.0))
                         .text_size(px(12.0))
                         .text_color(st.c(|c| c.muted))
-                        .child("This list has no choices"),
+                        .child(crate::i18n::tr("This list has no choices")),
                 )
             })
             .children(rows)

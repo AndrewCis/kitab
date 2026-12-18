@@ -18,7 +18,7 @@ use gpui::{
     MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder, px, svg,
 };
-use kitab_os::trash::{TRASH_NAME, move_to_trash};
+use kitab_os::trash::move_to_trash;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -172,47 +172,57 @@ impl Workspace {
     fn pick_remove(&mut self, bin: bool, window: &mut Window, cx: &mut Context<Self>) {
         let n = self.home_pick.set.len();
         let what = if n == 1 {
-            "1 book".to_string()
+            crate::i18n::tr("1 book").to_string()
         } else {
-            format!("{n} books")
+            crate::i18n::trf("{n} books", &[("n", &n.to_string())])
         };
         let series = self
             .home_pick
             .set
             .iter()
             .any(|p| self.series_card(p).is_some());
+        let trash = crate::i18n::trash_name();
         let (title, detail, yes) = if bin {
             (
-                format!("Move {what} to the {TRASH_NAME}?"),
-                format!(
-                    "The files go to the {TRASH_NAME}, where you can put them back from. Kitab forgets their reading places, bookmarks and notes.{}",
-                    if series {
-                        " A series' card moves every chapter of it Kitab knows."
-                    } else {
-                        ""
-                    }
+                crate::i18n::trf(
+                    "Move {what} to the {trash}?",
+                    &[("what", &what), ("trash", trash)],
                 ),
-                "Move",
+                if series {
+                    crate::i18n::trf(
+                        "The files go to the {trash}, where you can put them back from. Kitab forgets their reading places, bookmarks and notes. A series' card moves every chapter of it Kitab knows.",
+                        &[("trash", trash)],
+                    )
+                } else {
+                    crate::i18n::trf(
+                        "The files go to the {trash}, where you can put them back from. Kitab forgets their reading places, bookmarks and notes.",
+                        &[("trash", trash)],
+                    )
+                },
+                crate::i18n::tr("Move"),
             )
         } else {
             (
-                format!("Remove {what} from Home?"),
-                format!(
-                    "Kitab forgets their reading places, and the bookmarks and notes it kept for them. The files themselves aren't touched.{}",
-                    if series {
-                        " A series' card removes every chapter of it Kitab knows."
-                    } else {
-                        ""
-                    }
-                ),
-                "Remove",
+                crate::i18n::trf("Remove {what} from Home?", &[("what", &what)]),
+                if series {
+                    crate::i18n::tr(
+                        "Kitab forgets their reading places, and the bookmarks and notes it kept for them. The files themselves aren't touched. A series' card removes every chapter of it Kitab knows.",
+                    )
+                    .to_string()
+                } else {
+                    crate::i18n::tr(
+                        "Kitab forgets their reading places, and the bookmarks and notes it kept for them. The files themselves aren't touched.",
+                    )
+                    .to_string()
+                },
+                crate::i18n::tr("Remove"),
             )
         };
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
             &title,
             Some(&detail),
-            &[yes, "Cancel"],
+            &[yes, crate::i18n::tr("Cancel")],
             cx,
         );
         let (books, roots) = self.picked_books();
@@ -256,21 +266,28 @@ impl Workspace {
                 let done = total - failed;
                 let files = |k: usize| {
                     if k == 1 {
-                        "1 file".to_string()
+                        crate::i18n::tr("1 file").to_string()
                     } else {
-                        format!("{k} files")
+                        crate::i18n::trf("{n} files", &[("n", &k.to_string())])
                     }
                 };
+                let trash = crate::i18n::trash_name();
                 let msg = match (bin, failed) {
-                    (false, _) => format!(
-                        "Removed {} from Home. The files themselves are untouched.",
-                        files(done)
+                    (false, _) => crate::i18n::trf(
+                        "Removed {files} from Home. The files themselves are untouched.",
+                        &[("files", &files(done))],
                     ),
-                    (true, 0) => format!("Moved {} to the {TRASH_NAME}.", files(done)),
-                    (true, f) => format!(
-                        "Moved {} to the {TRASH_NAME}; {} couldn't be moved.",
-                        files(done),
-                        files(f)
+                    (true, 0) => crate::i18n::trf(
+                        "Moved {files} to the {trash}.",
+                        &[("files", &files(done)), ("trash", trash)],
+                    ),
+                    (true, f) => crate::i18n::trf(
+                        "Moved {done} to the {trash}; {failed} couldn't be moved.",
+                        &[
+                            ("done", &files(done)),
+                            ("trash", trash),
+                            ("failed", &files(f)),
+                        ],
                     ),
                 };
                 ws.toast(msg, bin && failed > 0, None, cx);
@@ -337,12 +354,12 @@ impl Workspace {
                     .text_size(st.px(|m| m.ui_text))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
-                    .child(format!("{n} selected")),
+                    .child(crate::i18n::trf("{n} selected", &[("n", &n.to_string())])),
             )
             .when(!all, |d| {
                 d.child(
-                    tool("pick-all", "Select all", "select-all")
-                        .tip("Select every card on this shelf")
+                    tool("pick-all", crate::i18n::tr("Select all"), "select-all")
+                        .tip(crate::i18n::tr("Select every card on this shelf"))
                         .on_click(cx.listener(|ws, _, _, cx| ws.pick_all(cx))),
                 )
             })
@@ -354,31 +371,33 @@ impl Workspace {
                     .bg(st.c(|c| c.line)),
             )
             .child(
-                tool("pick-fav", "Favourite", "bookmark")
+                tool("pick-fav", crate::i18n::tr("Favourite"), "bookmark")
                     .on_click(cx.listener(|ws, _, _, cx| ws.pick_act(Act::Favourite(true), cx))),
             )
             .child(
-                tool("pick-done", "Mark finished", "check")
+                tool("pick-done", crate::i18n::tr("Mark finished"), "check")
                     .on_click(cx.listener(|ws, _, _, cx| ws.pick_act(Act::Finished, cx))),
             )
             .when(!collections.is_empty(), |d| {
-                d.child(tool("pick-coll", "Add to…", "plus").on_click(cx.listener(
-                    move |ws, e: &ClickEvent, window, cx| {
-                        let items = collections
-                            .iter()
-                            .map(|(id, name)| {
-                                let id = *id;
-                                MenuItem::new(
-                                    format!("In {name}"),
-                                    ws.on_ws(cx, move |ws, _, cx| {
-                                        ws.pick_act(Act::Collection(id), cx)
-                                    }),
-                                )
-                            })
-                            .collect();
-                        ws.open_menu(e.position(), false, 220.0, items, window, cx);
-                    },
-                )))
+                d.child(
+                    tool("pick-coll", crate::i18n::tr("Add to…"), "plus").on_click(cx.listener(
+                        move |ws, e: &ClickEvent, window, cx| {
+                            let items = collections
+                                .iter()
+                                .map(|(id, name)| {
+                                    let id = *id;
+                                    MenuItem::new(
+                                        crate::i18n::trf("In {name}", &[("name", name)]),
+                                        ws.on_ws(cx, move |ws, _, cx| {
+                                            ws.pick_act(Act::Collection(id), cx)
+                                        }),
+                                    )
+                                })
+                                .collect();
+                            ws.open_menu(e.position(), false, 220.0, items, window, cx);
+                        },
+                    )),
+                )
             })
             .child(
                 div()
@@ -388,12 +407,15 @@ impl Workspace {
                     .bg(st.c(|c| c.line)),
             )
             .child(
-                tool("pick-forget", "Remove from Home", "minus")
+                tool("pick-forget", crate::i18n::tr("Remove from Home"), "minus")
                     .on_click(cx.listener(|ws, _, window, cx| ws.pick_remove(false, window, cx))),
             )
             .child(
-                tool("pick-bin", "Delete", "trash")
-                    .tip(format!("Move to the {TRASH_NAME}"))
+                tool("pick-bin", crate::i18n::tr("Delete"), "trash")
+                    .tip(crate::i18n::trf(
+                        "Move to the {trash}",
+                        &[("trash", crate::i18n::trash_name())],
+                    ))
                     .on_click(cx.listener(|ws, _, window, cx| ws.pick_remove(true, window, cx))),
             )
             .child(
@@ -406,7 +428,7 @@ impl Workspace {
                     .rounded(st.px(|m| m.control_radius))
                     .cursor_pointer()
                     .hover(|b| b.bg(st.hover_bg()))
-                    .tip("Clear selection  Esc")
+                    .tip(crate::i18n::tr("Clear selection  Esc"))
                     .on_click(cx.listener(|ws, _, _, cx| ws.pick_none(cx)))
                     .child(
                         svg()

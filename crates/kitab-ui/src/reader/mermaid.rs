@@ -193,7 +193,7 @@ pub(crate) fn capped_scale(lw: f32, lh: f32, want: f32, max_side: f32, max_area:
 /// The diagram laid out as SVG.
 fn layout(src: &str, theme: &mermaid_svg::Theme) -> Result<String, String> {
     if src.len() > MAX_SOURCE {
-        return Err("this diagram is too long to draw".into());
+        return Err(crate::i18n::tr("this diagram is too long to draw").into());
     }
     mermaid_svg::render_with(src, theme).map_err(|e| format!("{e}"))
 }
@@ -256,8 +256,8 @@ fn raster(
         (lw * s).ceil().max(1.0) as u32,
         (lh * s).ceil().max(1.0) as u32,
     );
-    let mut pixmap =
-        resvg::tiny_skia::Pixmap::new(w, h).ok_or("the diagram has no size".to_string())?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)
+        .ok_or_else(|| crate::i18n::tr("the diagram has no size").to_string())?;
     if let Some(bg) = bg {
         pixmap.fill(bg);
     }
@@ -322,7 +322,8 @@ pub(crate) fn png(
             [c.red(), c.green(), c.blue(), c.alpha()]
         })
         .collect();
-    let image = image::RgbaImage::from_raw(w, h, straight).ok_or("the picture has no size")?;
+    let image = image::RgbaImage::from_raw(w, h, straight)
+        .ok_or_else(|| crate::i18n::tr("the picture has no size"))?;
     let mut out = Vec::new();
     image
         .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)

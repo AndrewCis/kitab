@@ -540,9 +540,12 @@ impl Workspace {
                     let card = self.continue_card(i, item, st, cx);
                     row = row.child(self.card_enter(card, "continue-in", i, st));
                 }
-                col = col.child(section_title("Continue reading", st)).child(row);
+                col = col
+                    .child(section_title(crate::i18n::tr("Continue reading"), st))
+                    .child(row);
             }
-            col.child(section_title("Recent", st)).into_any_element()
+            col.child(section_title(crate::i18n::tr("Recent"), st))
+                .into_any_element()
         } else {
             col.child(self.shelf_heading(st)).into_any_element()
         }

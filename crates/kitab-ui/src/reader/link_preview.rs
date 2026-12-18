@@ -154,7 +154,7 @@ impl Reader {
             .unwrap_or_default();
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
         let label = if words.is_empty() {
-            format!("Link to page {}", page + 1)
+            crate::i18n::trf("Link to page {page}", &[("page", &(page + 1).to_string())])
         } else if words.chars().count() > 60 {
             format!("{}…", words.chars().take(59).collect::<String>())
         } else {
@@ -453,7 +453,7 @@ impl Reader {
                     .py(px(10.0))
                     .text_size(px(13.0))
                     .text_color(st.c(|c| c.muted))
-                    .child("Couldn't draw that part of the page.")
+                    .child(crate::i18n::tr("Couldn't draw that part of the page."))
                     .into_any_element(),
                 CARD_W,
             ),
@@ -509,7 +509,10 @@ impl Reader {
                         div()
                             .text_size(px(11.5))
                             .text_color(st.c(|c| c.faint))
-                            .child(format!("Page {}", p.page + 1)),
+                            .child(crate::i18n::trf(
+                                "Page {n}",
+                                &[("n", &(p.page + 1).to_string())],
+                            )),
                     )
                     .child(
                         div()
@@ -532,7 +535,7 @@ impl Reader {
                     .rounded(px(7.0))
                     .cursor_pointer()
                     .hover(|d| d.bg(st.hover_bg()))
-                    .tip("Close  Esc")
+                    .tip(crate::i18n::tr("Close  Esc"))
                     .on_click(cx.listener(|r, _, _, cx| {
                         r.close_link_preview(cx);
                     }))
@@ -558,19 +561,22 @@ impl Reader {
                     .truncate()
                     .text_size(px(11.0))
                     .text_color(st.c(|c| c.faint))
-                    .child("In this document"),
+                    .child(crate::i18n::tr("In this document")),
             )
             // Copy: a reference's own text when the card shows one, else
             // where the link goes ("Title, p. 42").
             .child({
                 let (copy, tip) = match &p.text {
-                    Some(text) => (text.trim().to_string(), "Copy the reference"),
+                    Some(text) => (
+                        text.trim().to_string(),
+                        crate::i18n::tr("Copy the reference"),
+                    ),
                     None => {
                         let title = self.doc_title().unwrap_or_else(|| self.title().to_string());
                         let page = self.page_label(p.page as usize, st);
                         (
                             crate::cite::source_line(&title, Some((&page, &page))),
-                            "Copy where it goes (title and page)",
+                            crate::i18n::tr("Copy where it goes (title and page)"),
                         )
                     }
                 };
@@ -609,12 +615,9 @@ impl Reader {
                     .hover(|d| d.bg(st.raised_hover()))
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.text))
-                    .tip(
-                        crate::shortcuts::for_os("Enter · Back or Alt+Left comes back")
-                            .into_owned(),
-                    )
+                    .tip(crate::i18n::tr("Enter · Back or Alt+Left comes back"))
                     .on_click(cx.listener(|r, _, _, cx| r.go_to_preview(cx)))
-                    .child("Go there")
+                    .child(crate::i18n::tr("Go there"))
                     .child(
                         svg()
                             .path(icon("arrow-right"))
@@ -710,7 +713,10 @@ impl Reader {
                                 .size(px(14.0))
                                 .text_color(st.c(|c| c.accent)),
                         )
-                        .child(format!("Back to page {}", page + 1)),
+                        .child(crate::i18n::trf(
+                            "Back to page {page}",
+                            &[("page", &(page + 1).to_string())],
+                        )),
                     ElementId::NamedInteger("back-hint".into(), b.serial),
                     st.animations,
                     motion::From::Above(6.0),

@@ -34,11 +34,7 @@ impl SavePageDialog {
     }
 }
 
-const KINDS: [(PageExport, &str, &str, &str); 3] = [
-    (PageExport::Pdf, "PDF", "file", "Text stays text"),
-    (PageExport::Image, "Image", "image", "PNG picture"),
-    (PageExport::Text, "Text", "text", "Plain .txt"),
-];
+const KINDS: [PageExport; 3] = [PageExport::Pdf, PageExport::Image, PageExport::Text];
 
 impl Workspace {
     pub(super) fn open_save_page(
@@ -104,13 +100,13 @@ impl Workspace {
                 d.page.pop();
             }
             "left" | "right" => {
-                let at = KINDS.iter().position(|(kd, ..)| *kd == d.kind).unwrap_or(0);
+                let at = KINDS.iter().position(|kd| *kd == d.kind).unwrap_or(0);
                 let step = if k.key == "left" { KINDS.len() - 1 } else { 1 };
                 let mut next = (at + step) % KINDS.len();
-                if KINDS[next].0 == PageExport::Pdf && !d.reader.read(cx).is_pdf() {
+                if KINDS[next] == PageExport::Pdf && !d.reader.read(cx).is_pdf() {
                     next = (next + step) % KINDS.len();
                 }
-                d.kind = KINDS[next].0;
+                d.kind = KINDS[next];
             }
             _ => {
                 if let Some(ch) = k.key_char.as_ref() {
@@ -153,7 +149,7 @@ impl Workspace {
             let ws = this.clone();
             let _ = reader.update(cx, |r, cx| {
                 r.save_page(page, kind, dpi as f32, out, cx, move |result, cx| {
-                    let _ = ws.update(cx, |ws, cx| ws.report(result, "Saved", cx));
+                    let _ = ws.update(cx, |ws, cx| ws.report(result, crate::i18n::tr("Saved"), cx));
                 })
             });
         })
@@ -176,19 +172,27 @@ impl Workspace {
         let focused = self.tools.dialog_focus.is_focused(window);
         let bad = page.is_none();
         let note = match (page, kind, size) {
-            (None, ..) => format!("Type a page from 1 to {count}."),
+            (None, ..) => crate::i18n::trf(
+                "Type a page from 1 to {count}.",
+                &[("count", &count.to_string())],
+            ),
             (Some(_), PageExport::Image, Some(s)) => {
                 let k = dpi as f32 / 72.0;
-                format!(
-                    "{} × {} pixels",
-                    (s.w * k).round() as u32,
-                    (s.h * k).round() as u32
+                crate::i18n::trf(
+                    "{w} × {h} pixels",
+                    &[
+                        ("w", &((s.w * k).round() as u32).to_string()),
+                        ("h", &((s.h * k).round() as u32).to_string()),
+                    ],
                 )
             }
             (Some(_), PageExport::Pdf, _) => {
-                "A one-page PDF. Text stays selectable and links keep working.".into()
+                crate::i18n::tr("A one-page PDF. Text stays selectable and links keep working.")
+                    .into()
             }
-            (Some(_), PageExport::Text, _) => "The page's text in reading order.".into(),
+            (Some(_), PageExport::Text, _) => {
+                crate::i18n::tr("The page's text in reading order.").into()
+            }
             _ => String::new(),
         };
 
@@ -235,7 +239,20 @@ impl Workspace {
         };
 
         let mut cards = div().flex_1().flex().gap(px(8.0));
-        for (ix, (k, name, glyph, sub)) in KINDS.into_iter().enumerate() {
+        for (ix, k) in KINDS.into_iter().enumerate() {
+            let (name, glyph, sub) = match k {
+                PageExport::Pdf => ("PDF", "file", crate::i18n::tr("Text stays text")),
+                PageExport::Image => (
+                    crate::i18n::tr("Image"),
+                    "image",
+                    crate::i18n::tr("PNG picture"),
+                ),
+                PageExport::Text => (
+                    crate::i18n::tr("Text"),
+                    "text",
+                    crate::i18n::tr("Plain .txt"),
+                ),
+            };
             let on = k == kind;
             let disabled = k == PageExport::Pdf && !is_pdf;
             cards = cards.child(
@@ -326,7 +343,7 @@ impl Workspace {
             div()
                 .flex()
                 .items_center()
-                .child(label("Resolution"))
+                .child(label(crate::i18n::tr("Resolution")))
                 .child(group)
         });
 
@@ -349,27 +366,30 @@ impl Workspace {
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(st.c(|c| c.text))
-                    .child("Save page"),
+                    .child(crate::i18n::tr("Save page")),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .child(label("Page"))
+                    .child(label(crate::i18n::tr("Page")))
                     .child(field)
                     .child(
                         div()
                             .ml(px(8.0))
                             .text_size(px(12.5))
                             .text_color(st.c(|c| c.faint))
-                            .child(format!("of {count}")),
+                            .child(crate::i18n::trf(
+                                "of {count}",
+                                &[("count", &count.to_string())],
+                            )),
                     ),
             )
             .child(
                 div()
                     .flex()
                     .items_start()
-                    .child(div().pt(px(10.0)).child(label("Format")))
+                    .child(div().pt(px(10.0)).child(label(crate::i18n::tr("Format"))))
                     .child(cards),
             )
             .children(resolution)
@@ -389,12 +409,13 @@ impl Workspace {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        dialog_button(st, "save-page-cancel", "Cancel", false).on_click(
-                            cx.listener(|ws, _, window, cx| ws.close_save_page(window, cx)),
-                        ),
+                        dialog_button(st, "save-page-cancel", crate::i18n::tr("Cancel"), false)
+                            .on_click(
+                                cx.listener(|ws, _, window, cx| ws.close_save_page(window, cx)),
+                            ),
                     )
                     .child(
-                        dialog_button(st, "save-page-ok", "Save…", true)
+                        dialog_button(st, "save-page-ok", crate::i18n::tr("Save…"), true)
                             .when(bad, |b| b.opacity(0.45))
                             .on_click(
                                 cx.listener(|ws, _, window, cx| ws.confirm_save_page(window, cx)),

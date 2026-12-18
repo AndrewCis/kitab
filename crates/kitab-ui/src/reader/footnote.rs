@@ -109,7 +109,7 @@ impl Reader {
                         div()
                             .text_size(px(11.5))
                             .text_color(st.c(|c| c.faint))
-                            .child("Note"),
+                            .child(crate::i18n::tr("Note")),
                     )
                     .child(
                         div()
@@ -130,7 +130,7 @@ impl Reader {
                     .rounded(px(7.0))
                     .cursor_pointer()
                     .hover(|d| d.bg(st.hover_bg()))
-                    .tip("Close  Esc")
+                    .tip(crate::i18n::tr("Close  Esc"))
                     .on_click(cx.listener(|r, _, _, cx| {
                         r.close_note(cx);
                     }))
@@ -166,7 +166,7 @@ impl Reader {
                     .truncate()
                     .text_size(px(11.0))
                     .text_color(st.c(|c| c.faint))
-                    .child("In this document"),
+                    .child(crate::i18n::tr("In this document")),
             )
             .child(
                 crate::kbd::stop_solid(div().id("footnote-go"), st)
@@ -184,9 +184,9 @@ impl Reader {
                     .hover(|d| d.bg(st.raised_hover()))
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.text))
-                    .tip("Enter · Alt+Left comes back")
+                    .tip(crate::i18n::tr("Enter · Alt+Left comes back"))
                     .on_click(cx.listener(|r, _, _, cx| r.go_to_note(cx)))
-                    .child("Go to note")
+                    .child(crate::i18n::tr("Go to note"))
                     .child(
                         gpui::svg()
                             .path(crate::icons::icon("arrow-right"))

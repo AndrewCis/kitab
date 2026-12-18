@@ -884,9 +884,15 @@ impl Reader {
         if self.has_unsaved_edits() {
             let answer = window.prompt(
                 gpui::PromptLevel::Warning,
-                "Save your changes?",
-                Some("Your edits to this file are not saved yet."),
-                &["Save", "Don't save", "Keep editing"],
+                crate::i18n::tr("Save your changes?"),
+                Some(crate::i18n::tr(
+                    "Your edits to this file are not saved yet.",
+                )),
+                &[
+                    crate::i18n::tr("Save"),
+                    crate::i18n::tr("Don't save"),
+                    crate::i18n::tr("Keep editing"),
+                ],
                 cx,
             );
             cx.spawn_in(window, async move |this, cx| {
@@ -959,9 +965,9 @@ impl Reader {
                             if let Some(e) = md.edit.as_mut() {
                                 e.buf.dirty = false;
                             }
-                            "Saved".to_string()
+                            crate::i18n::tr("Saved").to_string()
                         }
-                        Err(e) => format!("Couldn't save: {e}"),
+                        Err(e) => crate::i18n::trf("Couldn't save: {error}", &[("error", &e)]),
                     };
                     if let Some(e) = md.edit.as_mut() {
                         e.saved_note = Some(note.into());
@@ -1718,7 +1724,11 @@ impl Reader {
                             .rounded(px(3.0))
                             .cursor_pointer()
                             .hover(|d| d.bg(st.c(|c| c.hover)))
-                            .tip(if folded { "Expand" } else { "Collapse" })
+                            .tip(if folded {
+                                crate::i18n::tr("Expand")
+                            } else {
+                                crate::i18n::tr("Collapse")
+                            })
                             .child(
                                 svg()
                                     .path(icon(if folded {
@@ -1905,7 +1915,9 @@ impl Reader {
         let count = edit.row_count();
         let json_error = edit.json_error();
         let kind_label = match code {
-            Some(lang) => super::kinds::file_kind(&self.path).map_or(lang.label(), |k| k.label),
+            Some(lang) => crate::i18n::tr_any(
+                super::kinds::file_kind(&self.path).map_or(lang.label(), |k| k.label),
+            ),
             None => "",
         };
         let this = cx.entity();
@@ -1966,10 +1978,12 @@ impl Reader {
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.muted))
                     .child(match (code, dirty) {
-                        (Some(_), true) => format!("{kind_label} · unsaved"),
+                        (Some(_), true) => {
+                            crate::i18n::trf("{kind} · unsaved", &[("kind", kind_label)])
+                        }
                         (Some(_), false) => kind_label.to_string(),
-                        (None, true) => "Editing · unsaved".to_string(),
-                        (None, false) => "Editing".to_string(),
+                        (None, true) => crate::i18n::tr("Editing · unsaved").to_string(),
+                        (None, false) => crate::i18n::tr("Editing").to_string(),
                     }),
             )
             // JSON that won't parse: where, so it can be put right (saving
@@ -1979,8 +1993,15 @@ impl Reader {
                     .id("editor-json-error")
                     .text_size(px(12.5))
                     .text_color(st.c(|c| c.bad))
-                    .tip("Kitab still saves it as written")
-                    .child(format!("Not valid JSON at Ln {l}, Col {c}: {why}"))
+                    .tip(crate::i18n::tr("Kitab still saves it as written"))
+                    .child(crate::i18n::trf(
+                        "Not valid JSON at Ln {line}, Col {col}: {why}",
+                        &[
+                            ("line", &l.to_string()),
+                            ("col", &c.to_string()),
+                            ("why", why),
+                        ],
+                    ))
             }))
             .children(note.map(|n| {
                 div()
@@ -2001,11 +2022,14 @@ impl Reader {
                 div()
                     .text_size(px(12.0))
                     .text_color(st.c(|c| c.faint))
-                    .child(format!("Ln {line}, Col {col}")),
+                    .child(crate::i18n::trf(
+                        "Ln {line}, Col {col}",
+                        &[("line", &line.to_string()), ("col", &col.to_string())],
+                    )),
             )
             .child(
-                button("md-save", "Save", false)
-                    .tip("Save  Ctrl+S")
+                button("md-save", crate::i18n::tr("Save"), false)
+                    .tip(crate::i18n::tr("Save  Ctrl+S"))
                     .on_click(cx.listener(|r, _, _, cx| r.save_markdown(cx))),
             )
             // Markdown goes back to its preview; a text file opened as a book
@@ -2014,10 +2038,14 @@ impl Reader {
                 t.child(
                     button(
                         "md-done",
-                        if from_book { "Back to book" } else { "Done" },
+                        if from_book {
+                            crate::i18n::tr("Back to book")
+                        } else {
+                            crate::i18n::tr("Done")
+                        },
                         true,
                     )
-                    .tip("Back to reading  Ctrl+E")
+                    .tip(crate::i18n::tr("Back to reading  Ctrl+E"))
                     .on_click(cx.listener(|r, _, window, cx| r.done_editing(window, cx))),
                 )
             });
@@ -2325,7 +2353,9 @@ impl Reader {
                     .cursor(gpui::CursorStyle::ResizeColumn)
                     .when(held, |d| d.bg(accent.opacity(0.6)))
                     .when(!held, |d| d.hover(|h| h.bg(accent.opacity(0.35))))
-                    .tip("Drag to resize. Double-click to split evenly")
+                    .tip(crate::i18n::tr(
+                        "Drag to resize. Double-click to split evenly",
+                    ))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|r, e: &MouseDownEvent, _, cx| {
