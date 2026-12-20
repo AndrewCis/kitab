@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.50.2] - 2026-12-20
+
+Simplified Chinese for the whole interface, Clear reading history that stays cleared, and a maximized window that keeps its size after the screen locks.
+
+Closes GitHub #93 and #94.
+
 ### Added
 - **Kitab speaks Simplified Chinese throughout** (GitHub #91): Settings, Home, the library, menus, toolbars, dialogs and the reader, all 1,702 texts. Thanks to @Ghost1827. Every other language can now translate the whole interface too.
 
