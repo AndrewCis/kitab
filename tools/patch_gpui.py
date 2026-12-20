@@ -680,6 +680,7 @@ struct WindowInvalidatorInner {"""),
     x11_maximize_patch()
     animation_step_patch()
     list_heights_patch()
+    display_gone_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
     mupdf_sys_arm64()
@@ -714,6 +715,30 @@ def list_heights_patch() -> None:
             .collect()
     }
 """),
+    ])
+
+
+def display_gone_patch() -> None:
+    """Windows: a maximized window stays maximized when its monitor goes away
+    and comes back (GitHub #93).
+
+    Locking the screen can power a second monitor off, which Windows reports
+    as disconnected. GPUI then brought its window back with SW_SHOWNORMAL,
+    which also un-maximizes it: a window maximized on that monitor came back
+    as a small one every time. SW_RESTORE brings back a minimized window as
+    it was (maximized included), and one that isn't minimized is left as is."""
+    edit("src/platform/windows/events.rs", [
+        ("""        unsafe {
+            let _ = ShowWindow(handle, SW_SHOWNORMAL);
+        };
+        let new_monitor = unsafe { MonitorFromWindow(handle, MONITOR_DEFAULTTONULL) };""",
+         """        // Kitab patch (GitHub #93): SW_SHOWNORMAL un-maximized the window.
+        unsafe {
+            if IsIconic(handle).as_bool() {
+                let _ = ShowWindow(handle, SW_RESTORE);
+            }
+        };
+        let new_monitor = unsafe { MonitorFromWindow(handle, MONITOR_DEFAULTTONULL) };"""),
     ])
 
 
