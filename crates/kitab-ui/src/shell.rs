@@ -269,6 +269,11 @@ pub struct Workspace {
     /// Restored tabs are still being opened one by one: the session isn't
     /// saved until they all are.
     restore_staging: bool,
+    /// The files of the tabs being restored from the last session: opening
+    /// them doesn't move them up Recent until the user turns to one, so
+    /// Clear reading history stays cleared (GitHub #94). A file Kitab was
+    /// started with isn't among them.
+    quiet_opens: Vec<PathBuf>,
     /// Contents entries the reader folded or unfolded, per document.
     toc_toggled: HashMap<PathBuf, HashSet<Vec<u16>>>,
     /// A setting picked from search: scrolled to and glowing.
@@ -451,6 +456,7 @@ impl Workspace {
             born: std::time::Instant::now(),
             restoring: false,
             restore_staging: false,
+            quiet_opens: Vec::new(),
             toc_toggled: HashMap::new(),
             settings_found: None,
             modal_exit: None,
@@ -762,6 +768,11 @@ impl Workspace {
                     plan.push(t.path);
                 }
             }
+            let quiet: Vec<PathBuf> = plan
+                .iter()
+                .filter(|p| !extra.contains(p))
+                .cloned()
+                .collect();
             // A file Kitab was started with shows; it goes after the old tabs.
             for f in extra {
                 match plan.iter().position(|p| *p == f) {
@@ -777,6 +788,7 @@ impl Workspace {
                 .update(cx, |_, window, cx| {
                     this.update(cx, |ws, cx| {
                         ws.restoring = false;
+                        ws.quiet_opens = quiet;
                         if let Some(p) = plan.get(first) {
                             if ws.tabs.is_empty() {
                                 ws.open_tab(p.clone(), window, cx);
@@ -816,6 +828,7 @@ impl Workspace {
                         }
                     }
                     ws.restore_staging = false;
+                    ws.quiet_opens.clear();
                     ws.save_session(cx);
                 })
             });
@@ -953,7 +966,15 @@ impl Workspace {
             }
             return;
         }
-        let reader = open_reader(path, self.engine.clone(), self.library.clone(), window, cx);
+        let counts = !self.quiet_opens.contains(&path);
+        let reader = open_reader(
+            path,
+            self.engine.clone(),
+            self.library.clone(),
+            counts,
+            window,
+            cx,
+        );
         self.subs.push(cx.subscribe_in(
             &reader,
             window,
@@ -1090,6 +1111,10 @@ impl Workspace {
                 self.tools.split = self.active_reader().cloned();
             }
             self.active = Some(ix);
+            // Turned to by the user, not shown by the restore.
+            if !self.restore_staging {
+                t.update(cx, |r, _| r.count_open());
+            }
             self.watch_active(cx);
             self.save_session(cx);
             let title = t.read(cx).title();

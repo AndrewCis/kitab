@@ -951,16 +951,29 @@ impl Library for StoreLibrary {
         });
     }
 
-    fn opened(&self, path: &Path, info: &DocInfo) -> Option<ReadingState> {
+    fn opened(&self, path: &Path, info: &DocInfo, mark: bool) -> Option<ReadingState> {
         let (path, meta) = (path.to_path_buf(), DocMeta::from(info));
         self.call(move |s| {
             let store = s.store.as_mut()?;
             let identity = kitab_store::identify(&path).ok()?;
             let id = store.upsert_document(&identity, &path, &meta).ok()?;
-            let _ = store.mark_opened(id);
+            if mark {
+                let _ = store.mark_opened(id);
+            }
             store.reading_state(id).ok().flatten()
         })
         .flatten()
+    }
+
+    fn mark_opened(&self, path: &Path) {
+        let path = path.to_path_buf();
+        self.post(move |s| {
+            if let Some(store) = s.store.as_mut()
+                && let Some(id) = Self::doc_id(store, &path)
+            {
+                let _ = store.mark_opened(id);
+            }
+        });
     }
 
     fn save_state(&self, path: &Path, state: ReadingState) {
@@ -1650,7 +1663,7 @@ mod tests {
             active: true,
             pinned: true,
         }]);
-        assert!(lib.opened(&path, &info).is_none());
+        assert!(lib.opened(&path, &info, true).is_none());
         lib.save_session(vec![SessionTab {
             path: path.clone(),
             active: true,
@@ -1680,9 +1693,38 @@ mod tests {
                 pinned: true,
             }]
         );
-        assert_eq!(lib.opened(&path, &info), Some(state));
+        assert_eq!(lib.opened(&path, &info, true), Some(state));
         assert_eq!(lib.recent(10).len(), 1);
         engine.close(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// GitHub #94: a tab restored after Clear reading history reads its
+    /// file without putting it back on Recent; turning to it does.
+    #[test]
+    fn a_restored_tab_stays_off_recent_until_turned_to() {
+        let dir = std::env::temp_dir().join(format!("kitab-adapters-94-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let path = fixture();
+        let engine = MupdfEngine::new();
+        let (h, info) = engine.open(&path, None).expect("fixture opens");
+        let lib = StoreLibrary::start(Some(dir.join("library.sqlite3")));
+
+        let _ = lib.opened(&path, &info, true);
+        assert_eq!(lib.recent(10).len(), 1);
+        assert!(lib.clear_history());
+        assert!(lib.recent(10).is_empty());
+
+        // Kitab starts again and the tab comes back: still cleared.
+        let _ = lib.opened(&path, &info, false);
+        assert!(lib.recent(10).is_empty());
+        // The user turns to the tab.
+        lib.mark_opened(&path);
+        assert_eq!(lib.recent(10).len(), 1);
+
+        engine.close(h);
+        drop(lib);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1723,7 +1765,7 @@ mod tests {
         let engine = MupdfEngine::new();
         // One of them is already in the library, with its own title.
         let (h, info) = engine.open(&books.join("a.pdf"), None).unwrap();
-        let _ = lib.opened(&books.join("a.pdf"), &info);
+        let _ = lib.opened(&books.join("a.pdf"), &info, true);
         engine.close(h);
 
         let id = lib.create_collection("books").unwrap();

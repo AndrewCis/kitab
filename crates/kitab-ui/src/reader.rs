@@ -283,6 +283,11 @@ pub struct Reader {
     save_scheduled: bool,
     /// The tab has closed: its document is handed back and never reopened.
     pub(crate) closing: bool,
+    /// This tab has put its file at the top of Recent. A tab restored from
+    /// the last session hasn't until the user turns to it, and a reload
+    /// from disk never does again, so Clear reading history stays cleared
+    /// (GitHub #94).
+    counted: bool,
     /// The page colour the cached pages were drawn in.
     drawn_look: tint::Look,
     /// Deep zoom's sharp tiles over pages too large to draw whole.
@@ -662,6 +667,7 @@ impl Reader {
         path: PathBuf,
         engine: Arc<dyn DocEngine>,
         library: Arc<dyn Library>,
+        counts: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -695,6 +701,7 @@ impl Reader {
             last_page: 0,
             save_scheduled: false,
             closing: false,
+            counted: !counts,
             drawn_look: tint::Look::default(),
             tiles: Default::default(),
             spread: Spread::Single,
@@ -801,6 +808,15 @@ impl Reader {
         this.load_file_size(cx);
         this.open(None, cx);
         this
+    }
+
+    /// The user turned to this tab: a tab restored from the last session
+    /// counts as opened now (it moves to the top of Recent).
+    pub(crate) fn count_open(&mut self) {
+        if !self.counted {
+            self.counted = true;
+            self.library.mark_opened(&self.path);
+        }
     }
 
     /// The file name without its extension (the tab icon shows the type):
@@ -986,6 +1002,7 @@ impl Reader {
         }
         let engine = self.engine.clone();
         let library = self.library.clone();
+        let mark = !self.counted;
         let style = Self::book_style(cx);
         self.opened_style = style;
         let path = self.path.clone();
@@ -1000,7 +1017,7 @@ impl Reader {
                     let saved = result
                         .as_ref()
                         .ok()
-                        .and_then(|(_, info)| library.opened(&path, info));
+                        .and_then(|(_, info)| library.opened(&path, info, mark));
                     // GitHub #88: a file of a kind Kitab doesn't know
                     // (`.prefs`, `.prod`, no extension) that is text inside
                     // opens in the editor.
@@ -1016,6 +1033,7 @@ impl Reader {
                 }
                 this.restore = saved;
                 if result.is_ok() {
+                    this.counted |= mark;
                     // Kept in memory only, for tools that reopen the file
                     // (extract, merge); never saved or logged (AGENTS.md rule 13).
                     this.unlock = tried;
@@ -1207,6 +1225,7 @@ impl Reader {
     /// Read and parse a Markdown (or AsciiDoc) file off the UI thread.
     fn open_markdown(&mut self, cx: &mut Context<Self>) {
         let (library, path) = (self.library.clone(), self.path.clone());
+        let mark = !self.counted;
         let syntax = kitab_md::Syntax::from_path(&path);
         cx.spawn(async move |this, cx| {
             let loaded = cx
@@ -1243,13 +1262,14 @@ impl Reader {
                         right_to_left: false,
                         page_labels: None,
                     };
-                    let saved = library.opened(&path, &info);
+                    let saved = library.opened(&path, &info, mark);
                     Ok((doc, info, saved, text.into_owned(), mtime))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| match loaded {
                 Ok((doc, info, saved, source, mtime)) => {
                     this.restore = saved;
+                    this.counted |= mark;
                     let dir = this
                         .path
                         .parent()
@@ -4952,15 +4972,18 @@ fn parse_page(text: &str, count: usize) -> Option<usize> {
     (n >= 1 && count > 0).then(|| (n - 1).min(count - 1))
 }
 
-/// Create a reader for `path` in its own entity.
+/// Create a reader for `path` in its own entity. `counts`: opening it puts
+/// the file at the top of Recent (not for a tab restored from the last
+/// session, which counts once the user turns to it).
 pub fn open_reader(
     path: PathBuf,
     engine: Arc<dyn DocEngine>,
     library: Arc<dyn Library>,
+    counts: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Reader> {
-    cx.new(|cx| Reader::new(path, engine, library, window, cx))
+    cx.new(|cx| Reader::new(path, engine, library, counts, window, cx))
 }
 
 /// A code token's colour with the current code palette (Settings previews).
