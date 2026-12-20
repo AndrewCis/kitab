@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Kitab speaks Simplified Chinese throughout** (GitHub #91): Settings, Home, the library, menus, toolbars, dialogs and the reader, all 1,702 texts. Thanks to @Ghost1827. Every other language can now translate the whole interface too.
+
+### Fixed
+- **Clear reading history stays cleared** (GitHub #94): books still open in tabs came back to Recent the next time Kitab started. A tab brought back from the last session now joins Recent only once you turn to it.
+- **A window maximized on a second monitor stays maximized after the screen locks** (GitHub #93): when the monitor slept and woke, Kitab came back as a small window.
+
 ## [1.50.1] - 2026-12-17
 
 Smoother scrolling, a scroll bar that keeps its size in Markdown and on Home, double-click and drag to select word by word, and a Microsoft Store package for Windows on Arm.
