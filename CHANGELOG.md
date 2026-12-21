@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Copy text without timings keeps the dialogue from labeled WebVTT cues** (GitHub #159). Kitab now leaves out cue identifiers such as `scene-A` and keeps lines labeled `NOTEBOOK`.
+
 ## [1.50.2] - 2026-12-20
 
 Simplified Chinese for the whole interface, Clear reading history that stays cleared, and a maximized window that keeps its size after the screen locks.
