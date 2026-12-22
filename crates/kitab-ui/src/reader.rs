@@ -1433,9 +1433,10 @@ impl Reader {
     }
 
     /// Clear reading history ran: the place shown now isn't saved again
-    /// until it's read on from.
+    /// until it's read on from. A restored tab not looked at yet has only
+    /// the place it is waiting to go to.
     pub(crate) fn history_cleared(&mut self) {
-        self.cleared_at = self.reading_state();
+        self.cleared_at = self.reading_state().or(self.restore);
     }
 
     /// [`Self::reading_state`], unless it is the place history forgot.
@@ -5075,9 +5076,6 @@ fn parse_page(text: &str, count: usize) -> Option<usize> {
     (n >= 1 && count > 0).then(|| (n - 1).min(count - 1))
 }
 
-/// Create a reader for `path` in its own entity. `counts`: opening it puts
-/// the file at the top of Recent (not for a tab restored from the last
-/// session, which counts once the user turns to it).
 /// The same page at the same spot and size: nothing was read since. A
 /// point's slack for a window resized around it.
 fn same_place(a: &ReadingState, b: &ReadingState) -> bool {
@@ -5090,6 +5088,9 @@ fn same_place(a: &ReadingState, b: &ReadingState) -> bool {
         && a.spread == b.spread
 }
 
+/// Create a reader for `path` in its own entity. `counts`: opening it puts
+/// the file at the top of Recent (not for a tab restored from the last
+/// session, which counts once the user turns to it).
 pub fn open_reader(
     path: PathBuf,
     engine: Arc<dyn DocEngine>,
