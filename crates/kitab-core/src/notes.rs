@@ -27,6 +27,11 @@ pub fn is_note_mark(text: &str) -> bool {
     if t.is_empty() || t.chars().count() > 4 {
         return false;
     }
+    // A year ("2024" on a contents page, or in a citation) is a link to
+    // follow, not a note.
+    if t.len() == 4 && t.parse().is_ok_and(|y: u16| (1500..=2099).contains(&y)) {
+        return false;
+    }
     let all = |f: fn(char) -> bool| t.chars().all(f);
     all(|c| c.is_ascii_digit())
         || all(|c| matches!(c, '*' | '†' | '‡' | '§' | '¶'))
@@ -177,10 +182,18 @@ mod tests {
 
     #[test]
     fn note_marks() {
-        for yes in ["1", "12", "[3]", "(4)", "*", "†", "iv", "a", "²"] {
+        for yes in ["1", "12", "1024", "[3]", "(4)", "*", "†", "iv", "a", "²"] {
             assert!(is_note_mark(yes), "{yes}");
         }
-        for no in ["", "Chapter 2", "see here", "12345", "page"] {
+        for no in [
+            "",
+            "Chapter 2",
+            "see here",
+            "12345",
+            "page",
+            "2024",
+            "[1999]",
+        ] {
             assert!(!is_note_mark(no), "{no}");
         }
     }
