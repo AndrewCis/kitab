@@ -86,8 +86,10 @@ pub(crate) fn arrange_in(doc: &mut mupdf::pdf::PdfDocument, order: &[u32]) -> Re
     if order.iter().any(|p| *p >= total || !seen.insert(*p)) {
         return Err("a page the document doesn't have, or one chosen twice".into());
     }
+    let labels = crate::page_labels::ranges(doc);
     let mut kept: Vec<u32> = order.to_vec();
     kept.sort_unstable();
+    let unchanged = kept == order && kept.len() == total as usize;
     // A moved page hangs under another part of the page tree, so it takes
     // along what it had from its old parents.
     if kept != order {
@@ -110,13 +112,16 @@ pub(crate) fn arrange_in(doc: &mut mupdf::pdf::PdfDocument, order: &[u32]) -> Re
             kept.insert(i, p);
         }
     }
-    Ok(())
+    if unchanged {
+        return Ok(());
+    }
+    crate::page_labels::rewrite(doc, labels, order, total).map_err(|e| e.to_string())
 }
 
 /// Drop every page but `kept` (0-based, ascending), and with them the form
 /// fields shown only on the dropped ones: their names and values would stay
 /// in the file otherwise. Fields shown nowhere at all are left alone.
-pub(crate) fn keep_pages(doc: &mut mupdf::pdf::PdfDocument, kept: &[u32]) -> Result<(), String> {
+fn keep_pages(doc: &mut mupdf::pdf::PdfDocument, kept: &[u32]) -> Result<(), String> {
     let err = |e: mupdf::Error| e.to_string();
     let form = doc
         .trailer()
@@ -429,6 +434,45 @@ mod tests {
                 assert_eq!(after[at], before[from as usize], "page {from} at {at}");
             }
         }
+        let _ = std::fs::remove_file(out);
+    }
+
+    /// GitHub #193: a drawing set's moved sheet keeps "D-103", and so does
+    /// every other page, in the saved file.
+    #[test]
+    fn moved_and_kept_pages_keep_their_labels() {
+        let src = temp("labels.pdf");
+        let doc = open_pdf(&fixture("01-text-outline.pdf"), None).expect("opens");
+        let total = doc.page_count().expect("count") as u32;
+        let tree = "<</Nums[0<</S/r>>2<</S/D/P(D-)/St 101>>6<</S/D/P<FEFF00C9007400610067006500200416>>>]>>";
+        doc.catalog()
+            .expect("root")
+            .dict_put("PageLabels", doc.new_object_from_str(tree).expect("tree"))
+            .expect("put");
+        save_pdf(&doc, &src).expect("saves");
+        let labels = |p: &Path| {
+            let d = open_pdf(p, None).expect("opens");
+            let n = d.page_count().expect("count") as u32;
+            crate::page_labels::page_labels(&d, n).expect("labels")
+        };
+        let before = labels(&src);
+        assert_eq!(before[4], "D-103");
+        assert_eq!(before[6], "Étage Ж1");
+        let out = temp("labels-out.pdf");
+        let check = |order: &[u32]| {
+            let want: Vec<_> = order.iter().map(|p| before[*p as usize].clone()).collect();
+            assert_eq!(labels(&out), want);
+        };
+        arrange_pages(&src, None, &[4, 0, 6, 1], &out).expect("arranges");
+        check(&[4, 0, 6, 1]);
+        crate::pages::move_pages(&src, None, &[4], 0, &out).expect("moves");
+        check(&crate::pages::moved_order(total, &[4], 0));
+        crate::pages::delete_pages(&src, None, &[1, 3], &out).expect("deletes");
+        let left: Vec<u32> = (0..total).filter(|p| ![1, 3].contains(p)).collect();
+        check(&left);
+        crate::pages::arrange(&src, None, &[(5, 90), (2, 0)], &out).expect("arranges");
+        check(&[5, 2]);
+        let _ = std::fs::remove_file(src);
         let _ = std::fs::remove_file(out);
     }
 

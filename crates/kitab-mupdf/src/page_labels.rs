@@ -24,10 +24,110 @@ pub(crate) struct Range {
 /// Every page's label, or `None` when the file has none, or when they are
 /// only the page numbers ("1", "2"…), which say nothing new.
 pub(crate) fn page_labels(pdf: &PdfDocument, count: u32) -> Option<Vec<String>> {
-    let root = pdf.catalog().ok()?.get_dict("PageLabels").ok()??;
+    labels(ranges(pdf), count)
+}
+
+/// The label ranges in the file; empty when it has none.
+pub(crate) fn ranges(pdf: &PdfDocument) -> Vec<Range> {
     let mut ranges = Vec::new();
-    collect(&root, 0, &mut ranges);
-    labels(ranges, count)
+    if let Ok(root) = pdf.catalog()
+        && let Ok(Some(labels)) = root.get_dict("PageLabels")
+    {
+        collect(&labels, 0, &mut ranges);
+    }
+    ranges
+}
+
+/// After the pages were put in `order` (each one's place before, 0-based,
+/// among `total`):
+/// write the labels again from the `ranges` read beforehand, so every page
+/// keeps its own (GitHub #193). MuPDF shifts the ranges page by page, which
+/// gave a moved sheet "1" or its new neighbours' numbering. A file without
+/// labels gets none, and one whose labels were only the page numbers keeps
+/// counting from 1.
+pub(crate) fn rewrite(
+    pdf: &mut PdfDocument,
+    ranges: Vec<Range>,
+    order: &[u32],
+    total: u32,
+) -> Result<(), mupdf::Error> {
+    if ranges.is_empty() {
+        return Ok(());
+    }
+    let ranges = if labels(ranges.clone(), total).is_none() {
+        vec![plain(0)]
+    } else {
+        reordered(ranges, order)
+    };
+    let mut nums = pdf.new_array()?;
+    for r in &ranges {
+        let mut dict = pdf.new_dict()?;
+        if let Some(style) = r.style {
+            dict.dict_put("S", pdf.new_name(&(style as char).to_string())?)?;
+        }
+        if !r.prefix.is_empty() {
+            dict.dict_put("P", text(pdf, &r.prefix)?)?;
+        }
+        if r.first != 1 {
+            dict.dict_put("St", pdf.new_int(r.first.min(i32::MAX as u32) as i32)?)?;
+        }
+        nums.array_push(pdf.new_int(r.start as i32)?)?;
+        nums.array_push(dict)?;
+    }
+    let mut tree = pdf.new_dict()?;
+    tree.dict_put("Nums", nums)?;
+    pdf.catalog()?.dict_put("PageLabels", tree)
+}
+
+/// A text string: MuPDF writes the bytes as given, so anything but ASCII
+/// goes as UTF-16, which every reader knows by its mark.
+fn text(pdf: &PdfDocument, s: &str) -> Result<PdfObject, mupdf::Error> {
+    if s.is_ascii() && !s.contains('\0') {
+        return pdf.new_string(s);
+    }
+    let hex: String = s.encode_utf16().map(|u| format!("{u:04X}")).collect();
+    pdf.new_object_from_str(&format!("<FEFF{hex}>"))
+}
+
+/// Page numbers, from the page at `start` on.
+fn plain(start: u32) -> Range {
+    Range {
+        start,
+        style: Some(b'D'),
+        prefix: String::new(),
+        first: start + 1,
+    }
+}
+
+/// The ranges that give each page of `order` the label it had before.
+fn reordered(mut ranges: Vec<Range>, order: &[u32]) -> Vec<Range> {
+    ranges.sort_by_key(|r| r.start);
+    ranges.dedup_by_key(|r| r.start);
+    // Pages before the first range show their numbers (see `labels`).
+    if ranges.first().is_none_or(|r| r.start > 0) {
+        ranges.insert(0, plain(0));
+    }
+    let mut out: Vec<Range> = Vec::new();
+    for (at, &page) in order.iter().enumerate() {
+        let at = at as u32;
+        let r = &ranges[ranges.partition_point(|r| r.start <= page) - 1];
+        let first = r.first.saturating_add(page - r.start);
+        // Without a number, every page of a range reads the same.
+        let goes_on = out.last().is_some_and(|o| {
+            o.style == r.style
+                && o.prefix == r.prefix
+                && (r.style.is_none() || o.first.saturating_add(at - o.start) == first)
+        });
+        if !goes_on {
+            out.push(Range {
+                start: at,
+                style: r.style,
+                prefix: r.prefix.clone(),
+                first: if r.style.is_some() { first } else { 1 },
+            });
+        }
+    }
+    out
 }
 
 fn collect(node: &PdfObject, depth: usize, out: &mut Vec<Range>) {
@@ -190,6 +290,34 @@ mod tests {
         ];
         let l = labels(ranges, 8).unwrap();
         assert_eq!(l, ["i", "ii", "iii", "1", "2", "3", "App. A", "App. B"]);
+    }
+
+    #[test]
+    fn pages_put_in_another_order_keep_their_labels() {
+        let ranges = vec![
+            r(0, Some(b'r'), "", 1),
+            r(3, Some(b'D'), "D-", 101),
+            r(7, None, "Cover", 1),
+        ];
+        let before = labels(ranges.clone(), 9).unwrap();
+        for order in [
+            vec![5, 0, 1, 2, 3, 4, 6, 7, 8],
+            vec![8, 7, 6, 5, 4, 3, 2, 1, 0],
+            vec![1, 2, 4, 8],
+            vec![6],
+        ] {
+            let after = labels(reordered(ranges.clone(), &order), order.len() as u32).unwrap();
+            let want: Vec<_> = order.iter().map(|p| before[*p as usize].clone()).collect();
+            assert_eq!(after, want, "{order:?}");
+        }
+        // Pages that follow on share a range.
+        assert_eq!(reordered(ranges.clone(), &[3, 4, 5, 6]).len(), 1);
+        // Pages before the first range keep the number they show.
+        let late = vec![r(2, Some(b'A'), "", 1)];
+        assert_eq!(
+            labels(reordered(late, &[2, 1, 0]), 3).unwrap(),
+            ["A", "2", "1"]
+        );
     }
 
     #[test]

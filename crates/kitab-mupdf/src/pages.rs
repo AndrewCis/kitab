@@ -49,7 +49,7 @@ pub fn delete_pages(
         return Err("that would delete every page".into());
     }
     let left = keep.len() as u32;
-    crate::cli_ops::keep_pages(&mut doc, &keep)?;
+    crate::cli_ops::arrange_in(&mut doc, &keep)?;
     save_pdf(&doc, out)?;
     Ok(left)
 }
