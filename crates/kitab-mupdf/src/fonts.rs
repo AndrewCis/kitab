@@ -29,7 +29,9 @@ struct SystemFallback;
 pub enum Need {
     Arabic,
     Hebrew,
-    Indic,
+    /// An Indic script, by the language to ask fontconfig for: no one
+    /// font there has them all.
+    Indic(&'static str),
     Thai,
     Lao,
     Khmer,
@@ -55,16 +57,16 @@ pub fn need_for(script: u32, language: fz_text_language) -> Need {
     match script {
         UCDN_SCRIPT_ARABIC | UCDN_SCRIPT_SYRIAC | UCDN_SCRIPT_THAANA => Need::Arabic,
         UCDN_SCRIPT_HEBREW => Need::Hebrew,
-        UCDN_SCRIPT_DEVANAGARI
-        | UCDN_SCRIPT_BENGALI
-        | UCDN_SCRIPT_GURMUKHI
-        | UCDN_SCRIPT_GUJARATI
-        | UCDN_SCRIPT_ORIYA
-        | UCDN_SCRIPT_TAMIL
-        | UCDN_SCRIPT_TELUGU
-        | UCDN_SCRIPT_KANNADA
-        | UCDN_SCRIPT_MALAYALAM
-        | UCDN_SCRIPT_SINHALA => Need::Indic,
+        UCDN_SCRIPT_DEVANAGARI => Need::Indic("hi"),
+        UCDN_SCRIPT_BENGALI => Need::Indic("bn"),
+        UCDN_SCRIPT_GURMUKHI => Need::Indic("pa"),
+        UCDN_SCRIPT_GUJARATI => Need::Indic("gu"),
+        UCDN_SCRIPT_ORIYA => Need::Indic("or"),
+        UCDN_SCRIPT_TAMIL => Need::Indic("ta"),
+        UCDN_SCRIPT_TELUGU => Need::Indic("te"),
+        UCDN_SCRIPT_KANNADA => Need::Indic("kn"),
+        UCDN_SCRIPT_MALAYALAM => Need::Indic("ml"),
+        UCDN_SCRIPT_SINHALA => Need::Indic("si"),
         UCDN_SCRIPT_THAI => Need::Thai,
         UCDN_SCRIPT_LAO => Need::Lao,
         UCDN_SCRIPT_KHMER => Need::Khmer,
@@ -109,7 +111,7 @@ fn candidates(need: Need) -> &'static [(&'static str, i32)] {
         Need::Arabic | Need::Hebrew | Need::Armenian | Need::Georgian => {
             &[("segoeui.ttf", 0), ("times.ttf", 0)]
         }
-        Need::Indic => &[("Nirmala.ttc", 0), ("Nirmala.ttf", 0)],
+        Need::Indic(_) => &[("Nirmala.ttc", 0), ("Nirmala.ttf", 0)],
         Need::Thai | Need::Lao | Need::Khmer => &[("leelawui.ttf", 0)],
         Need::Myanmar => &[("mmrtext.ttf", 0)],
         Need::Tibetan => &[("himalaya.ttf", 0)],
@@ -142,7 +144,7 @@ fn candidates(need: Need) -> &'static [(&'static str, i32)] {
     match need {
         Need::Arabic => &[("GeezaPro.ttc", 0)],
         Need::Hebrew => &[("ArialHB.ttc", 0)],
-        Need::Indic => &[("KohinoorBangla.ttc", 0), ("Kohinoor.ttc", 0)],
+        Need::Indic(_) => &[("KohinoorBangla.ttc", 0), ("Kohinoor.ttc", 0)],
         Need::Thai | Need::Lao | Need::Khmer | Need::Myanmar => &[("Thonburi.ttc", 0)],
         Need::ChineseSimplified | Need::ChineseTraditional => {
             &[("PingFang.ttc", 0), ("STHeiti Light.ttc", 0)]
@@ -175,13 +177,13 @@ pub fn file_for(need: Need) -> Option<(PathBuf, i32)> {
     })
 }
 
-/// Linux and the BSDs: ask fontconfig once for a language's best font.
-#[cfg(not(any(windows, target_os = "macos")))]
-pub fn file_for(need: Need) -> Option<(PathBuf, i32)> {
-    let lang = match need {
+/// The language fontconfig is asked for.
+#[cfg(any(test, not(any(windows, target_os = "macos"))))]
+fn fc_lang(need: Need) -> &'static str {
+    match need {
         Need::Arabic => "ar",
         Need::Hebrew => "he",
-        Need::Indic => "bn",
+        Need::Indic(lang) => lang,
         Need::Thai => "th",
         Need::Lao => "lo",
         Need::Khmer => "km",
@@ -196,7 +198,13 @@ pub fn file_for(need: Need) -> Option<(PathBuf, i32)> {
         Need::Japanese => "ja",
         Need::Korean => "ko",
         Need::General | Need::Latin => "en",
-    };
+    }
+}
+
+/// Linux and the BSDs: ask fontconfig once for a language's best font.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn file_for(need: Need) -> Option<(PathBuf, i32)> {
+    let lang = fc_lang(need);
     let out = std::process::Command::new("fc-match")
         .args(["-f", "%{file}\n%{index}", &format!(":lang={lang}")])
         .output()
@@ -249,7 +257,16 @@ mod tests {
 
     #[test]
     fn scripts_map_to_needs() {
-        assert_eq!(need_for(UCDN_SCRIPT_BENGALI, 0), Need::Indic);
+        assert_eq!(need_for(UCDN_SCRIPT_BENGALI, 0), Need::Indic("bn"));
+        // Each Indic script asks for its own font on Linux.
+        for (script, lang) in [
+            (UCDN_SCRIPT_GUJARATI, "gu"),
+            (UCDN_SCRIPT_TAMIL, "ta"),
+            (UCDN_SCRIPT_GURMUKHI, "pa"),
+            (UCDN_SCRIPT_DEVANAGARI, "hi"),
+        ] {
+            assert_eq!(fc_lang(need_for(script, 0)), lang);
+        }
         assert_eq!(need_for(UCDN_SCRIPT_ARABIC, 0), Need::Arabic);
         assert_eq!(need_for(UCDN_SCRIPT_HAN, FZ_LANG_ja), Need::Japanese);
         assert_eq!(
@@ -267,7 +284,7 @@ mod tests {
         for need in [
             Need::Arabic,
             Need::Hebrew,
-            Need::Indic,
+            Need::Indic("bn"),
             Need::ChineseSimplified,
             Need::Japanese,
             Need::Korean,
