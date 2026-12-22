@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A list of every find result** (GitHub #99): the find bar's new list button shows each match with its page and its line of text, the match in bold. Click one to go there; the list stays open while you read and follows F3 and Enter.
+- **Search all your books from the find bar** (GitHub #98): the new book button opens Home with the same words searched across your library.
+- **Turn off File Explorer's page previews** (GitHub #97): Settings › File types › Thumbnails. Off, Explorer shows the file type's icon instead.
+- **A Page colour button**: switches between the file's own colours and the page colour chosen in Settings, as Shift+I does. Add it to the dock or title bar in Settings › Toolbar.
+- **Five pen and highlighter sizes**, the two new ones much broader, for comics and big pages.
+- **See-through ink**: a button on the markup bar makes the pen, lines and shapes solid, 60 % or 25 %, and it's saved in the PDF.
+- **Shift draws a straight line** with the pen or highlighter.
+- **Pinch to zoom on a Mac trackpad.**
+- **A middle click on the page can leave Focus mode alone**: with page edge clicks on, a new switch in Settings › Reading stops a click in the middle third showing or hiding everything.
+
+### Fixed
+- **Dragging the window no longer scrolls the page on a Mac** (GitHub #95): with tabs in the sidebar, moving the window by its top edge also scrolled the PDF and selected all its text.
+
 ## [1.50.2] - 2026-12-20
 
 Simplified Chinese for the whole interface, Clear reading history that stays cleared, and a maximized window that keeps its size after the screen locks.
