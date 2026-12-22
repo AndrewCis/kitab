@@ -229,8 +229,8 @@ impl Reader {
         // A hidden page navigator still shows while a page number is typed (Ctrl+G).
         let nav = at == DockAt::Bottom
             && !code
-            && st.shows_page_nav()
-            && (st.page_nav != crate::settings::PageNav::Hidden || self.page_edit.is_some());
+            && (self.page_edit.is_some()
+                || st.shows_page_nav() && st.page_nav != crate::settings::PageNav::Hidden);
         // Nothing left to show but the hide chevron: no dock at all, and no
         // handle to bring back an empty one (GitHub #23).
         if groups.is_empty() && !nav && !extras {

@@ -4709,7 +4709,9 @@ impl Reader {
             st.dock_hidden,
             self.page_edit.is_some(),
         );
-        if self.status != Status::Open || in_dock || !st.shows_page_nav() {
+        // Minimal mode hides the navigator, but not while it's typed in.
+        let shown = st.shows_page_nav() || self.page_edit.is_some();
+        if self.status != Status::Open || in_dock || !shown {
             return None;
         }
         let parts = self.nav_parts(st, window, cx)?;
