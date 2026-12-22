@@ -115,6 +115,43 @@ pub fn full_name(name: &str) -> String {
     }
 }
 
+/// The contexts that type.
+const TYPING: [&str; 4] = [
+    crate::actions::FIND_BAR,
+    crate::actions::MD_EDITOR,
+    crate::actions::MARKUP_HEX,
+    crate::text_field::TEXT_FIELD,
+];
+
+/// The user's keys that fields keep to themselves: those without Ctrl, Cmd
+/// or Alt, but for a function key given to a field, which types nothing and
+/// is meant to work there (GitHub #140).
+fn typed_in_fields(user: &[UserBinding]) -> Vec<&str> {
+    let function = |keys: &str| {
+        keys.split_whitespace().all(|k| {
+            let key = k.rsplit('-').next().unwrap_or(k);
+            key.strip_prefix(['f', 'F'])
+                .is_some_and(|n| n.parse::<u8>().is_ok())
+        })
+    };
+    let for_a_field: HashSet<&str> = user
+        .iter()
+        .filter(|b| b.action.is_some() && function(&b.keys))
+        .filter(|b| b.context.as_deref().is_some_and(|c| TYPING.contains(&c)))
+        .map(|b| b.keys.as_str())
+        .collect();
+    user.iter()
+        .filter(|b| {
+            b.action.is_some()
+                && !b.keys.contains("ctrl-")
+                && !b.keys.contains("cmd-")
+                && !b.keys.contains("alt-")
+        })
+        .map(|b| b.keys.as_str())
+        .filter(|k| !for_a_field.contains(k))
+        .collect()
+}
+
 /// Bind the defaults and then `user` (later bindings win). Returns what
 /// couldn't be bound, for a toast; the rest still applies.
 pub fn apply(cx: &mut App, user: &[UserBinding]) -> Vec<String> {
@@ -154,23 +191,8 @@ pub fn apply(cx: &mut App, user: &[UserBinding]) -> Vec<String> {
         }
     }
     // A plain key bound for the page still types in fields.
-    let typing = [
-        crate::actions::FIND_BAR,
-        crate::actions::MD_EDITOR,
-        crate::actions::MARKUP_HEX,
-        crate::text_field::TEXT_FIELD,
-    ];
-    let plain: Vec<&str> = user
-        .iter()
-        .filter(|b| {
-            b.action.is_some()
-                && !b.keys.contains("ctrl-")
-                && !b.keys.contains("cmd-")
-                && !b.keys.contains("alt-")
-        })
-        .map(|b| b.keys.as_str())
-        .collect();
-    for ctx in typing {
+    let plain = typed_in_fields(user);
+    for ctx in TYPING {
         for keys in &plain {
             if let Ok(k) = KeyBinding::load(
                 keys,
@@ -277,6 +299,20 @@ pub fn template(action_names: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GitHub #140: F6 added to Match case works in the Find field; keys
+    /// that type, and a function key given to the page, stay out of fields.
+    #[test]
+    fn a_function_key_given_to_a_field_works_there() {
+        let user = parse(
+            r#"[
+              { "context": "FindBar", "bindings": { "f6": "ToggleMatchCase", "x": "ToggleWholeWord" } },
+              { "context": "Reader", "bindings": { "f7": "NextPage", "g": "NextPage" } }
+            ]"#,
+        )
+        .expect("parses");
+        assert_eq!(typed_in_fields(&user), ["x", "f7", "g"]);
+    }
 
     #[test]
     fn a_byte_order_mark_is_fine() {
