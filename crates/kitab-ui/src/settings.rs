@@ -1026,6 +1026,13 @@ pub struct Settings {
     pub fit_page_fills: bool,
     /// Clicks on the page's edges turn pages (GitHub #72).
     pub page_zones: PageZones,
+    /// With page edge clicks on, a click in the middle of the page shows or
+    /// hides everything around it, as Focus mode does. Off, it does nothing.
+    pub middle_click_focus: bool,
+    /// Kitab draws page previews for File Explorer (or the file manager).
+    /// Off, those show the file type's icon instead (GitHub #97). Read by
+    /// `kitab --thumbnail` itself, from this file.
+    pub file_thumbnails: bool,
     /// What the tab bar's + does.
     pub new_tab: NewTab,
     pub startup: Startup,
@@ -1202,6 +1209,8 @@ impl Default for Settings {
             wheel_turns_pages: false,
             fit_page_fills: false,
             page_zones: PageZones::Off,
+            middle_click_focus: true,
+            file_thumbnails: true,
             new_tab: NewTab::Home,
             startup: Startup::Restore,
             system_theme: false,
@@ -1328,6 +1337,8 @@ struct File {
     wheel_turns_pages: bool,
     fit_page_fills: bool,
     page_zones: PageZones,
+    middle_click_focus: bool,
+    file_thumbnails: bool,
     new_tab: NewTab,
     startup: Startup,
     system_theme: bool,
@@ -1503,6 +1514,8 @@ impl From<Settings> for File {
             wheel_turns_pages: s.wheel_turns_pages,
             fit_page_fills: s.fit_page_fills,
             page_zones: s.page_zones,
+            middle_click_focus: s.middle_click_focus,
+            file_thumbnails: s.file_thumbnails,
             new_tab: s.new_tab,
             startup: s.startup,
             system_theme: s.system_theme,
@@ -1641,6 +1654,8 @@ impl Settings {
             wheel_turns_pages: f.wheel_turns_pages,
             fit_page_fills: f.fit_page_fills,
             page_zones: f.page_zones,
+            middle_click_focus: f.middle_click_focus,
+            file_thumbnails: f.file_thumbnails,
             new_tab: f.new_tab,
             startup: f.startup,
             system_theme: f.system_theme,
@@ -1818,6 +1833,8 @@ mod tests {
             wheel_turns_pages: true,
             fit_page_fills: true,
             page_zones: PageZones::Comics,
+            middle_click_focus: false,
+            file_thumbnails: false,
             new_tab: NewTab::OpenFile,
             startup: Startup::LastFile,
             system_theme: true,
@@ -1904,6 +1921,25 @@ mod tests {
             Some("collection-3")
         );
         assert!(!Settings::default().home_file_names);
+    }
+
+    #[test]
+    fn a_middle_click_still_shows_and_hides_unless_turned_off() {
+        // Settings saved before this switch keep what a middle click did.
+        assert!(
+            Settings::from_json("{}")
+                .expect("parses")
+                .middle_click_focus
+        );
+        let s = Settings::from_json(r#"{"middle_click_focus": false}"#).expect("parses");
+        assert!(!s.middle_click_focus);
+    }
+
+    #[test]
+    fn file_previews_stay_on_unless_turned_off() {
+        assert!(Settings::from_json("{}").expect("parses").file_thumbnails);
+        let s = Settings::from_json(r#"{"file_thumbnails": false}"#).expect("parses");
+        assert!(!s.file_thumbnails);
     }
 
     #[test]

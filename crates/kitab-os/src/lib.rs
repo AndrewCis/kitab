@@ -255,6 +255,63 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// Settings › File types › Thumbnails is off: `kitab --thumbnail` draws
+/// nothing, so the file manager shows the file type's icon (GitHub #97).
+/// Read from settings.json here, since that process loads no settings.
+pub fn file_thumbnails_off() -> bool {
+    let Some(file) = settings_dirs()
+        .into_iter()
+        .map(|d| d.join("settings.json"))
+        .find(|f| f.is_file())
+    else {
+        return false;
+    };
+    std::fs::read(file)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("file_thumbnails")?.as_bool())
+        == Some(false)
+}
+
+/// Where Kitab's settings may be, the likeliest first. The Store build's
+/// writes to %APPDATA% land in its package's LocalCache, and the thumbnail
+/// process Explorer starts may run without the package's view of them.
+fn settings_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        let package = exe
+            .ancestors()
+            .zip(exe.ancestors().skip(1))
+            .find(|(_, parent)| {
+                parent
+                    .file_name()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("WindowsApps"))
+            })
+            .and_then(|(dir, _)| package_family(&dir.file_name()?.to_string_lossy()));
+        if let (Some(family), Some(local)) = (package, std::env::var_os("LOCALAPPDATA")) {
+            dirs.push(
+                PathBuf::from(local)
+                    .join("Packages")
+                    .join(family)
+                    .join(r"LocalCache\Roaming\t21\Kitab"),
+            );
+        }
+    }
+    dirs.extend(data_dir());
+    dirs
+}
+
+/// An MSIX package folder's family name: `Name_1.2.3.0_x64__publisher`
+/// gives `Name_publisher`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn package_family(folder: &str) -> Option<String> {
+    let (name, _) = folder.split_once('_')?;
+    let (_, publisher) = folder.rsplit_once('_')?;
+    (!name.is_empty() && !publisher.is_empty() && folder.contains("__"))
+        .then(|| format!("{name}_{publisher}"))
+}
+
 /// Show `path` selected in the system file manager. Spawns the file manager and
 /// returns; call it off the UI thread.
 pub fn reveal_in_folder(path: &std::path::Path) -> std::io::Result<()> {
@@ -448,5 +505,20 @@ pub fn refresh_window_scale(hwnd: isize) {
     #[cfg(not(windows))]
     {
         let _ = hwnd;
+    }
+}
+
+#[cfg(test)]
+mod thumbnail_setting_tests {
+    use super::package_family;
+
+    #[test]
+    fn a_store_folder_gives_its_package_family() {
+        assert_eq!(
+            package_family("TriptoAfsin.KitabReader_1.50.1.0_x64__py9gkaefmesmp").as_deref(),
+            Some("TriptoAfsin.KitabReader_py9gkaefmesmp")
+        );
+        assert_eq!(package_family("Kitab"), None);
+        assert_eq!(package_family("Some_Folder"), None);
     }
 }

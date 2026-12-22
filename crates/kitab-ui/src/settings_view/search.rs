@@ -163,7 +163,7 @@ const INDEX: &[(Section, &str, &str)] = &[
     (
         Section::Reading,
         "Turning pages",
-        "mouse wheel whole page flip turn next previous notch click tap touch zones edges left right middle comics full page",
+        "mouse wheel whole page flip turn next previous notch click tap touch zones edges left right middle comics full page focus mode double click accidental",
     ),
     (
         Section::Reading,

@@ -113,6 +113,10 @@ pub struct Style {
     pub fit_page_fills: bool,
     /// Settings › Reading › Click the page edges (GitHub #72).
     pub page_zones: crate::settings::PageZones,
+    /// Settings › Reading › A click in the middle shows or hides everything.
+    pub middle_click_focus: bool,
+    /// Settings › File types › Thumbnails: page previews in File Explorer.
+    pub file_thumbnails: bool,
     pub new_tab: crate::settings::NewTab,
     pub startup: crate::settings::Startup,
     pub system_theme: bool,
@@ -291,6 +295,8 @@ impl Style {
             wheel_turns_pages: s.wheel_turns_pages,
             fit_page_fills: s.fit_page_fills,
             page_zones: s.page_zones,
+            middle_click_focus: s.middle_click_focus,
+            file_thumbnails: s.file_thumbnails,
             new_tab: s.new_tab,
             startup: s.startup,
             system_theme: s.system_theme,
@@ -431,6 +437,8 @@ impl Style {
             wheel_turns_pages: self.wheel_turns_pages,
             fit_page_fills: self.fit_page_fills,
             page_zones: self.page_zones,
+            middle_click_focus: self.middle_click_focus,
+            file_thumbnails: self.file_thumbnails,
             new_tab: self.new_tab,
             startup: self.startup,
             system_theme: self.system_theme,

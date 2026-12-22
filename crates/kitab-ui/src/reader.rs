@@ -196,6 +196,9 @@ pub enum ReaderEvent {
     Password,
     /// The signatures were verified (or verified again).
     Signatures,
+    /// The find bar's book button: search every book for this, on Home
+    /// (GitHub #98).
+    SearchLibrary(String),
     /// Out of sight, it let go of rendered pages: the workspace frees
     /// their GPU memory (`Reader::take_released`).
     Released,
@@ -2296,7 +2299,9 @@ impl Reader {
 
     /// A plain click on the pages, with the page edges on: the left or
     /// right third turns the page as the arrow keys do (so right to left
-    /// in manga), the middle shows or hides everything around the page.
+    /// in manga), the middle shows or hides everything around the page
+    /// (unless Settings › Reading turns that off: a light tap read as two
+    /// clicks kept going in and out of Focus mode).
     fn zone_turn(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.list.viewport_bounds();
         let w = f32::from(view.size.width);
@@ -2308,7 +2313,7 @@ impl Reader {
             self.page_arrow(false, cx);
         } else if f > 2.0 / 3.0 {
             self.page_arrow(true, cx);
-        } else {
+        } else if Style::get(cx).middle_click_focus {
             window.dispatch_action(Box::new(ToggleMinimal), cx);
         }
     }

@@ -231,6 +231,7 @@ fn parts(tool: Tool) -> &'static [Option<&'static str>] {
         Tool::RotateLeft => &[Some("rotate-left")],
         Tool::Rotate => &[Some("rotate")],
         Tool::Focus => &[Some("focus")],
+        Tool::PageColour => &[Some("contrast")],
         Tool::Markup => &[Some("pen")],
         Tool::ReadAloud => &[Some("speaker")],
         Tool::Present => &[Some("play")],

@@ -71,6 +71,11 @@ an environment switch to turn it off so it can still be benchmarked:
           entrance with a delay, then without) resumed at a step it no longer
           had, and the index panicked, which took Kitab down (GitHub #77). It
           goes on at its last step instead.
+  Rigid   Text shook while a list scrolled: each line of text is drawn at a
+          whole pixel, rounded on its own, so when the list had moved by part
+          of a pixel some lines stepped a frame before their neighbours. A
+          list now draws its items at whole screen pixels: a Markdown page
+          moves as one piece, as a PDF page (one picture) always did.
 
 Run `python tools/patch_gpui.py` once after cloning (and after a gpui version bump).
 
@@ -680,7 +685,9 @@ struct WindowInvalidatorInner {"""),
     x11_maximize_patch()
     animation_step_patch()
     list_heights_patch()
+    whole_pixel_scroll_patch()
     display_gone_patch()
+    mac_pinch_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
     mupdf_sys_arm64()
@@ -718,6 +725,58 @@ def list_heights_patch() -> None:
     ])
 
 
+def whole_pixel_scroll_patch() -> None:
+    """Lists scroll by whole screen pixels, so text moves as one piece.
+
+    `paint_glyph` floors each glyph to a whole pixel. Lines sit at different
+    fractions of one (at 150 %, every other line of an odd line height is
+    half a pixel off), so a list scrolled by part of a pixel moved some lines
+    a frame before others: they wobbled a pixel against each other all
+    through a glide. Layout already rounds item heights to whole screen
+    pixels, so rounding where the first item goes keeps every line's fraction
+    the same from frame to frame. Only the drawing is rounded: the scroll
+    offset keeps its fraction, so slow scrolling still adds up.
+
+    Positions divided by the scale and multiplied back come out a hair either
+    side of the whole number, which floored to two different pixels. The
+    floors get a 64th of a pixel of room (`kitab_floor`)."""
+    edit("src/elements/list.rs", [
+        ("""                item_origin.y -= layout_response.scroll_top.offset_in_item;
+""",
+         """                item_origin.y -= layout_response.scroll_top.offset_in_item;
+                // Kitab patch: at a whole screen pixel, so every line of text
+                // moves in the same frame.
+                let scale = window.scale_factor();
+                item_origin.y = px((item_origin.y.0 * scale).round() / scale);
+"""),
+    ])
+    edit("src/geometry.rs", [
+        ("""    /// Rounds the `ScaledPixels` value to the nearest whole number.
+""",
+         """    /// Kitab patch: floor, with room for rounding error: a position a hair
+    /// under a whole pixel is that pixel, not the one before.
+    pub(crate) fn kitab_floor(&self) -> Self {
+        Self((self.0 + 1.0 / 64.0).floor())
+    }
+
+    /// Rounds the `ScaledPixels` value to the nearest whole number.
+"""),
+    ])
+    glyph = ("origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into),",
+             "origin: point(glyph_origin.x.floor(), glyph_origin.y.kitab_floor())\n"
+             "                    + raster_bounds.origin.map(Into::into),")
+    edit("src/window.rs", [
+        ("""            y: (glyph_origin.y.0.fract() * SUBPIXEL_VARIANTS_Y as f32).floor() as u8,""",
+         """            // Kitab patch: with the room `kitab_floor` gives.
+            y: ((glyph_origin.y.0 + 1.0 / 64.0).rem_euclid(1.0) * SUBPIXEL_VARIANTS_Y as f32)
+                .floor() as u8,"""),
+        glyph,  # text
+        glyph,  # emoji
+        ("origin: bounds.origin.map(|c| c.floor()),",
+         "origin: point(bounds.origin.x.floor(), bounds.origin.y.kitab_floor()),"),
+    ])
+
+
 def display_gone_patch() -> None:
     """Windows: a maximized window stays maximized when its monitor goes away
     and comes back (GitHub #93).
@@ -739,6 +798,57 @@ def display_gone_patch() -> None:
             }
         };
         let new_monitor = unsafe { MonitorFromWindow(handle, MONITOR_DEFAULTTONULL) };"""),
+    ])
+
+
+def mac_pinch_patch() -> None:
+    """macOS: a trackpad pinch zooms, as it does on Windows.
+
+    GPUI's view never asked AppKit for magnify events, so a pinch did
+    nothing. It now takes them and hands each one on as Windows' pinch is
+    (`kitab_send_scroll`): a scroll with Ctrl held, 200 x ln(scale) pixels
+    down the page, which the reader turns into zoom about the pointer."""
+    edit("src/platform/mac/window.rs", [
+        ("""                decl.add_method(
+                    sel!(swipeWithEvent:),
+                    handle_view_event as extern "C" fn(&Object, Sel, id),
+                );""",
+         """                decl.add_method(
+                    sel!(swipeWithEvent:),
+                    handle_view_event as extern "C" fn(&Object, Sel, id),
+                );
+                // Kitab patch: a trackpad pinch (see events.rs).
+                decl.add_method(
+                    sel!(magnifyWithEvent:),
+                    handle_view_event as extern "C" fn(&Object, Sel, id),
+                );"""),
+    ])
+    edit("src/platform/mac/events.rs", [
+        ("""                NSEventType::NSScrollWheel => window_height.map(|window_height| {""",
+         """                // Kitab patch: a trackpad pinch, as Windows hands one on: a
+                // scroll with Ctrl held, 200 x ln(scale) pixels.
+                NSEventType::NSEventTypeMagnify => window_height.map(|window_height| {
+                    let phase = match native_event.phase() {
+                        NSEventPhase::NSEventPhaseMayBegin | NSEventPhase::NSEventPhaseBegan => {
+                            TouchPhase::Started
+                        }
+                        NSEventPhase::NSEventPhaseEnded => TouchPhase::Ended,
+                        _ => TouchPhase::Moved,
+                    };
+                    let scale = (1.0 + native_event.magnification() as f32).max(0.05);
+                    let mut modifiers = read_modifiers(native_event);
+                    modifiers.control = true;
+                    Self::ScrollWheel(ScrollWheelEvent {
+                        position: point(
+                            px(native_event.locationInWindow().x as f32),
+                            window_height - px(native_event.locationInWindow().y as f32),
+                        ),
+                        delta: ScrollDelta::Pixels(point(px(0.0), px(scale.ln() * 200.0))),
+                        touch_phase: phase,
+                        modifiers,
+                    })
+                }),
+                NSEventType::NSScrollWheel => window_height.map(|window_height| {"""),
     ])
 
 

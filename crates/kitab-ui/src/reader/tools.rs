@@ -203,6 +203,14 @@ impl Reader {
                 crate::style::Style::get(cx).minimal,
                 act(Box::new(ToggleMinimal)),
             )],
+            // Lit while the pages wear the colour chosen in Settings.
+            Tool::PageColour if paged => vec![b(
+                0,
+                "contrast",
+                tr("Page colour: the file's own or yours  Shift+I"),
+                crate::style::Style::get(cx).page_colour != crate::settings::PageColour::Original,
+                act(Box::new(TogglePageColour)),
+            )],
             Tool::Markup if self.can_markup(cx) => {
                 vec![b(
                     0,

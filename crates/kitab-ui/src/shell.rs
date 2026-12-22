@@ -1005,6 +1005,7 @@ impl Workspace {
                     ReaderEvent::SpeechMenu(at) => {
                         this.speech_menu(reader.clone(), *at, window, cx)
                     }
+                    ReaderEvent::SearchLibrary(query) => this.search_library_for(query, window, cx),
                     ReaderEvent::CloseMe => {
                         if let Some(ix) = this.tabs.iter().position(|t| t == reader) {
                             this.close_tab(ix, window, cx);
@@ -1675,13 +1676,17 @@ fn own_window_buttons(window: &Window) -> bool {
 
 /// A stretch of a top bar that drags the window. Windows finds it by hit
 /// testing (`WindowControlArea::Drag`); elsewhere a press starts the move,
-/// and a double click maximises or restores, as a title bar does.
+/// and a double click maximises or restores, as a title bar does. The press
+/// stops here: a strip floating over the page (tabs in the sidebar) would
+/// otherwise also start a text selection that runs off the top of the
+/// window, scrolling the page and selecting it all (GitHub #95).
 fn drag_area(d: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
     let d = d.window_control_area(WindowControlArea::Drag);
     if cfg!(windows) {
         return d;
     }
-    d.on_mouse_down(MouseButton::Left, |e: &MouseDownEvent, window, _| {
+    d.on_mouse_down(MouseButton::Left, |e: &MouseDownEvent, window, cx| {
+        cx.stop_propagation();
         if e.click_count >= 2 {
             window.zoom_window();
         } else {
