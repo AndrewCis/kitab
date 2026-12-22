@@ -98,7 +98,7 @@ impl Workspace {
                     let Some(chapters) = series::series_chapters(&current) else {
                         return Vec::new();
                     };
-                    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+                    let key = series::path_key;
                     let read: HashMap<String, f32> = library
                         .shelf(
                             crate::library::ShelfKind::All,

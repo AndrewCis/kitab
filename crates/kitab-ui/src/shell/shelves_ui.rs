@@ -141,6 +141,7 @@ impl Workspace {
                     .map(|i| i.path.clone())
                     .collect();
                 ws.shelves.items = items;
+                ws.prune_picked();
                 cx.notify();
                 ws.check_shelf_files(kind, load, paths, cx);
             });
@@ -745,6 +746,7 @@ impl Workspace {
     pub(super) fn card_menu_flags(
         &mut self,
         path: PathBuf,
+        key: PathBuf,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -756,7 +758,7 @@ impl Workspace {
                 .background_spawn(async move { library.doc_flags(&p) })
                 .await;
             let _ = this.update_in(cx, |ws, window, cx| {
-                ws.card_menu(path, at, flags, window, cx);
+                ws.card_menu(path, key, at, flags, window, cx);
             });
         })
         .detach();

@@ -883,6 +883,7 @@ impl Workspace {
                 }
                 ws.recent = recent;
                 ws.shelves.recent_series = recent_series;
+                ws.prune_picked();
                 cx.notify();
             });
             // Then look for the files on disk, as the other shelves do, so a
@@ -3782,12 +3783,13 @@ impl Workspace {
         let item = st.as_shown(item);
         let path = item.path.clone();
         let menu_path = item.path.clone();
+        let menu_key = self.item_key(&item);
         div()
             .id(("continue", i))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |ws, e: &MouseDownEvent, window, cx| {
-                    ws.card_menu_flags(menu_path.clone(), e.position, window, cx)
+                    ws.card_menu_flags(menu_path.clone(), menu_key.clone(), e.position, window, cx)
                 }),
             )
             .flex()
@@ -3940,13 +3942,15 @@ impl Workspace {
         let path = item.path.clone();
         let menu_path = item.path.clone();
         let missing = item.missing;
-        let picked = self.is_picked(&item.path);
+        let key = self.item_key(&item);
+        let picked = self.is_picked(&key);
+        let menu_key = key.clone();
         crate::kbd::stop(div().id(("recent", i)), st)
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |ws, e: &MouseDownEvent, window, cx| {
-                    ws.card_menu_flags(menu_path.clone(), e.position, window, cx)
+                    ws.card_menu_flags(menu_path.clone(), menu_key.clone(), e.position, window, cx)
                 }),
             )
             .flex()
@@ -3955,7 +3959,7 @@ impl Workspace {
             .w(px(st.cover_size.width()))
             .when(missing, |d| d.opacity(0.5))
             .on_click(cx.listener(move |ws, e: &gpui::ClickEvent, window, cx| {
-                if !ws.pick_click(&path, e, cx) && !missing {
+                if !ws.pick_click(&key, e, cx) && !missing {
                     ws.open_tab(path.clone(), window, cx)
                 }
             }))
@@ -4079,7 +4083,9 @@ impl Workspace {
         let menu_path = item.path.clone();
         let missing = item.missing;
         let percent = (item.progress * 100.0).round() as u32;
-        let picked = self.is_picked(&item.path);
+        let key = self.item_key(&item);
+        let picked = self.is_picked(&key);
+        let menu_key = key.clone();
         crate::kbd::stop(div().id(("recent-row", i)), st)
             .flex()
             .items_center()
@@ -4096,14 +4102,14 @@ impl Workspace {
             })
             .when(missing, |d| d.opacity(0.5))
             .on_click(cx.listener(move |ws, e: &gpui::ClickEvent, window, cx| {
-                if !ws.pick_click(&path, e, cx) && !missing {
+                if !ws.pick_click(&key, e, cx) && !missing {
                     ws.open_tab(path.clone(), window, cx)
                 }
             }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |ws, e: &MouseDownEvent, window, cx| {
-                    ws.card_menu_flags(menu_path.clone(), e.position, window, cx)
+                    ws.card_menu_flags(menu_path.clone(), menu_key.clone(), e.position, window, cx)
                 }),
             )
             .child(
@@ -7803,6 +7809,7 @@ impl Workspace {
     fn card_menu(
         &mut self,
         path: PathBuf,
+        key: PathBuf,
         at: Point<Pixels>,
         flags: Option<(bool, Vec<i64>)>,
         window: &mut Window,
@@ -7831,10 +7838,10 @@ impl Workspace {
         ];
         let mut items = items;
         // GitHub #84: the way into picking several without Ctrl+click.
-        let pick = path.clone();
+        let pick = key.clone();
         items.push(
             MenuItem::new(
-                if self.is_picked(&path) {
+                if self.is_picked(&key) {
                     crate::i18n::tr("Unselect")
                 } else {
                     crate::i18n::tr("Select")

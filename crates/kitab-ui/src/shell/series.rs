@@ -29,6 +29,19 @@ pub(crate) struct Series {
     pub root: PathBuf,
     /// Its first chapter: the cover, and "Start from chapter 1".
     pub first: PathBuf,
+    /// All its chapters, in order: what picking its card stands for.
+    pub chapters: Vec<PathBuf>,
+}
+
+/// A path as an identity: without case on Windows only, so that "Willow" and
+/// "willow" stay two folders where the volume tells them apart (GitHub #204).
+pub(super) fn path_key(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s.into_owned()
+    }
 }
 
 /// The series among the library's documents (`items`, each with its
@@ -36,7 +49,7 @@ pub(crate) struct Series {
 /// of two or more numbered comics, or a run of season folders; its chapters
 /// are read from the disk, so ones not opened yet count too.
 pub(crate) fn find_series(items: &[RecentItem]) -> Vec<Series> {
-    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+    let key = path_key;
     let known: HashMap<String, &RecentItem> = items.iter().map(|i| (key(&i.path), i)).collect();
     // Each folder of numbered comics, rolled up into its series folder.
     let mut roots: Vec<PathBuf> = Vec::new();
@@ -94,7 +107,7 @@ pub(crate) fn group_recent(
     recent: Vec<RecentItem>,
     all: &[RecentItem],
 ) -> (Vec<RecentItem>, HashMap<PathBuf, Series>) {
-    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+    let key = path_key;
     let known: HashMap<String, &RecentItem> = all.iter().map(|i| (key(&i.path), i)).collect();
     let mut out = Vec::with_capacity(recent.len());
     let mut series = HashMap::new();
@@ -158,14 +171,15 @@ fn chapters_at(root: &Path) -> Option<Vec<PathBuf>> {
 /// Every chapter of the series `current` is a chapter of, in order, for
 /// the sidebar's Chapters pane (GitHub #86). `None` when it isn't one.
 pub(crate) fn series_chapters(current: &Path) -> Option<Vec<PathBuf>> {
-    if !may_be_chapter(current) {
+    // A chapter without a number is one too once it is listed (GitHub #185).
+    if !is_comic(current) {
         return None;
     }
     let chapters = chapters_at(&series_root(current)?)?;
-    let name = current.to_string_lossy().to_lowercase();
+    let name = path_key(current);
     chapters
         .iter()
-        .any(|p| p.to_string_lossy().to_lowercase() == name)
+        .any(|p| path_key(p) == name)
         .then_some(chapters)
 }
 
@@ -236,6 +250,7 @@ fn series_at(
         },
         root: root.to_path_buf(),
         first,
+        chapters,
     })
 }
 
@@ -263,11 +278,10 @@ pub(crate) fn series_next(current: &Path) -> SeriesNext {
         return SeriesNext::NotSeries;
     };
     let chapters = chapters_in(dir);
-    let name = file_name(current);
-    let Some(at) = chapters
-        .iter()
-        .position(|p| file_name(p).eq_ignore_ascii_case(&name))
-    else {
+    let same = |a: &Path, b: &Path| {
+        path_key(Path::new(&file_name(a))) == path_key(Path::new(&file_name(b)))
+    };
+    let Some(at) = chapters.iter().position(|p| same(p, current)) else {
         return SeriesNext::NotSeries;
     };
     let numbered = chapters
@@ -286,7 +300,7 @@ pub(crate) fn series_next(current: &Path) -> SeriesNext {
     // On into the first chapter of the next season that has any.
     seasons
         .iter()
-        .skip_while(|p| !file_name(p).eq_ignore_ascii_case(&file_name(dir)))
+        .skip_while(|p| !same(p, dir))
         .skip(1)
         .find_map(|p| chapters_in(p).into_iter().next())
         .map_or(SeriesNext::Last, SeriesNext::Next)
@@ -664,6 +678,28 @@ mod tests {
         assert_eq!(series.len(), 1);
         assert_eq!(series[&b.join("Beta 02.cbz")].first, b.join("Beta 01.cbz"));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// GitHub #185: a listed chapter without a number keeps the list.
+    #[test]
+    fn an_unnumbered_chapter_is_in_its_series() {
+        let tmp = std::env::temp_dir().join(format!("kitab-extra-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let dir = tmp.join("Orchard");
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = ["Orchard 01.cbz", "Orchard 02.cbz", "Afterword.cbz"].map(|f| dir.join(f));
+        for f in &files {
+            std::fs::write(f, b"x").unwrap();
+        }
+        assert_eq!(series_chapters(&files[2]).unwrap(), files);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// GitHub #204: folders differing only in case are one only on Windows.
+    #[test]
+    fn case_tells_folders_apart_off_windows() {
+        let same = path_key(Path::new("Willow/1.cbz")) == path_key(Path::new("willow/1.cbz"));
+        assert_eq!(same, cfg!(windows));
     }
 
     #[test]

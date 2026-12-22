@@ -10,6 +10,7 @@
 
 use super::{Workspace, series};
 use crate::icons::icon;
+use crate::library::RecentItem;
 use crate::menu::MenuItem;
 use crate::style::Style;
 use crate::tooltip::Tip;
@@ -22,7 +23,7 @@ use kitab_os::trash::move_to_trash;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-/// The cards picked on Home, by the path each opens.
+/// The cards picked on Home, by [`pick_key`].
 #[derive(Default)]
 pub(super) struct Picked {
     set: HashSet<PathBuf>,
@@ -41,8 +42,23 @@ enum Act {
 }
 
 impl Workspace {
-    pub(super) fn is_picked(&self, path: &std::path::Path) -> bool {
-        self.home_pick.shelf == self.home_shelf_key() && self.home_pick.set.contains(path)
+    pub(super) fn is_picked(&self, key: &std::path::Path) -> bool {
+        self.home_pick.shelf == self.home_shelf_key() && self.home_pick.set.contains(key)
+    }
+
+    /// What picking `item`'s card holds on to.
+    pub(super) fn item_key(&self, item: &RecentItem) -> PathBuf {
+        pick_key(item, self.series_card(&item.path))
+    }
+
+    /// The series whose card was picked, by its key.
+    fn picked_series(&self, key: &std::path::Path) -> Option<&series::Series> {
+        let shelf = match self.shelves.kind {
+            crate::library::ShelfKind::Series => &self.shelves.series,
+            crate::library::ShelfKind::Recent => &self.shelves.recent_series,
+            _ => return None,
+        };
+        shelf.values().find(|s| s.root == key)
     }
 
     fn picking(&self) -> bool {
@@ -69,13 +85,14 @@ impl Workspace {
             return false;
         }
         let slice = self.home_slice();
-        let at = |p: &std::path::Path| slice.iter().position(|i| i.path == p);
+        let keys: Vec<PathBuf> = slice.iter().map(|i| self.item_key(i)).collect();
+        let at = |p: &std::path::Path| keys.iter().position(|k| k == p);
         if m.shift
             && let Some(a) = self.home_pick.anchor.as_deref().and_then(at)
             && let Some(b) = at(path)
         {
             let (lo, hi) = (a.min(b), a.max(b));
-            let run: Vec<PathBuf> = slice[lo..=hi].iter().map(|i| i.path.clone()).collect();
+            let run = keys[lo..=hi].to_vec();
             self.home_pick.set.extend(run);
         } else if !self.home_pick.set.remove(path) {
             self.home_pick.set.insert(path.to_path_buf());
@@ -110,7 +127,7 @@ impl Workspace {
     }
 
     fn pick_all(&mut self, cx: &mut Context<Self>) {
-        let all: HashSet<PathBuf> = self.home_slice().iter().map(|i| i.path.clone()).collect();
+        let all: HashSet<PathBuf> = self.home_slice().iter().map(|i| self.item_key(i)).collect();
         self.home_pick.set = all;
         self.home_pick.shelf = self.home_shelf_key();
         cx.notify();
@@ -129,27 +146,37 @@ impl Workspace {
         }
     }
 
-    /// The books the picked cards stand for: a series' card for each
-    /// chapter of it Kitab knows (the library is asked off the UI thread).
+    /// Let go of picked cards the shelf no longer shows, so the bar never
+    /// acts on a book that left it (GitHub #143).
+    pub(super) fn prune_picked(&mut self) {
+        if self.home_pick.shelf != self.home_shelf_key() || self.home_pick.set.is_empty() {
+            return;
+        }
+        let shown: HashSet<PathBuf> = self.home_slice().iter().map(|i| self.item_key(i)).collect();
+        self.home_pick.keep_shown(&shown);
+    }
+
+    /// The books the picked cards stand for, and the chapters of the picked
+    /// series' cards (those the library knows are added off the UI thread).
     fn picked_books(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
         let mut books = Vec::new();
-        let mut roots = Vec::new();
+        let mut chapters = Vec::new();
         for p in &self.home_pick.set {
-            match self.series_card(p) {
-                Some(s) => roots.push(s.root.clone()),
+            match self.picked_series(p) {
+                Some(s) => chapters.extend(s.chapters.iter().cloned()),
                 None => books.push(p.clone()),
             }
         }
-        (books, roots)
+        (books, chapters)
     }
 
     /// The bulk action `act` on every picked book, then Home again.
     fn pick_act(&mut self, act: Act, cx: &mut Context<Self>) {
-        let (books, roots) = self.picked_books();
+        let (books, chapters) = self.picked_books();
         let library = self.library.clone();
         cx.spawn(async move |this, cx| {
             cx.background_spawn(async move {
-                for p in with_chapters(books, &roots, &*library) {
+                for p in with_chapters(books, &chapters, &*library) {
                     match act {
                         Act::Favourite(on) => library.set_favourite(&p, on),
                         Act::Finished => library.set_finished(&p, true),
@@ -180,7 +207,7 @@ impl Workspace {
             .home_pick
             .set
             .iter()
-            .any(|p| self.series_card(p).is_some());
+            .any(|p| self.picked_series(p).is_some());
         let trash = crate::i18n::trash_name();
         let (title, detail, yes) = if bin {
             (
@@ -225,7 +252,7 @@ impl Workspace {
             &[yes, crate::i18n::tr("Cancel")],
             cx,
         );
-        let (books, roots) = self.picked_books();
+        let (books, chapters) = self.picked_books();
         let library = self.library.clone();
         cx.spawn_in(window, async move |this, cx| {
             if answer.await.ok() != Some(0) {
@@ -234,7 +261,7 @@ impl Workspace {
             let all = cx
                 .background_spawn({
                     let library = library.clone();
-                    async move { with_chapters(books, &roots, &*library) }
+                    async move { with_chapters(books, &chapters, &*library) }
                 })
                 .await;
             // A tab on a file going to the bin lets go of it first.
@@ -450,20 +477,42 @@ impl Workspace {
     }
 }
 
-/// `books`, and every document the library knows in each series root of
-/// `roots` (its chapters, its season folders' too).
+/// The key a card is picked by: its file, but a series' card by the series'
+/// folder. Recent can show a chapter's own card beside the card of its series
+/// that opens the same file; picking one must not pick the other (GitHub #197).
+fn pick_key(item: &RecentItem, series: Option<&series::Series>) -> PathBuf {
+    match series {
+        // The "Chapter 3 of 4" line tells the two apart.
+        Some(s) if s.card.author == item.author => s.root.clone(),
+        _ => item.path.clone(),
+    }
+}
+
+impl Picked {
+    /// Only the picked cards in `shown` stay, the Shift+click start too.
+    fn keep_shown(&mut self, shown: &HashSet<PathBuf>) {
+        self.set.retain(|p| shown.contains(p));
+        if self.anchor.as_ref().is_some_and(|a| !shown.contains(a)) {
+            self.anchor = None;
+        }
+    }
+}
+
+/// `books`, and the picked series' `chapters` the library knows. Only those:
+/// another series in a folder inside is left alone (GitHub #169).
 fn with_chapters(
     mut books: Vec<PathBuf>,
-    roots: &[PathBuf],
+    chapters: &[PathBuf],
     library: &dyn crate::library::Library,
 ) -> Vec<PathBuf> {
-    if !roots.is_empty() {
+    if !chapters.is_empty() {
+        let chapters: HashSet<String> = chapters.iter().map(|p| series::path_key(p)).collect();
         let known = library.shelf(
             crate::library::ShelfKind::All,
             crate::library::ShelfSort::Opened,
         );
         for item in known {
-            if series::is_comic(&item.path) && roots.iter().any(|r| item.path.starts_with(r)) {
+            if chapters.contains(&series::path_key(&item.path)) {
                 books.push(item.path);
             }
         }
@@ -471,4 +520,113 @@ fn with_chapters(
     let mut seen = HashSet::new();
     books.retain(|p| seen.insert(p.clone()));
     books
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::{Library, ShelfKind, ShelfSort};
+
+    struct All(Vec<RecentItem>);
+
+    impl Library for All {
+        fn opened(
+            &self,
+            _: &std::path::Path,
+            _: &kitab_core::DocInfo,
+            _: bool,
+        ) -> Option<kitab_core::ReadingState> {
+            None
+        }
+        fn mark_opened(&self, _: &std::path::Path) {}
+        fn save_state(&self, _: &std::path::Path, _: kitab_core::ReadingState) {}
+        fn recent(&self, _: usize) -> Vec<RecentItem> {
+            Vec::new()
+        }
+        fn save_session(&self, _: Vec<crate::library::SessionTab>) {}
+        fn end_session(&self) {}
+        fn last_session(&self) -> Vec<crate::library::SessionTab> {
+            Vec::new()
+        }
+        fn shelf(&self, _: ShelfKind, _: ShelfSort) -> Vec<RecentItem> {
+            self.0.clone()
+        }
+    }
+
+    /// GitHub #197: the chapter's own card and its series' card on Recent are
+    /// picked apart, and the chapter's stands for that one file.
+    #[test]
+    fn a_book_card_is_not_picked_as_its_series() {
+        let tmp = std::env::temp_dir().join(format!("kitab-pick-one-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let dir = tmp.join("Orchard");
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = ["Orchard 01.cbz", "Orchard 02.cbz", "Afterword.cbz"].map(|f| dir.join(f));
+        for f in &files {
+            std::fs::write(f, b"x").unwrap();
+        }
+        // Afterword read last: the series' card opens it too.
+        let recent = vec![item(files[2].clone(), 3), item(files[0].clone(), 2)];
+        let (shown, found) = series::group_recent(recent.clone(), &recent);
+        assert_eq!(shown[0].path, shown[1].path);
+        let keys: Vec<PathBuf> = shown
+            .iter()
+            .map(|i| pick_key(i, found.get(&i.path)))
+            .collect();
+        assert_eq!(keys, [files[2].clone(), dir.clone()]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn item(path: PathBuf, at: i64) -> RecentItem {
+        RecentItem {
+            path,
+            title: String::new(),
+            author: None,
+            format: kitab_core::Format::Cbz,
+            progress: 0.5,
+            last_opened_ms: at,
+            missing: false,
+            favourite: false,
+        }
+    }
+
+    /// GitHub #169: a series in a folder inside another, not one of its
+    /// seasons, is left alone when the outer one is picked.
+    #[test]
+    fn a_series_card_stands_for_its_own_chapters_only() {
+        let tmp = std::env::temp_dir().join(format!("kitab-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let outer = tmp.join("Orchard");
+        let inner = outer.join("Sketchbook");
+        std::fs::create_dir_all(&inner).unwrap();
+        let files = [
+            outer.join("Orchard 01.cbz"),
+            outer.join("Orchard 02.cbz"),
+            inner.join("Meadow 01.cbz"),
+            inner.join("Meadow 02.cbz"),
+        ];
+        for f in &files {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let items: Vec<RecentItem> = files.iter().map(|f| item(f.clone(), 1)).collect();
+        let found = series::find_series(&items);
+        let orchard = found.iter().find(|s| s.root == outer).unwrap();
+        let mut acted = with_chapters(Vec::new(), &orchard.chapters, &All(items));
+        acted.sort();
+        assert_eq!(acted, files[..2]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// GitHub #143.
+    #[test]
+    fn a_card_that_left_the_shelf_is_let_go() {
+        let mut picked = Picked {
+            set: ["a", "b"].map(PathBuf::from).into(),
+            anchor: Some("b".into()),
+            shelf: 1,
+        };
+        picked.keep_shown(&["a", "c"].map(PathBuf::from).into());
+        assert_eq!(picked.set, ["a"].map(PathBuf::from).into());
+        assert_eq!(picked.anchor, None);
+    }
 }
