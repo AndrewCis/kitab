@@ -7,8 +7,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.60.0] - 2026-12-23
+
+More than 70 fixes: merging PDFs keeps notes, forms and Contents, Undo and saving are safer, and Find, collections, Markdown and page tools do what they say.
+
+Closes GitHub #102, #104, #105, #107, #108, #109, #110, #111, #113, #115, #119, #120, #122, #123, #124, #127, #128, #131, #132, #136, #137, #140, #143, #146, #147, #148, #149, #151, #152, #154, #155, #156, #157, #158, #159, #160, #161, #162, #163, #164, #165, #166, #167, #168, #169, #170, #171, #172, #176, #181, #184, #185, #186, #187, #188, #189, #190, #191, #195, #199, #200, #204, #205, #206, #207, #210, #211, #213, #214, #215, #216, #218 and #219.
+
 ### Fixed
+
+**Merging and page tools**
+- **Merged and inserted pages keep their notes, highlights and links** (GitHub #110), and form fields keep their filled-in answers. Signed signature fields are left out, as is a field whose name the new file already has.
+- **A merged PDF keeps each file's Contents list** (GitHub #149).
+- **Hidden layers stay hidden in merged and inserted pages** (GitHub #107).
+- **Long merges are faster**, and the merged file is smaller when files share fonts and pictures.
+- **A removed page takes its form fields with it** (GitHub #104): their names and values stayed in the new PDF.
+- **A moved page keeps its size, crop and rotation** (GitHub #108).
+- **A thumbnail's own buttons leave the picked pages picked** (GitHub #137) in Arrange pages.
+- **Watermarks print accented letters and symbols** (GitHub #127) instead of question marks.
+- **Photos made into a PDF are mirrored when the camera says so** (GitHub #124).
+- **Saved forms read right in other apps** (GitHub #113, #115): check boxes, and lists that kept an old choice.
+
+**Notes and marks**
+- **Undo brings back the right thing**: a PDF's own annotation you erased (GitHub #120), and an edited note's old text in one step (GitHub #109). Erasing a new note clears Redo (GitHub #166).
+- **Closing asks when a note's new text isn't saved** (GitHub #102).
+- **Editing a note keeps its colour and text size** (GitHub #200).
+- **Ctrl+S works straight after the note editor closes** (GitHub #161).
+- **A form field shown in several boxes updates in all of them at once** (GitHub #119).
+
+**Reading**
+- **A footnote's card closes when you go to another page** (GitHub #147); scrolling leaves it open. A note's own numbered steps show in its preview (GitHub #146).
+- **The zoom percentage in the dock is a button** (GitHub #211): click it for actual size, as in the title bar.
+- **Ctrl+G shows its page field** with the bottom dock hidden (GitHub #160) and in minimal mode with the page navigator hidden. Typing in it no longer turns the page (GitHub #205), and it takes a whole page label (GitHub #176).
+- **Any click in the window ends middle-click scrolling**, Find's button too (GitHub #210).
+- **N moves past a two-page spread** (GitHub #184), and zooming one with uneven pages keeps your place (GitHub #162).
+- **Double-click selects the right word** at the end of a line (GitHub #164) and with a decomposed accent (GitHub #163).
+- **A restored tab keeps its saved place until you look at it** (GitHub #188), and moves its book to the top of Recent once you do (GitHub #189). A reading place you cleared stays cleared (GitHub #155).
+- **Page labels with dashes and quotes read right** (GitHub #156).
+- **EPUBs with a single-quoted page size open at that size** (GitHub #199), and DjVu text can be selected on turned pages (GitHub #171).
+- **More Indic scripts show on Linux** (GitHub #106).
+
+**Find**
+- **A match off to the side comes into view** (GitHub #170), also on a spread's second page (GitHub #172).
+- **Match case and Whole word work in Markdown and text files** (GitHub #190), and a letter such as İ no longer makes its line case-sensitive (GitHub #152).
+- **A Greek final sigma matches any sigma** (GitHub #153).
+
+**Home, settings and shortcuts**
+- **Renaming a collection to a name that's taken says so** (GitHub #215) and keeps the window open.
+- **Picking books acts only on the books picked** (GitHub #169, #197), and a series keeps its unnumbered chapters (GitHub #143, #185, #204).
+- **Both collection menus list every collection** (GitHub #151), not only twelve.
+- **Search works again after Esc clears it** (GitHub #167).
+- **Work that couldn't be restored is kept** (GitHub #111), for a file on an unplugged drive, say, and offered again.
+- **Commands from the palette run on the page** (GitHub #154), and it shows only keys in force (GitHub #219).
+- **A function key given to a Find field command works there** (GitHub #140).
+- **Settings search finds Back up Kitab and Restore from a backup** (GitHub #218).
+
+**Markdown, text and data files**
+- **Saving keeps the file's own line endings** (GitHub #216, #165), and the editor closes only once the file is written (GitHub #112). Undoing back to the saved text is no longer unsaved (GitHub #207).
+- **Enter before a list item no longer doubles its bullet** (GitHub #214).
+- **Format and Minify keep JSON comments from swallowing settings** (GitHub #105), and Copy path reads escaped names (GitHub #158).
+- **CSV copied as a table keeps line breaks and pipes in their cells** (GitHub #157, #191).
+- **Relative links and pictures with %20 and .. open** (GitHub #132), in the tab already open (GitHub #195).
+- **MDX text no longer disappears** after brackets in strings (GitHub #128) or a comment mark in inline code (GitHub #148).
+- **Heading links go to the right heading** (GitHub #136, #131).
+- **The key that starts editing a text file is typed** (GitHub #206).
 - **Copy text without timings keeps the dialogue from labeled WebVTT cues** (GitHub #159). Kitab now leaves out cue identifiers such as `scene-A` and keeps lines labeled `NOTEBOOK`.
+
+**Export and the command line**
+- **Pictures come out in their own colours and with see-through parts** (GitHub #168, #186), and only the files written are listed (GitHub #123).
+- **Markdown export links pictures whose names have # or brackets** (GitHub #122), and those in a folder beside the file (GitHub #181). A picture folder that was already there is never removed (GitHub #213).
+- **A command after `--json` runs on macOS and Linux** (GitHub #187) instead of opening a window.
 
 ## [1.50.4] - 2026-12-22
 
