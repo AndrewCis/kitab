@@ -8,7 +8,7 @@ use crate::out::{CliError, Result, count};
 use kitab_core::{FindOptions, Format, RenderRequest, SigCoverage, SigModification, SigStatus};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Form fields are counted page by page; past this many pages it isn't
 /// cheap enough for `info`, and the count is left out.
@@ -371,20 +371,54 @@ pub fn markdown(cx: &mut Cx) -> Result<()> {
 }
 
 /// How the Markdown links a picture folder: relative to the Markdown file
-/// when the folder is beside or under it, else the folder as given.
+/// when the folder is under it or was named by a relative path, else the
+/// folder as given.
 fn link_prefix(dir: &Path, out: Option<&Path>) -> String {
     let base = out.and_then(Path::parent).unwrap_or(Path::new(""));
-    let rel = if base.as_os_str().is_empty() {
-        Some(dir.to_path_buf())
+    let link = if base.as_os_str().is_empty() {
+        dir.to_path_buf()
     } else {
-        dir.strip_prefix(base).ok().map(Path::to_path_buf)
+        match dir.strip_prefix(base) {
+            Ok(under) => under.to_path_buf(),
+            // Named from the current folder, so walk there from the file's.
+            Err(_) if dir.is_relative() => relative(dir, base).unwrap_or_else(|| dir.to_path_buf()),
+            Err(_) => dir.to_path_buf(),
+        }
     };
-    let link = rel.unwrap_or_else(|| dir.to_path_buf());
     let mut s = shown(&link);
     if !s.ends_with('/') {
         s.push('/');
     }
     s
+}
+
+/// The way from the folder `base` to `dir`, both as named from the current
+/// folder. `None` across drives.
+fn relative(dir: &Path, base: &Path) -> Option<PathBuf> {
+    let full = |p: &Path| -> Option<PathBuf> {
+        let mut out = PathBuf::new();
+        for part in std::path::absolute(p).ok()?.components() {
+            match part {
+                Component::ParentDir => {
+                    out.pop();
+                }
+                part => out.push(part),
+            }
+        }
+        Some(out)
+    };
+    let (dir, base) = (full(dir)?, full(base)?);
+    let same = dir
+        .components()
+        .zip(base.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    // Nothing shared: another drive.
+    if same == 0 {
+        return None;
+    }
+    let up = base.components().skip(same).map(|_| Component::ParentDir);
+    Some(up.chain(dir.components().skip(same)).collect())
 }
 
 pub fn search(cx: &mut Cx) -> Result<()> {
@@ -730,4 +764,26 @@ pub fn verify(cx: &mut Cx) -> Result<()> {
         &human,
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picture_folders_are_linked_from_the_markdown_file() {
+        let link = |dir: &str, out: &str| link_prefix(Path::new(dir), Some(Path::new(out)));
+        assert_eq!(link("docs/pics", "docs/a.md"), "pics/");
+        assert_eq!(link("pics", "a.md"), "pics/");
+        // Beside the Markdown file's folder, or elsewhere from here.
+        assert_eq!(link("pics", "docs/a.md"), "../pics/");
+        assert_eq!(link("docs/../pics", "docs/a.md"), "../pics/");
+        assert_eq!(link("x/y", "docs/deep/a.md"), "../../x/y/");
+        let far = std::env::temp_dir().join("kitab-pics");
+        assert_eq!(
+            link_prefix(&far, Some(Path::new("docs/a.md"))),
+            format!("{}/", shown(&far))
+        );
+        assert_eq!(link_prefix(Path::new("pics"), None), "pics/");
+    }
 }
