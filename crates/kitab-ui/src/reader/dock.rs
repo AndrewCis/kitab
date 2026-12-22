@@ -585,6 +585,7 @@ impl Reader {
             // the title bar.
             None => {
                 let el = crate::kbd::stop(div().id(b.id), st)
+                    .debug_selector(|| "dock-percent".into())
                     .when(!upright, |d| d.min_w(px(46.0)).h(px(28.0)))
                     .when(upright, |d| d.w_full().py(px(2.0)).text_size(px(10.5)))
                     .flex()

@@ -60,6 +60,8 @@ mod system;
 pub(crate) mod title_actions;
 mod tools_ui;
 mod trash_file;
+#[cfg(test)]
+mod window_tests;
 mod zoom_ui;
 pub use system::VERSION;
 use tools_ui::ToolsState;

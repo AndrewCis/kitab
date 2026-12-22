@@ -4784,6 +4784,7 @@ impl Reader {
         let current = self.page_label(self.current_page(), st);
         div()
             .id("page-field")
+            .debug_selector(|| "page-field".into())
             .key_context(PAGE_FIELD)
             .track_focus(&self.page_focus)
             .on_action(cx.listener(|r, _: &ConfirmPage, window, cx| r.confirm_page(window, cx)))

@@ -66,6 +66,22 @@ impl Reader {
         .detach();
     }
 
+    #[cfg(test)]
+    pub(crate) fn note_open(&self) -> bool {
+        self.note.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn show_test_note(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.note = Some(NotePop {
+            mark: "1".into(),
+            text: "A note.".into(),
+            at,
+            target: LinkTarget::Page { page: 9, y: None },
+        });
+        cx.notify();
+    }
+
     pub(super) fn close_note(&mut self, cx: &mut Context<Self>) -> bool {
         let open = self.note.take().is_some();
         if open {

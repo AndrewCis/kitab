@@ -146,7 +146,8 @@ impl gpui::Global for Unrevealed {}
 const REVEAL_AT_LATEST: std::time::Duration = std::time::Duration::from_millis(700);
 
 pub(crate) fn hwnd_of(window: &gpui::Window) -> Option<isize> {
-    #[cfg(windows)]
+    // A test's window has none, and panics when asked.
+    #[cfg(all(windows, not(test)))]
     {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         if let Ok(RawWindowHandle::Win32(h)) =

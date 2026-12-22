@@ -39,5 +39,10 @@ raw-window-handle = "0.6"
 smol = "2"
 resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 
+[dev-dependencies]
+# Window tests (shell/window_tests.rs): real clicks and keys, no screen.
+# Tests only; what ships is built without it.
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

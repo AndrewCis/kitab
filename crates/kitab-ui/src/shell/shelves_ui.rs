@@ -1039,7 +1039,7 @@ impl Workspace {
     }
 
     /// The name sheet: a new collection (with `add` in it), or a rename.
-    fn name_collection(
+    pub(super) fn name_collection(
         &mut self,
         rename: Option<i64>,
         add: Option<PathBuf>,
@@ -1078,6 +1078,12 @@ impl Workspace {
             _sub: sub,
         });
         cx.notify();
+    }
+
+    /// Whether the naming sheet is open, and says the name was refused.
+    #[cfg(test)]
+    pub(super) fn naming_refused(&self) -> Option<bool> {
+        self.shelves.naming.as_ref().map(|s| s.refused)
     }
 
     pub(super) fn close_naming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
