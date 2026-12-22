@@ -314,6 +314,8 @@ const INDEX: &[(Section, &str, &str)] = &[
         "library database vacuum",
     ),
     (Section::Advanced, "Data folder", "location storage files"),
+    (Section::Advanced, "Back up Kitab", "backup restore"),
+    (Section::Advanced, "Restore from a backup", "backup restore"),
     (
         Section::Advanced,
         "Command line",
@@ -440,6 +442,18 @@ mod tests {
         );
         for w in ["command line", "terminal", "CLI", "agent", "PATH"] {
             assert!(matches(w).iter().any(|(_, t)| *t == "Command line"), "{w}");
+        }
+        // GitHub #218.
+        for q in ["backup", "Back up Kitab"] {
+            assert!(matches(q).iter().any(|(_, t)| *t == "Back up Kitab"), "{q}");
+        }
+        for q in ["backup", "Restore from a backup"] {
+            assert!(
+                matches(q)
+                    .iter()
+                    .any(|(_, t)| *t == "Restore from a backup"),
+                "{q}"
+            );
         }
         assert!(matches("next chapter").iter().any(|(_, t)| *t == "Comics"));
         assert!(
