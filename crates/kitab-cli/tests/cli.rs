@@ -494,6 +494,17 @@ fn pictures_out_and_back_in() {
         run(&["images", &fx("10-scanned-and-images.pdf"), "-o", &s(&pics)]).code,
         5
     );
+    // With it, only what was written is listed, not what else is there.
+    std::fs::write(pics.join("old.png"), b"older").expect("writes");
+    let again = ok_json(&[
+        "images",
+        &fx("10-scanned-and-images.pdf"),
+        "-o",
+        &s(&pics),
+        "--force",
+    ]);
+    assert_eq!(again["files"], v["files"]);
+    std::fs::remove_file(pics.join("old.png")).expect("removes");
     let out = dir.join("album.pdf");
     let out_s = s(&out);
     let mut args: Vec<&str> = vec!["images-to-pdf"];
