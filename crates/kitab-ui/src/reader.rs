@@ -2147,6 +2147,10 @@ impl Reader {
     }
 
     fn go_to_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        // A footnote's or a link's card belongs to the page left behind
+        // (GitHub #147).
+        self.close_note(cx);
+        self.close_link_preview(cx);
         let page = page.min(self.page_count().saturating_sub(1));
         self.list.scroll_to(ListOffset {
             item_ix: self.row_lead(page),
