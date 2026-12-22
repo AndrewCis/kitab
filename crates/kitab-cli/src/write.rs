@@ -377,15 +377,10 @@ pub fn images(cx: &mut Cx) -> Result<()> {
     cx.open_pdf(&path)?;
     cx.check_out_dir(&dir)?;
     let pw = cx.password()?;
-    let before: Vec<PathBuf> = listing(&dir);
-    let n =
+    let written =
         kitab_mupdf::pages::extract_images(&path, pw.as_deref(), &dir).map_err(CliError::engine)?;
-    let mut files: Vec<String> = listing(&dir)
-        .into_iter()
-        .filter(|p| !before.contains(p) || cx.force())
-        .filter(|p| p.extension().is_some_and(|e| e == "png"))
-        .map(|p| shown(&p))
-        .collect();
+    let n = written.len() as u32;
+    let mut files: Vec<String> = written.iter().map(|p| shown(p)).collect();
     files.sort();
     let human = if n == 0 {
         format!("{} has no pictures", shown(&path))
@@ -401,12 +396,6 @@ pub fn images(cx: &mut Cx) -> Result<()> {
         &human,
     );
     Ok(())
-}
-
-fn listing(dir: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(dir)
-        .map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).collect())
-        .unwrap_or_default()
 }
 
 pub fn watermark(cx: &mut Cx) -> Result<()> {

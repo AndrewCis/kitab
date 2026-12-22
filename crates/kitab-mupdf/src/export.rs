@@ -474,7 +474,21 @@ pub(crate) fn picture_png(image: &Image) -> Option<Vec<u8>> {
     if u64::from(image.width()) * u64::from(image.height()) > MAX_PICTURE_PIXELS {
         return None;
     }
-    let pixmap = image.to_pixmap().ok()?;
+    png_of(image)
+}
+
+/// [`picture_png`] whatever the picture's size, for "extract the pictures",
+/// which takes them all.
+pub(crate) fn png_of(image: &Image) -> Option<Vec<u8>> {
+    let mut pixmap = image.to_pixmap().ok()?;
+    // Transparency a PDF keeps beside the picture (its soft mask or
+    // stencil), which `to_pixmap` leaves out.
+    if let Some(mask) = image.mask()
+        && u64::from(mask.width()) * u64::from(mask.height()) <= MAX_PICTURE_PIXELS
+        && let Some(cut) = masked(&pixmap, &mask)
+    {
+        pixmap = cut;
+    }
     let mut png = Vec::new();
     if pixmap.write_to(&mut png, ImageFormat::PNG).is_err() {
         // MuPDF writes PNG only from grey and RGB; CMYK scans need turning
@@ -484,6 +498,54 @@ pub(crate) fn picture_png(image: &Image) -> Option<Vec<u8>> {
         rgb.write_to(&mut png, ImageFormat::PNG).ok()?;
     }
     Some(png)
+}
+
+/// `src` as RGB with `mask`'s grey as its alpha, the mask stretched to the
+/// picture's size. `None` when either can't be read that way.
+fn masked(src: &Pixmap, mask: &Image) -> Option<Pixmap> {
+    let converted;
+    let src = if src.color_space()?.is_cmyk() {
+        converted = cmyk_to_rgb(src)?;
+        &converted
+    } else {
+        src
+    };
+    let space = src.color_space()?;
+    if !space.is_rgb() && !space.is_gray() {
+        return None;
+    }
+    let mask = mask.to_pixmap().ok()?;
+    let (w, h) = (src.width() as usize, src.height() as usize);
+    let (mw, mh) = (mask.width() as usize, mask.height() as usize);
+    let (n, mn) = (usize::from(src.n()), usize::from(mask.n()));
+    let colours = n - usize::from(src.alpha());
+    let mut dst = Pixmap::new_with_w_h(
+        &Colorspace::device_rgb(),
+        i32::try_from(w).ok()?,
+        i32::try_from(h).ok()?,
+        true,
+    )
+    .ok()?;
+    let stride = usize::try_from(src.stride()).ok()?;
+    let mask_stride = usize::try_from(mask.stride()).ok()?;
+    let dst_stride = usize::try_from(dst.stride()).ok()?;
+    let from = src.samples();
+    let cover = mask.samples();
+    let to = dst.samples_mut();
+    for y in 0..h {
+        for x in 0..w {
+            let s = from.get(y * stride + x * n..y * stride + x * n + n)?;
+            let m = u32::from(*cover.get(y * mh / h * mask_stride + x * mw / w * mn)?);
+            let d = to.get_mut(y * dst_stride + x * 4..y * dst_stride + x * 4 + 4)?;
+            // Samples are premultiplied, so colour and alpha scale alike.
+            let scale = |v: u8| ((u32::from(v) * m + 127) / 255) as u8;
+            for i in 0..3 {
+                d[i] = scale(s[if colours == 1 { 0 } else { i }]);
+            }
+            d[3] = scale(if src.alpha() { s[colours] } else { 255 });
+        }
+    }
+    Some(dst)
 }
 
 /// A CMYK pixmap as RGB (the simple formula; colour management isn't worth

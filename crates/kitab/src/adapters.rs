@@ -318,7 +318,7 @@ impl DocEngine for MupdfEngine {
                 format!("Saved the text of {}", n(count as usize, "page", "pages"))
             }
             PageOp::Images => {
-                let count = p::extract_images(src, password, out)?;
+                let count = p::extract_images(src, password, out)?.len() as u32;
                 if count == 0 {
                     return Err("this PDF has no pictures".into());
                 }

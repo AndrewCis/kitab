@@ -5,10 +5,10 @@
 //! `src` and writes a new file; the original is never changed.
 
 use crate::tools::{open_pdf, same_file, save_pdf};
+use mupdf::TextPageFlags;
 use mupdf::pdf::{PageSelection, PdfDocument, PdfObject, PdfWriteOptions};
 use mupdf::text_page::TextBlockType;
-use mupdf::{ImageFormat, TextPageFlags};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn guard(src: &Path, out: &Path) -> Result<(), String> {
     if same_file(src, out) {
@@ -428,12 +428,16 @@ pub fn extract_text(src: &Path, password: Option<&str>, out: &Path) -> Result<u3
 }
 
 /// Every picture on the pages, as PNG files in `dir` ("page 3 - 1.png").
-/// Returns how many were written.
-pub fn extract_images(src: &Path, password: Option<&str>, dir: &Path) -> Result<u32, String> {
+/// Returns the files written.
+pub fn extract_images(
+    src: &Path,
+    password: Option<&str>,
+    dir: &Path,
+) -> Result<Vec<PathBuf>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let doc = open_pdf(src, password)?;
     let total = count(&doc)?;
-    let mut written = 0u32;
+    let mut written = Vec::new();
     for i in 0..total {
         let page = doc.load_page(i as i32).map_err(|e| e.to_string())?;
         let stext = page
@@ -445,18 +449,16 @@ pub fn extract_images(src: &Path, password: Option<&str>, dir: &Path) -> Result<
                 continue;
             }
             let Some(image) = block.image() else { continue };
-            let Ok(pixmap) = image.to_pixmap() else {
+            // Made in memory first, so a picture that can't be saved leaves
+            // no empty file behind.
+            let Some(png) = crate::export::png_of(&image) else {
                 continue;
             };
             n += 1;
             let path = dir.join(format!("page {} - {n}.png", i + 1));
-            let name = path
-                .to_str()
-                .ok_or("the folder's name is not valid Unicode")?;
-            pixmap
-                .save_as(name, ImageFormat::PNG)
+            std::fs::write(&path, png)
                 .map_err(|e| format!("could not write {}: {e}", path.display()))?;
-            written += 1;
+            written.push(path);
         }
     }
     Ok(written)
@@ -465,7 +467,6 @@ pub fn extract_images(src: &Path, password: Option<&str>, dir: &Path) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -574,6 +575,70 @@ mod tests {
         assert!(m[1] > 0.99 && (m[4] - 576.0).abs() < 1e-3, "{m:?}");
         let m = placement(b, 270, 10.0, 10.0, false);
         assert!(m[1] < -0.99 && (m[4] - 24.0).abs() < 1e-3);
+    }
+
+    /// A page showing a 2×1 red picture (object 5), and the PNG it comes out
+    /// as, read back: its pixels, premultiplied.
+    fn extracted(name: &str, picture: &str, mask: &str) -> Vec<u8> {
+        use crate::test_pdf::{build, stream};
+        let page = stream("", "q 100 0 0 50 0 0 cm /Im Do Q");
+        let pdf = build(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 50] /Contents 4 0 R \
+             /Resources << /XObject << /Im 5 0 R >> >> >>",
+            &page,
+            picture,
+            mask,
+        ]);
+        let src = temp(&format!("{name}.pdf"));
+        std::fs::write(&src, pdf).unwrap();
+        let dir = temp(name);
+        let files = extract_images(&src, None, &dir).unwrap();
+        assert_eq!(files.len(), 1, "{name}");
+        assert!(std::fs::metadata(&files[0]).unwrap().len() > 0);
+        mupdf::Image::from_file(files[0].to_str().unwrap())
+            .unwrap()
+            .to_pixmap()
+            .unwrap()
+            .samples()
+            .to_vec()
+    }
+
+    #[test]
+    fn cmyk_pictures_and_masks_come_out_as_they_look() {
+        use crate::test_pdf::stream;
+        let image = "/Type /XObject /Subtype /Image /Width 2 /Height 1 /BitsPerComponent 8 \
+                     /Filter /ASCIIHexDecode";
+        let cmyk = stream(
+            &format!("{image} /ColorSpace /DeviceCMYK"),
+            "00FFFF0000FFFF00>",
+        );
+        assert_eq!(extracted("cmyk", &cmyk, "null"), [255, 0, 0, 255, 0, 0]);
+        // A soft mask: the left pixel clear, the right one half there.
+        let soft = stream(&format!("{image} /ColorSpace /DeviceGray"), "0080>");
+        let red = stream(
+            &format!("{image} /ColorSpace /DeviceRGB /SMask 6 0 R"),
+            "FF0000FF0000>",
+        );
+        assert_eq!(
+            extracted("soft-mask", &red, &soft),
+            [0, 0, 0, 0, 128, 0, 0, 128]
+        );
+        // A stencil mask (1 paints nothing), and a mask of a CMYK picture.
+        let stencil = stream(
+            "/Type /XObject /Subtype /Image /Width 2 /Height 1 /ImageMask true \
+             /BitsPerComponent 1 /Filter /ASCIIHexDecode",
+            "80>",
+        );
+        let cmyk = stream(
+            &format!("{image} /ColorSpace /DeviceCMYK /Mask 6 0 R"),
+            "00FFFF0000FFFF00>",
+        );
+        assert_eq!(
+            extracted("stencil", &cmyk, &stencil),
+            [0, 0, 0, 0, 255, 0, 0, 255]
+        );
     }
 
     #[test]
