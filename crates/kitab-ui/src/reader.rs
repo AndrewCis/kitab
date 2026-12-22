@@ -1068,9 +1068,10 @@ impl Reader {
                     }
                     let mtime = meta.modified().ok();
                     let bytes = std::fs::read(&path).map_err(|_| OpenError::NotFound)?;
-                    // CRLF files edit as LF lines (the editor's own).
-                    let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
-                    let doc = markdown::code_doc(lang, &text);
+                    // `source` stays as on disk; CRLF files edit as LF lines.
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    let lf = crate::edit_buffer::to_lf(&text);
+                    let doc = markdown::code_doc(lang, &lf);
                     let info = DocInfo {
                         format: kitab_core::Format::Code,
                         title: None,
@@ -1085,18 +1086,18 @@ impl Reader {
                         right_to_left: false,
                         page_labels: None,
                     };
-                    Ok((doc, info, text, mtime))
+                    Ok((doc, info, text, lf, mtime))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| match loaded {
-                Ok((doc, info, source, mtime)) => {
+                Ok((doc, info, source, lf, mtime)) => {
                     let dir = this
                         .path
                         .parent()
                         .map(|p| p.to_path_buf())
                         .unwrap_or_default();
                     this.md_sel.reset();
-                    let mut editor = editor::Editor::for_code(source.clone(), lang, cx);
+                    let mut editor = editor::Editor::for_code(lf, lang, cx);
                     let last = editor.buf.line_count().saturating_sub(1);
                     let line = ((place.clamp(0.0, 1.0) * last as f32).round() as usize).min(last);
                     if line > 0 {

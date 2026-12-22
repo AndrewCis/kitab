@@ -5,8 +5,85 @@
 //! offsets on character boundaries; the IME speaks UTF-16, so conversions live
 //! here too.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::ops::Range;
+
+/// A file's text with the editor's own line endings (LF).
+pub fn to_lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
+/// `new` (LF) written with the line endings of `old`, the text it came from.
+/// In a file with both kinds, lines that didn't change keep their own and
+/// the others take the more common one.
+pub fn with_line_endings<'a>(old: &str, new: &'a str) -> Cow<'a, str> {
+    let crlf = old.matches("\r\n").count();
+    let lf = old.matches('\n').count() - crlf;
+    if crlf == 0 {
+        return new.into();
+    }
+    if lf == 0 {
+        return new.replace('\n', "\r\n").into();
+    }
+    /// A line's text and its ending ("" for a last line without one).
+    fn split(line: &str) -> (&str, &str) {
+        for end in ["\r\n", "\n"] {
+            if let Some(body) = line.strip_suffix(end) {
+                return (body, end);
+            }
+        }
+        (line, "")
+    }
+    let common = if crlf >= lf { "\r\n" } else { "\n" };
+    let old: Vec<_> = old.split_inclusive('\n').map(split).collect();
+    let new: Vec<_> = new.split_inclusive('\n').map(split).collect();
+    // Unchanged lines at the end, matched from the back.
+    let tail = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take_while(|(o, n)| o.0 == n.0)
+        .count();
+    /// How far ahead a line is looked for after lines were taken out.
+    const AHEAD: usize = 256;
+    let mut out = String::new();
+    let mut at = 0;
+    for (i, &(body, end)) in new.iter().enumerate() {
+        let found = if i >= new.len() - tail {
+            Some(old.len() - (new.len() - i))
+        } else {
+            (at..old.len().min(at + AHEAD)).find(|&j| old[j].0 == body)
+        };
+        out.push_str(body);
+        if !end.is_empty() {
+            let own = found.map(|j| old[j].1).filter(|e| !e.is_empty());
+            out.push_str(own.unwrap_or(common));
+        }
+        if let Some(j) = found {
+            at = j + 1;
+        }
+    }
+    out.into()
+}
+
+/// The text to write when saving `new` (LF) over `disk` (the file's bytes
+/// now, `None` if it is gone), given `source`, the text loaded or last saved.
+/// `None`: the file already holds it, so it is left byte for byte.
+pub fn save_text<'a>(disk: Option<&[u8]>, source: &'a str, new: &'a str) -> Option<Cow<'a, str>> {
+    let unedited = to_lf(source) == new;
+    let out = if unedited {
+        Cow::Borrowed(source)
+    } else {
+        with_line_endings(source, new)
+    };
+    match disk {
+        Some(d) if d == out.as_bytes() => None,
+        // Bytes that aren't UTF-8, and nothing edited: don't rewrite them.
+        Some(d) if unedited && String::from_utf8_lossy(d) == source => None,
+        _ => Some(out),
+    }
+}
 
 /// Undo steps kept.
 const UNDO_MAX: usize = 200;
@@ -26,6 +103,8 @@ struct Step {
     edits: Vec<Edit>,
     before: (usize, usize),
     after: (usize, usize),
+    /// The text's revision on either side.
+    revs: (u64, u64),
 }
 
 impl Step {
@@ -62,6 +141,11 @@ pub struct EditBuffer {
     pub marked: Option<Range<usize>>,
     /// Text differs from what was loaded or last saved.
     pub dirty: bool,
+    /// Which text this is: undo and redo bring a number back.
+    rev: u64,
+    last_rev: u64,
+    /// The revision on disk; `None` after recovered work was put back.
+    saved: Option<u64>,
 }
 
 fn line_starts(text: &str) -> Vec<usize> {
@@ -86,6 +170,9 @@ impl EditBuffer {
             goal_col: None,
             marked: None,
             dirty: false,
+            rev: 0,
+            last_rev: 0,
+            saved: Some(0),
         }
     }
 
@@ -168,7 +255,7 @@ impl EditBuffer {
 
     /// Record an edit just made. A typed character continuing a typing run
     /// joins the last step; anything else starts a new one.
-    fn record(&mut self, typing: bool, before: (usize, usize), edit: Edit) {
+    fn record(&mut self, typing: bool, before: (usize, usize), from: u64, edit: Edit) {
         let after = (self.anchor, self.head);
         if let (true, Some(step)) = (typing && self.typing, self.undo.back_mut()) {
             let old = step.bytes();
@@ -183,6 +270,7 @@ impl EditBuffer {
                 _ => step.edits.push(edit),
             }
             step.after = after;
+            step.revs.1 = self.rev;
             let new = step.bytes();
             self.undo_bytes = self.undo_bytes - old + new;
             self.trim_undo();
@@ -191,6 +279,7 @@ impl EditBuffer {
                 edits: vec![edit],
                 before,
                 after,
+                revs: (from, self.rev),
             });
         }
         self.typing = typing;
@@ -217,11 +306,16 @@ impl EditBuffer {
         let before = (self.anchor, self.head);
         let removed = self.text[start..end].to_string();
         self.splice(start, end, with);
+        // A new revision, after the one the step came from.
+        let from = self.rev;
+        self.last_rev += 1;
+        self.rev = self.last_rev;
         self.head = start + with.len();
         self.anchor = self.head;
         self.record(
             one_char,
             before,
+            from,
             Edit {
                 at: start,
                 removed,
@@ -437,6 +531,7 @@ impl EditBuffer {
             self.splice(e.at, e.at + e.inserted.len(), &e.removed);
         }
         let (anchor, head) = step.before;
+        self.rev = step.revs.0;
         self.redo.push(step);
         self.restore(anchor, head);
         true
@@ -451,6 +546,7 @@ impl EditBuffer {
             self.splice(e.at, e.at + e.removed.len(), &e.inserted);
         }
         let (anchor, head) = step.after;
+        self.rev = step.revs.1;
         self.push_undo(step);
         self.restore(anchor, head);
         true
@@ -460,6 +556,25 @@ impl EditBuffer {
         self.anchor = anchor.min(self.text.len());
         self.head = head.min(self.text.len());
         self.typing = false;
+        self.dirty = self.saved != Some(self.rev);
+    }
+
+    /// The text's revision, to hand back to `mark_saved`.
+    pub fn revision(&self) -> u64 {
+        self.rev
+    }
+
+    /// Revision `rev` is what the file holds now.
+    pub fn mark_saved(&mut self, rev: u64) {
+        self.saved = Some(rev);
+        // Typing after a save is its own undo step, so undo comes back here.
+        self.typing = false;
+        self.dirty = self.rev != rev;
+    }
+
+    /// Nothing here is on disk (recovered work).
+    pub fn mark_unsaved(&mut self) {
+        self.saved = None;
         self.dirty = true;
     }
 
@@ -492,6 +607,72 @@ impl EditBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_keeps_the_files_own_line_endings() {
+        for source in ["a,b\r\n1,2\r\n", "a\nb\n", "\u{feff}a\r\nb", "a\r\nb\nc\r\n"] {
+            let lf = to_lf(source);
+            assert!(!lf.contains("\r\n"));
+            assert_eq!(save_text(Some(source.as_bytes()), source, &lf), None, "{source:?}");
+            assert_eq!(with_line_endings(source, &lf), source);
+        }
+        assert_eq!(with_line_endings("a\r\nb\r\n", "a\nx\nb\n"), "a\r\nx\r\nb\r\n");
+        // Mixed: untouched lines keep theirs, whatever is edited around them.
+        let mixed = "one\r\ntwo\nthree\r\nfour\nfive\r\n";
+        assert_eq!(
+            with_line_endings(mixed, "ONE\ntwo\nthree\nfour\nFIVE\n"),
+            "ONE\r\ntwo\nthree\r\nfour\nFIVE\r\n"
+        );
+        assert_eq!(
+            with_line_endings(mixed, "one\nfour\nfive\n"),
+            "one\r\nfour\nfive\r\n"
+        );
+    }
+
+    #[test]
+    fn end_stops_before_a_crlf_files_line_break() {
+        let mut b = EditBuffer::new(to_lf("ab\r\ncd\r\n"));
+        b.end(false, false);
+        assert_eq!(b.head, 2);
+    }
+
+    #[test]
+    fn saving_unedited_text_leaves_bytes_that_are_not_utf8() {
+        let latin1: &[u8] = b"caf\xe9\r\n";
+        let source = String::from_utf8_lossy(latin1);
+        assert_eq!(save_text(Some(latin1), &source, &to_lf(&source)), None);
+        // Gone from disk: written again, CRLF kept.
+        assert_eq!(save_text(None, "old\r\n", "old\n").as_deref(), Some("old\r\n"));
+    }
+
+    #[test]
+    fn undoing_back_to_the_saved_text_is_not_dirty() {
+        let mut b = EditBuffer::new("a".into());
+        b.insert("x");
+        assert!(b.dirty);
+        b.undo();
+        assert!(!b.dirty);
+        b.redo();
+        assert!(b.dirty);
+        let saved = b.revision();
+        b.mark_saved(saved);
+        b.insert("y");
+        b.undo();
+        assert!(!b.dirty, "back to what was saved");
+        b.undo();
+        assert!(b.dirty, "before the save is not on disk");
+        // Saved while more was typed: still dirty.
+        b.redo();
+        b.insert("z");
+        b.mark_saved(saved);
+        assert!(b.dirty);
+        // Recovered work is never clean.
+        let mut r = EditBuffer::new("a".into());
+        r.mark_unsaved();
+        r.insert("x");
+        r.undo();
+        assert!(r.dirty);
+    }
 
     #[test]
     fn typing_merges_into_one_undo_step() {

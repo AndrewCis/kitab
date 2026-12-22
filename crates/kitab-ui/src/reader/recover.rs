@@ -74,11 +74,13 @@ impl Reader {
             // A data or text file keeps its own editor (JSON, CSV, ...), not
             // the Markdown one with a preview beside it.
             let lang = self.md.as_ref().and_then(|m| m.edit.as_ref()?.lang);
+            // Kept by an older version with the file's CRLF.
+            let text = crate::edit_buffer::to_lf(&text);
             let mut editor = match lang {
                 Some(lang) => Editor::for_code(text, lang, cx),
                 None => Editor::new(text, cx),
             };
-            editor.buf.dirty = true;
+            editor.buf.mark_unsaved();
             if let Some(md) = self.md.as_mut() {
                 md.edit = Some(editor);
             }

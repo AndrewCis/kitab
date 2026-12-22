@@ -9,23 +9,24 @@
 
 use super::{Reader, ReaderEvent};
 use crate::actions::*;
-use crate::edit_buffer::EditBuffer;
+use crate::edit_buffer::{EditBuffer, save_text, to_lf};
 use crate::icons::icon;
 use crate::style::Style;
 use crate::tooltip::Tip;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, ElementInputHandler, EntityInputHandler,
+    AnyElement, App, AppContext, AsyncWindowContext, Bounds, Context, ElementInputHandler, EntityInputHandler,
     FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ListOffset, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, ScrollStrategy, SharedString,
-    StatefulInteractiveElement, Styled, TextRun, UTF16Selection, UniformListScrollHandle, Window,
+    StatefulInteractiveElement, Styled, Task, TextRun, UTF16Selection, UniformListScrollHandle, Window,
     canvas, div, point, prelude::FluentBuilder, px, size, svg, uniform_list,
 };
 use kitab_md::code::{Fold, Lang};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// The Markdown editor's text size and line height; a text or data file's
 /// follow its own setting (`set_editor_type`).
@@ -63,6 +64,8 @@ pub(super) struct Editor {
     /// The note is a failed save's: it shows in the error colour and stays
     /// until the next edit or save.
     pub save_failed: bool,
+    /// A save is running: the next one starts after it.
+    saving: Rc<Cell<bool>>,
     /// Where the caret was when the view last followed it sideways: it
     /// follows again only when the caret moves, not while you scroll.
     followed: Cell<usize>,
@@ -166,6 +169,7 @@ impl Editor {
             unit_drag: None,
             saved_note: None,
             save_failed: false,
+            saving: Rc::default(),
             followed: Cell::new(usize::MAX),
             hscroll: Rc::new(Cell::new(0.0)),
             hmax: Rc::new(Cell::new(0.0)),
@@ -814,6 +818,49 @@ fn display(line: &str) -> SharedString {
     SharedString::from(line.replace('\t', " "))
 }
 
+/// One save of `text`, the editor's revision `rev`.
+async fn run_save(
+    this: gpui::WeakEntity<Reader>,
+    text: String,
+    rev: u64,
+    cx: &mut AsyncWindowContext,
+) -> bool {
+    let Ok(Some((path, source))) = this.read_with(cx, |r, _| {
+        r.md.as_ref().map(|m| (r.path.clone(), m.source.clone()))
+    }) else {
+        return false;
+    };
+    let result = cx
+        .background_spawn(async move { write_text(&path, &source, &text) })
+        .await;
+    this.update(cx, |r, cx| r.save_done(rev, result, cx))
+        .unwrap_or(false)
+}
+
+/// The file's new text (`None`: it already held it) and its time.
+type Written = (Option<String>, Option<SystemTime>);
+
+/// Write `new` over the file at `path` (see [`save_text`]).
+fn write_text(path: &Path, source: &str, new: &str) -> Result<Written, String> {
+    // An unreadable or missing file is written as before.
+    let disk = std::fs::read(path).ok();
+    let written = match save_text(disk.as_deref(), source, new) {
+        None => None,
+        Some(out) => {
+            let tmp = path.with_extension("kitab-saving");
+            if let Err(e) =
+                std::fs::write(&tmp, out.as_bytes()).and_then(|_| std::fs::rename(&tmp, path))
+            {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e.to_string());
+            }
+            Some(out.into_owned())
+        }
+    };
+    let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    Ok((written, mtime))
+}
+
 impl Reader {
     pub fn is_editing(&self) -> bool {
         self.md.as_ref().is_some_and(|m| m.edit.is_some())
@@ -840,12 +887,18 @@ impl Reader {
     }
 
     /// Save what the close prompt asked about: the Markdown, or the PDF's
-    /// marks and form.
-    pub fn save_changes(&mut self, cx: &mut Context<Self>) {
+    /// marks and form. True when it is safe to close.
+    pub fn save_changes(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
         if self.is_pdf() {
+            // The PDF's save runs on; the window waits on `markup_saving`.
             self.save_marks(cx);
+            Task::ready(true)
         } else {
-            self.save_markdown(cx);
+            self.save_markdown(window, cx)
         }
     }
 
@@ -866,7 +919,7 @@ impl Reader {
             self.done_editing(window, cx);
             return;
         }
-        let mut editor = Editor::new(md.source.to_string(), cx);
+        let mut editor = Editor::new(to_lf(&md.source), cx);
         // Start at the block on screen.
         let block = self.list.logical_scroll_top().item_ix;
         if let Some(line) = md.block_lines.get(block) {
@@ -900,8 +953,16 @@ impl Reader {
                 let choice = answer.await.ok();
                 let _ = this.update_in(cx, |r, window, cx| match choice {
                     Some(0) => {
-                        r.save_markdown(cx);
-                        r.close_editor(window, cx);
+                        // Closed only once the file holds the text.
+                        let saved = r.save_markdown(window, cx);
+                        cx.spawn_in(window, async move |this, cx| {
+                            if saved.await {
+                                let _ = this.update_in(cx, |r, window, cx| {
+                                    r.close_editor(window, cx);
+                                });
+                            }
+                        })
+                        .detach();
                     }
                     Some(1) => {
                         r.revert_edits(cx);
@@ -933,67 +994,85 @@ impl Reader {
     /// Throw the edits away: re-parse the text as it was loaded or last saved.
     fn revert_edits(&mut self, cx: &mut Context<Self>) {
         let Some(md) = self.md.as_ref() else { return };
-        let source = md.source.to_string();
+        let source = to_lf(&md.source);
         self.reparse(source, cx);
     }
 
     /// Ctrl+S: write the file off the UI thread (temp file, then rename).
-    pub fn save_markdown(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = self.md.as_ref().and_then(|m| m.edit.as_ref()) else {
-            return;
+    /// True when the file holds all of the editor's text.
+    pub fn save_markdown(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let Some(edit) = self.md.as_mut().and_then(|m| m.edit.as_mut()) else {
+            return Task::ready(true);
         };
         let text = edit.buf.text().to_string();
-        let path = self.path.clone();
-        cx.spawn(async move |this, cx| {
-            let saved_text = text.clone();
-            let result = cx
-                .background_spawn(async move {
-                    let tmp = path.with_extension("kitab-saving");
-                    std::fs::write(&tmp, text.as_bytes())
-                        .and_then(|_| std::fs::rename(&tmp, &path))
-                        .map_err(|e| {
-                            let _ = std::fs::remove_file(&tmp);
-                            e.to_string()
-                        })
-                })
-                .await;
-            let _ = this.update(cx, |r, cx| {
-                if let Some(md) = r.md.as_mut() {
-                    let failed = result.is_err();
-                    let note = match result {
-                        Ok(()) => {
-                            md.source = saved_text.into();
-                            if let Some(e) = md.edit.as_mut() {
-                                e.buf.dirty = false;
-                            }
-                            crate::i18n::tr("Saved").to_string()
-                        }
-                        Err(e) => crate::i18n::trf("Couldn't save: {error}", &[("error", &e)]),
-                    };
-                    if let Some(e) = md.edit.as_mut() {
-                        e.saved_note = Some(note.into());
-                        e.save_failed = failed;
-                    }
+        let rev = edit.buf.revision();
+        let saving = edit.saving.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            while saving.get() {
+                cx.background_executor()
+                    .timer(Duration::from_millis(20))
+                    .await;
+            }
+            saving.set(true);
+            let saved = run_save(this, text, rev, cx).await;
+            saving.set(false);
+            saved
+        })
+    }
+
+    /// A save finished: say so, or why not.
+    fn save_done(
+        &mut self,
+        rev: u64,
+        result: Result<Written, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(md) = self.md.as_mut() else {
+            return result.is_ok();
+        };
+        let failed = result.is_err();
+        let mut safe = !failed;
+        let note = match result {
+            Ok((written, mtime)) => {
+                if let Some(written) = written {
+                    self.file_size = Some(written.len() as u64);
+                    md.source = written.into();
                 }
-                cx.emit(ReaderEvent::PageChanged);
-                cx.notify();
-                // The note fades after a few seconds.
-                let timer = cx.background_executor().timer(Duration::from_secs(3));
-                cx.spawn(async move |this, cx| {
-                    timer.await;
-                    let _ = this.update(cx, |r, cx| {
-                        if let Some(e) = r.md.as_mut().and_then(|m| m.edit.as_mut())
-                            && !e.save_failed
-                        {
-                            e.saved_note = None;
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+                // A live-reload read from before the save is now out of date.
+                md.mtime = mtime;
+                if let Some(e) = md.edit.as_mut() {
+                    e.buf.mark_saved(rev);
+                    safe = !e.buf.dirty;
+                }
+                crate::i18n::tr("Saved").to_string()
+            }
+            Err(e) => crate::i18n::trf("Couldn't save: {error}", &[("error", &e)]),
+        };
+        if let Some(e) = md.edit.as_mut() {
+            e.saved_note = Some(note.into());
+            e.save_failed = failed;
+        }
+        cx.emit(ReaderEvent::PageChanged);
+        cx.notify();
+        // The note fades after a few seconds.
+        let timer = cx.background_executor().timer(Duration::from_secs(3));
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |r, cx| {
+                if let Some(e) = r.md.as_mut().and_then(|m| m.edit.as_mut())
+                    && !e.save_failed
+                {
+                    e.saved_note = None;
+                    cx.notify();
+                }
             });
         })
         .detach();
+        safe
     }
 
     /// Select all: the editor's text when there is an editor (focusing it),
@@ -1314,7 +1393,7 @@ impl Reader {
                 true
             }
             "s" if cmd => {
-                self.save_markdown(cx);
+                self.save_markdown(window, cx).detach();
                 cx.stop_propagation();
                 return;
             }
@@ -2031,7 +2110,9 @@ impl Reader {
             .child(
                 button("md-save", crate::i18n::tr("Save"), false)
                     .tip(crate::i18n::tr("Save  Ctrl+S"))
-                    .on_click(cx.listener(|r, _, _, cx| r.save_markdown(cx))),
+                    .on_click(cx.listener(|r, _, window, cx| {
+                        r.save_markdown(window, cx).detach();
+                    })),
             )
             // Markdown goes back to its preview; a text file opened as a book
             // back to the book. A data file has nothing to go back to.

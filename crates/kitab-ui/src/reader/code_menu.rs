@@ -242,7 +242,10 @@ impl Reader {
     /// it out then).
     pub fn editor_reload(&mut self, cx: &mut Context<Self>) {
         let path = self.path.clone();
-        let Some(edit) = self.md.as_mut().and_then(|m| m.edit.as_mut()) else {
+        let Some(md) = self.md.as_mut() else {
+            return;
+        };
+        let Some(edit) = md.edit.as_mut() else {
             return;
         };
         if edit.buf.dirty {
@@ -250,8 +253,10 @@ impl Reader {
         }
         match std::fs::read(&path) {
             Ok(bytes) => {
-                edit.reload(String::from_utf8_lossy(&bytes).into_owned());
-                cx.notify();
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                edit.reload(crate::edit_buffer::to_lf(&text));
+                md.source = text.into();
+                self.edited(cx);
             }
             Err(e) => cx.emit(ReaderEvent::Message(crate::i18n::trf(
                 "Couldn't read it: {error}",

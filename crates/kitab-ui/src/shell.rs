@@ -673,7 +673,23 @@ fn confirm_close(me: &gpui::WeakEntity<Workspace>, window: &mut Window, cx: &mut
         }
         if choice == Some(0) {
             for r in &dirty {
-                let _ = r.update(cx, |r, cx| r.save_changes(cx));
+                let Ok(saved) = handle.update(cx, |_, window, cx| {
+                    r.update(cx, |r, cx| r.save_changes(window, cx))
+                }) else {
+                    return;
+                };
+                // A failed save keeps the window, showing why.
+                if !saved.await {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ = ws.update(cx, |ws, cx| {
+                            ws.quit_after = false;
+                            if let Some(ix) = ws.tabs.iter().position(|t| t == r) {
+                                ws.activate(ix, window, cx);
+                            }
+                        });
+                    });
+                    return;
+                }
             }
             // Saving a PDF runs off the UI thread: wait for it (at
             // most half a minute) before the window goes.
@@ -1217,8 +1233,22 @@ impl Workspace {
                     };
                     match choice {
                         Some(0) => {
-                            reader.update(cx, |r, cx| r.save_changes(cx));
-                            ws.force_close_tab(ix, window, cx);
+                            let saved = reader.update(cx, |r, cx| r.save_changes(window, cx));
+                            cx.spawn_in(window, async move |this, cx| {
+                                let saved = saved.await;
+                                let _ = this.update_in(cx, |ws, window, cx| {
+                                    let Some(ix) = ws.tabs.iter().position(|t| *t == reader) else {
+                                        return;
+                                    };
+                                    // A failed save keeps the tab, showing why.
+                                    if saved {
+                                        ws.force_close_tab(ix, window, cx);
+                                    } else {
+                                        ws.activate(ix, window, cx);
+                                    }
+                                });
+                            })
+                            .detach();
                         }
                         Some(1) => ws.force_close_tab(ix, window, cx),
                         _ => {}
@@ -6962,7 +6992,12 @@ impl Workspace {
         }
         items.push(MenuItem::Separator);
         items.push(
-            MenuItem::new("Save", on(|r, _, cx| r.save_markdown(cx)))
+            MenuItem::new(
+                "Save",
+                on(|r, w, cx| {
+                    r.save_markdown(w, cx).detach();
+                }),
+            )
                 .icon("save")
                 .key("Ctrl+S"),
         );
@@ -8220,13 +8255,29 @@ impl Workspace {
             if !matches!(choice, Some(0) | Some(1)) {
                 return;
             }
-            let _ = this.update_in(cx, |ws, window, cx| {
-                if choice == Some(0) {
-                    for r in &dirty {
-                        r.update(cx, |r, cx| r.save_changes(cx));
+            // Tabs whose save failed stay open.
+            let mut failed = Vec::new();
+            if choice == Some(0) {
+                for r in &dirty {
+                    let Ok(saved) = r.update_in(cx, |r, window, cx| r.save_changes(window, cx))
+                    else {
+                        continue;
+                    };
+                    if !saved.await {
+                        failed.push(r.clone());
                     }
                 }
+            }
+            let _ = this.update_in(cx, |ws, window, cx| {
+                let mut closing = closing;
+                closing.retain(|t| !failed.contains(t));
                 ws.close_these(&closing, window, cx);
+                if let Some(ix) = failed
+                    .first()
+                    .and_then(|r| ws.tabs.iter().position(|t| t == r))
+                {
+                    ws.activate(ix, window, cx);
+                }
             });
         })
         .detach();

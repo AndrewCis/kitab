@@ -13,6 +13,7 @@
 //! saved would be lost.
 
 use super::*;
+use crate::edit_buffer::to_lf;
 
 /// How often the showing file is looked at.
 const EVERY: Duration = Duration::from_secs(1);
@@ -78,12 +79,9 @@ impl Reader {
                             return None;
                         }
                         let bytes = std::fs::read(&p).ok()?;
-                        let text = match code {
-                            Some(_) => String::from_utf8_lossy(&bytes).replace("\r\n", "\n"),
-                            None => String::from_utf8_lossy(&bytes).into_owned(),
-                        };
+                        let text = String::from_utf8_lossy(&bytes).into_owned();
                         let doc = match code {
-                            Some(lang) => markdown::code_doc(lang, &text),
+                            Some(lang) => markdown::code_doc(lang, &to_lf(&text)),
                             None => {
                                 let mut doc = syntax.parse(&text);
                                 if let Some(dir) = p.parent() {
@@ -106,18 +104,23 @@ impl Reader {
                     let Some(md) = r.md.as_mut() else {
                         return false;
                     };
+                    // Saved while the file was read, or edits began: the
+                    // editor's own text stands, and Save compares with the
+                    // version it came from.
+                    let edited = md
+                        .edit
+                        .as_ref()
+                        .is_some_and(|e| e.lang.is_none() || e.buf.dirty);
+                    if edited || md.mtime != known {
+                        return true;
+                    }
                     md.mtime = Some(mtime);
                     // Touched but the same text (a save from Kitab itself).
                     if *md.source != *text {
                         r.file_size = Some(text.len() as u64);
                         md.source = text.clone().into();
-                        // Not if a key went in while the file was read.
-                        if let Some(e) = md
-                            .edit
-                            .as_mut()
-                            .filter(|e| e.lang.is_some() && !e.buf.dirty)
-                        {
-                            e.reload(text);
+                        if let Some(e) = md.edit.as_mut() {
+                            e.reload(to_lf(&text));
                             // Following a log: its newest line in view.
                             if e.follow {
                                 e.follow_end();
