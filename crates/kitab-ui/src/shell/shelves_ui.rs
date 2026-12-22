@@ -57,6 +57,8 @@ pub(super) struct NameSheet {
     field: Entity<TextField>,
     rename: Option<i64>,
     add: Option<PathBuf>,
+    /// The name that was refused, said under the field until it's changed.
+    refused: bool,
     serial: u64,
     _sub: Subscription,
 }
@@ -1057,7 +1059,12 @@ impl Workspace {
             |ws, _, e: &FieldEvent, window, cx| match e {
                 FieldEvent::Submit => ws.finish_naming(window, cx),
                 FieldEvent::Cancel => ws.close_naming(window, cx),
-                FieldEvent::Changed => cx.notify(),
+                FieldEvent::Changed => {
+                    if let Some(s) = ws.shelves.naming.as_mut() {
+                        s.refused = false;
+                    }
+                    cx.notify();
+                }
             },
         );
         field.read(cx).focus(window);
@@ -1066,6 +1073,7 @@ impl Workspace {
             field,
             rename,
             add,
+            refused: false,
             serial: self.shelves.serial,
             _sub: sub,
         });
@@ -1092,27 +1100,47 @@ impl Workspace {
         if name.is_empty() {
             return;
         }
+        let library = self.library.clone();
+        // A rename can be refused (another collection has the name): the
+        // sheet stays until it's known to be saved (GitHub #215).
+        if let Some(id) = sheet.rename {
+            let serial = sheet.serial;
+            cx.spawn_in(window, async move |this, cx| {
+                let saved = cx
+                    .background_spawn(async move { library.rename_collection(id, &name) })
+                    .await;
+                let _ = this.update_in(cx, |ws, window, cx| {
+                    let open = ws.shelves.naming.as_mut().filter(|s| s.serial == serial);
+                    if !saved {
+                        if let Some(s) = open {
+                            s.refused = true;
+                            cx.notify();
+                        }
+                        return;
+                    }
+                    if open.is_some() {
+                        ws.shelves.naming = None;
+                        ws.refocus(window, cx);
+                    }
+                    ws.shelves.kind = ShelfKind::Collection(id);
+                    ws.refresh_shelves(cx);
+                });
+            })
+            .detach();
+            return;
+        }
         let Some(sheet) = self.shelves.naming.take() else {
             return;
         };
         self.refocus(window, cx);
-        let library = self.library.clone();
         cx.spawn(async move |this, cx| {
             let made = cx
                 .background_spawn(async move {
-                    match sheet.rename {
-                        Some(id) => {
-                            library.rename_collection(id, &name);
-                            Some(id)
-                        }
-                        None => {
-                            let id = library.create_collection(&name)?;
-                            if let Some(p) = sheet.add {
-                                library.set_in_collection(id, &p, true);
-                            }
-                            Some(id)
-                        }
+                    let id = library.create_collection(&name)?;
+                    if let Some(p) = sheet.add {
+                        library.set_in_collection(id, &p, true);
                     }
+                    Some(id)
                 })
                 .await;
             let _ = this.update(cx, |ws, cx| {
@@ -1163,6 +1191,11 @@ impl Workspace {
                     .border_color(st.c(|c| c.line))
                     .child(s.field.clone()),
             )
+            .when(s.refused, |d| {
+                d.child(div().text_size(px(12.0)).text_color(st.c(|c| c.bad)).child(
+                    crate::i18n::tr("Not renamed: another collection may already have that name."),
+                ))
+            })
             .child(
                 div()
                     .flex()

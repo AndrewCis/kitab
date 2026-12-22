@@ -767,6 +767,17 @@ fn collections_and_shelves() {
     );
     store.rename_collection(work, "Office").unwrap();
     assert_eq!(store.collections().unwrap()[0].name, "Office");
+    // Another collection's name is refused, in any case; nothing changes.
+    let other = store.create_collection("Home").unwrap();
+    assert!(store.rename_collection(other, "office").is_err());
+    assert!(
+        store
+            .collections()
+            .unwrap()
+            .iter()
+            .any(|c| c.name == "Home")
+    );
+    store.delete_collection(other).unwrap();
     store.delete_collection(work).unwrap();
     assert!(store.collections().unwrap().is_empty());
     assert_eq!(

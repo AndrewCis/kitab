@@ -1065,14 +1065,16 @@ impl Library for StoreLibrary {
             .flatten()
     }
 
-    fn rename_collection(&self, id: i64, name: &str) {
+    fn rename_collection(&self, id: i64, name: &str) -> bool {
         let name = name.to_string();
-        let _ = self.call(move |s| {
+        self.call(move |s| {
             s.store
                 .as_mut()?
                 .rename_collection(kitab_store::CollectionId(id), &name)
                 .ok()
-        });
+        })
+        .flatten()
+        .is_some()
     }
 
     fn delete_collection(&self, id: i64) {
@@ -1696,6 +1698,23 @@ mod tests {
         assert_eq!(lib.opened(&path, &info, true), Some(state));
         assert_eq!(lib.recent(10).len(), 1);
         engine.close(h);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// GitHub #215: a rename the store refuses says so, and one it takes too.
+    #[test]
+    fn renaming_a_collection_says_whether_it_was() {
+        let dir = std::env::temp_dir().join(format!("kitab-adapters-215-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let lib = StoreLibrary::start(Some(dir.join("library.sqlite3")));
+        let id = lib.create_collection("Work").unwrap();
+        lib.create_collection("Home").unwrap();
+        assert!(!lib.rename_collection(id, "home"));
+        assert!(lib.collections().iter().any(|c| c.name == "Work"));
+        assert!(lib.rename_collection(id, "Office"));
+        assert!(lib.collections().iter().any(|c| c.name == "Office"));
+        drop(lib);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

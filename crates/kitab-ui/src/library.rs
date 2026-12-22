@@ -307,8 +307,11 @@ pub trait Library: Send + Sync + 'static {
         let _ = name;
         None
     }
-    fn rename_collection(&self, id: i64, name: &str) {
+    /// Give a collection another name; `false` when it couldn't be (another
+    /// collection has that name).
+    fn rename_collection(&self, id: i64, name: &str) -> bool {
         let _ = (id, name);
+        true
     }
     fn delete_collection(&self, id: i64) {
         let _ = id;
@@ -541,8 +544,8 @@ impl Library for Private {
     fn create_collection(&self, name: &str) -> Option<i64> {
         self.0.create_collection(name)
     }
-    fn rename_collection(&self, id: i64, name: &str) {
-        self.0.rename_collection(id, name);
+    fn rename_collection(&self, id: i64, name: &str) -> bool {
+        self.0.rename_collection(id, name)
     }
     fn delete_collection(&self, id: i64) {
         self.0.delete_collection(id);

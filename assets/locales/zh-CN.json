@@ -787,6 +787,7 @@
   "1 document in {name}.": "{name} 中有 1 份文档。",
   "{n} documents in {name}.": "{name} 中有 {n} 份文档。",
   "Rename collection": "重命名合集",
+  "Not renamed: another collection may already have that name.": "未能重命名：可能已有同名合集。",
   "New collection": "新建合集",
   "Rename": "重命名",
   "Create": "创建",
