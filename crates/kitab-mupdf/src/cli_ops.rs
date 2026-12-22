@@ -7,7 +7,7 @@
 
 use crate::tools::{open_pdf, same_file, save_pdf};
 use kitab_core::Bitmap;
-use mupdf::pdf::{InsertPdfOptions, InsertPosition, PageSelection};
+use mupdf::pdf::PageSelection;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -37,29 +37,16 @@ pub fn insert_pages(
             total.saturating_add(1)
         ));
     }
-    let source_pages = match from_pages {
+    let pages: Vec<usize> = match from_pages {
         Some([]) => return Err("no pages chosen".into()),
-        Some(pages) => PageSelection::Pages(pages.iter().map(|p| *p as usize).collect()),
-        None => PageSelection::All,
+        Some(pages) => pages.iter().map(|p| *p as usize).collect(),
+        None => (0..other.page_count().map_err(|e| e.to_string())?.max(0) as usize).collect(),
     };
-    let target = if before == total {
-        InsertPosition::Append
-    } else {
-        InsertPosition::Before(before as usize)
-    };
-    let done = doc
-        .insert_pdf(
-            &other,
-            InsertPdfOptions {
-                source_pages,
-                target,
-                ..InsertPdfOptions::default()
-            },
-        )
+    crate::graft::add_pages(&mut doc, &other, &pages, before as usize)
         .map_err(|e| format!("could not insert the pages: {e}"))?;
     let now = doc.page_count().map_err(|e| e.to_string())?.max(0) as u32;
     save_pdf(&doc, out)?;
-    Ok((done.page_count as u32, now))
+    Ok((pages.len() as u32, now))
 }
 
 /// Write a PDF of `src`'s pages `order` (0-based, without repeats), in

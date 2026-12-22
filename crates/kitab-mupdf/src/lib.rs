@@ -53,6 +53,7 @@ mod ffi;
 mod find;
 pub mod fonts;
 mod forms;
+mod graft;
 pub mod marks;
 mod page_labels;
 pub mod pages;

@@ -6,7 +6,7 @@
 //! is never changed. Files are written next to the target and renamed, so a
 //! failure never leaves half a PDF behind.
 
-use mupdf::pdf::{Encryption, InsertPdfOptions, PdfDocument, PdfWriteOptions, Permission};
+use mupdf::pdf::{Encryption, PdfDocument, PdfWriteOptions, Permission};
 use std::path::{Path, PathBuf};
 
 /// Open a PDF for a tool, with its password if it has one.
@@ -93,10 +93,10 @@ pub fn merge(inputs: &[(PathBuf, Option<String>)], out: &Path) -> Result<u32, St
     let mut total = 0u32;
     for (path, password) in inputs {
         let src = open(path, password.as_deref())?;
-        let result = dst
-            .insert_pdf(&src, InsertPdfOptions::default())
-            .map_err(|e| format!("could not merge {}: {e}", file_name(path)))?;
-        total += result.page_count as u32;
+        let failed = |e| format!("could not merge {}: {e}", file_name(path));
+        let pages: Vec<usize> = (0..src.page_count().map_err(failed)?.max(0) as usize).collect();
+        crate::graft::add_pages(&mut dst, &src, &pages, total as usize).map_err(failed)?;
+        total += pages.len() as u32;
     }
     save(&dst, out)?;
     Ok(total)

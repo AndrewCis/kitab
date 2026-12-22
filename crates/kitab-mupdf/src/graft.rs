@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Pages copied from one PDF into another with what's on them, for merge and
+//! page insert. MuPDF's own page graft copies a fixed list of page keys, so
+//! notes, highlights and links were left behind.
+//!
+//! One graft map serves a whole source, so what pages share (fonts, images) is
+//! copied once. Each source page is first cut down, in memory only, to what's
+//! wanted of it: then anything that points at a page (a link, a note's /P)
+//! follows the map to the copy, and can't pull in the rest of the source. The
+//! source is never saved.
+
+use mupdf::Error;
+use mupdf::pdf::{PdfDocument, PdfGraftMap, PdfObject};
+use std::collections::{HashMap, HashSet};
+
+/// The page keys MuPDF's own graft copies.
+const PAGE_KEYS: [&str; 9] = [
+    "Contents",
+    "Resources",
+    "MediaBox",
+    "CropBox",
+    "BleedBox",
+    "TrimBox",
+    "ArtBox",
+    "Rotate",
+    "UserUnit",
+];
+/// The longest chain of replies or follow-on actions kept. The graft follows
+/// each by recursion, so a hostile file's endless chain would end the program.
+const MAX_CHAIN: usize = 64;
+
+/// The number of an indirect reference.
+fn num(obj: &PdfObject) -> Option<i32> {
+    if obj.is_indirect().ok()? {
+        obj.as_indirect().ok()
+    } else {
+        None
+    }
+}
+
+fn get(dict: &PdfObject, key: &str) -> Option<PdfObject> {
+    dict.get_dict(key)
+        .ok()
+        .flatten()
+        .filter(|v| !v.is_null().unwrap_or(true))
+}
+
+fn name_is(dict: &PdfObject, key: &str, want: &str) -> bool {
+    get(dict, key)
+        .and_then(|v| v.as_name().ok())
+        .is_some_and(|n| n == want.as_bytes())
+}
+
+fn items(array: &PdfObject) -> Vec<PdfObject> {
+    let len = array.len().unwrap_or(0);
+    (0..len)
+        .filter_map(|i| array.get_array(i as i32).ok().flatten())
+        .collect()
+}
+
+/// The keys and values of a dictionary.
+fn entries(dict: &PdfObject) -> Vec<(Vec<u8>, PdfObject)> {
+    let len = dict.dict_len().unwrap_or(0);
+    (0..len as i32)
+        .filter_map(|i| {
+            let key = dict.get_dict_key(i).ok().flatten()?.as_name().ok()?;
+            Some((key, dict.get_dict_val(i).ok().flatten()?))
+        })
+        .collect()
+}
+
+/// The source's named destinations, read the first time one is needed.
+struct Names<'a> {
+    src: &'a PdfDocument,
+    map: Option<HashMap<Vec<u8>, PdfObject>>,
+}
+
+impl Names<'_> {
+    fn get(&mut self, name: &[u8]) -> Option<PdfObject> {
+        let src = self.src;
+        let map = self.map.get_or_insert_with(|| {
+            let mut map = HashMap::new();
+            let Ok(catalog) = src.catalog() else {
+                return map;
+            };
+            // PDF 1.1's dictionary, then the name tree that replaced it.
+            if let Some(dests) = get(&catalog, "Dests") {
+                map.extend(entries(&dests));
+            }
+            // MuPDF takes the tree's name under /Names, not the tree itself.
+            let all = src.new_name("Dests").and_then(|n| src.load_name_tree(n));
+            if let Ok(all) = all {
+                map.extend(entries(&all));
+            }
+            map
+        });
+        map.get(name).cloned()
+    }
+}
+
+/// What the copy of one source needs to know about it.
+struct Source<'a> {
+    names: Names<'a>,
+    /// Object numbers of the pages being copied.
+    pages: HashSet<i32>,
+}
+
+impl Source<'_> {
+    /// `dest` as an explicit destination on a page being copied; `None` when it
+    /// leads anywhere else. Names are looked up, since the copy has none.
+    fn dest(&mut self, dest: &PdfObject) -> Option<PdfObject> {
+        let mut found = if dest.is_name().ok()? {
+            self.names.get(&dest.as_name().ok()?)?
+        } else if dest.is_string().ok()? {
+            self.names.get(dest.as_bytes().ok()?.as_slice())?
+        } else {
+            dest.clone()
+        };
+        if found.is_dict().ok()? {
+            found = get(&found, "D")?;
+        }
+        if !found.is_array().ok()? {
+            return None;
+        }
+        let page = num(&found.get_array(0).ok().flatten()?)?;
+        self.pages.contains(&page).then_some(found)
+    }
+
+    /// Point the destination under `key` at the copy, or take it out.
+    fn fix_dest(&mut self, dict: &mut PdfObject, key: &str) -> Result<(), Error> {
+        let Some(old) = get(dict, key) else {
+            return Ok(());
+        };
+        match self.dest(&old) {
+            Some(new) => dict.dict_put(key, new),
+            None => dict.dict_delete(key),
+        }
+    }
+
+    /// Fix the jumps in an action and the ones after it. False when the action
+    /// only led to a page that isn't copied.
+    fn fix_action(&mut self, action: &mut PdfObject, depth: usize) -> Result<bool, Error> {
+        if !action.is_dict()? {
+            return Ok(true);
+        }
+        if name_is(action, "S", "GoTo") {
+            action.dict_delete("SD")?;
+            self.fix_dest(action, "D")?;
+            if get(action, "D").is_none() {
+                return Ok(false);
+            }
+        }
+        let Some(mut next) = get(action, "Next") else {
+            return Ok(true);
+        };
+        let keep = depth < MAX_CHAIN
+            && if next.is_array()? {
+                let mut all = true;
+                for mut one in items(&next) {
+                    all &= self.fix_action(&mut one, depth + 1)?;
+                }
+                all
+            } else {
+                self.fix_action(&mut next, depth + 1)?
+            };
+        if !keep {
+            action.dict_delete("Next")?;
+        }
+        Ok(true)
+    }
+
+    /// Get one annotation of a copied page ready to graft. False to leave it out.
+    fn prepare_annot(&mut self, annot: &mut PdfObject, page: &PdfObject) -> Result<bool, Error> {
+        if !annot.is_dict()? || name_is(annot, "Subtype", "Widget") {
+            return Ok(false);
+        }
+        // The structure tree isn't copied, so neither is the place in it.
+        annot.dict_delete("StructParent")?;
+        if get(annot, "P").is_some() {
+            annot.dict_put("P", page.clone())?;
+        }
+        let jumped = get(annot, "Dest").is_some() || get(annot, "A").is_some();
+        self.fix_dest(annot, "Dest")?;
+        if let Some(mut action) = get(annot, "A")
+            && !self.fix_action(&mut action, 0)?
+        {
+            annot.dict_delete("A")?;
+        }
+        if let Some(extra) = get(annot, "AA") {
+            for (_, mut action) in entries(&extra) {
+                if !self.fix_action(&mut action, 0)? {
+                    annot.dict_delete("AA")?;
+                    break;
+                }
+            }
+        }
+        let mut parent = get(annot, "IRT");
+        for _ in 0..MAX_CHAIN {
+            parent = parent.and_then(|p| get(&p, "IRT"));
+        }
+        if parent.is_some() {
+            annot.dict_delete("IRT")?;
+        }
+        // A link that now leads nowhere would only be a dead spot.
+        let dead = jumped
+            && name_is(annot, "Subtype", "Link")
+            && get(annot, "Dest").is_none()
+            && get(annot, "A").is_none();
+        Ok(!dead)
+    }
+}
+
+/// One source page on its way over.
+struct Page {
+    /// The source page object (an indirect reference in any sound file).
+    from: PdfObject,
+    annots: Option<PdfObject>,
+}
+
+/// Copy pages `pages` (0-based, in this order) of `src` into `dst` before its
+/// page `at`. `src` is changed in memory and must not be saved afterwards.
+pub(crate) fn add_pages(
+    dst: &mut PdfDocument,
+    src: &PdfDocument,
+    pages: &[usize],
+    at: usize,
+) -> Result<(), Error> {
+    let total = src.page_count()?.max(0) as usize;
+    if let Some(bad) = pages.iter().find(|p| **p >= total) {
+        return Err(Error::InvalidArgument(format!(
+            "page {} is outside 1–{total}",
+            bad + 1
+        )));
+    }
+    let wanted: HashSet<usize> = pages.iter().copied().collect();
+    let mut source = Source {
+        names: Names { src, map: None },
+        pages: HashSet::new(),
+    };
+    let mut chosen = Vec::with_capacity(pages.len());
+    for &index in pages {
+        let from = src.find_page(index as i32)?;
+        source.pages.extend(num(&from));
+        let annots = get(&from, "Annots").filter(|a| a.is_array().unwrap_or(false));
+        chosen.push(Page { from, annots });
+    }
+
+    // Cut every page down before any is grafted: the copied ones to what
+    // MuPDF would take, the others to nothing.
+    let mut clean = Vec::with_capacity(chosen.len());
+    for page in &chosen {
+        let mut dict = src.new_dict()?;
+        dict.dict_put("Type", src.new_name("Page")?)?;
+        for key in PAGE_KEYS {
+            if let Some(value) = page.from.get_dict_inheritable(key)? {
+                dict.dict_put(key, value)?;
+            }
+        }
+        clean.push(dict);
+    }
+    for index in (0..total).filter(|i| !wanted.contains(i)) {
+        let mut other = src.find_page(index as i32)?;
+        if num(&other).is_some_and(|n| !source.pages.contains(&n)) {
+            other.write_object(&PdfObject::new_null())?;
+        }
+    }
+    for (page, dict) in chosen.iter_mut().zip(&clean) {
+        if page.from.is_indirect()? {
+            page.from.write_object(dict)?;
+        }
+    }
+
+    let mut map = dst.new_graft_map()?;
+    let mut copies = Vec::with_capacity(chosen.len());
+    let mut used = HashSet::new();
+    for (k, (page, dict)) in chosen.iter().zip(&clean).enumerate() {
+        let copy = match num(&page.from) {
+            Some(n) if used.insert(n) => map.graft_object(&page.from)?,
+            // The same page asked for twice needs its own page object.
+            _ => {
+                let grafted = map.graft_object(dict)?;
+                dst.add_object(&grafted)?
+            }
+        };
+        dst.insert_page((at + k) as i32, &copy)?;
+        copies.push(copy);
+    }
+
+    for (page, mut copy) in chosen.iter().zip(copies) {
+        let Some(annots) = &page.annots else {
+            continue;
+        };
+        let list = graft_annots(dst, &mut map, &mut source, annots, &page.from)?;
+        if list.len()? > 0 {
+            copy.dict_put("Annots", list)?;
+        }
+    }
+    Ok(())
+}
+
+/// The copies of one page's annotations. One that can't be read is left out,
+/// as they all were before, rather than failing the whole file.
+fn graft_annots(
+    dst: &PdfDocument,
+    map: &mut PdfGraftMap,
+    source: &mut Source<'_>,
+    annots: &PdfObject,
+    page: &PdfObject,
+) -> Result<PdfObject, Error> {
+    let mut list = dst.new_array()?;
+    for mut annot in items(annots) {
+        if !source.prepare_annot(&mut annot, page).unwrap_or(false) {
+            continue;
+        }
+        if let Ok(copy) = map.graft_object(&annot) {
+            list.array_push(copy)?;
+        }
+    }
+    Ok(list)
+}
