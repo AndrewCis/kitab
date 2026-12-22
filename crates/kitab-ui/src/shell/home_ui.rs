@@ -199,6 +199,12 @@ fn list_fraction(list: &ListState) -> (f32, f32) {
     crate::list_extent::fraction(list, &h, &w, vh)
 }
 
+/// Belongs under Continue reading: started, not read through or marked
+/// finished (GitHub #212), and its file there.
+fn continues(r: &RecentItem) -> bool {
+    !r.missing && !r.finished && r.progress > 0.0 && r.progress < 0.995
+}
+
 fn thumb(h: f32, shown: f32, at: f32) -> (f32, f32) {
     let th = (h * shown).clamp(28.0f32.min(h), h);
     (th, (h - th) * at)
@@ -537,7 +543,7 @@ impl Workspace {
             let continuing: Vec<RecentItem> = if st.home_continue {
                 self.recent
                     .iter()
-                    .filter(|r| !r.missing && r.progress > 0.0 && r.progress < 0.995)
+                    .filter(|r| continues(r))
                     .take(3)
                     .cloned()
                     .collect()
@@ -784,6 +790,30 @@ impl Workspace {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod continue_tests {
+    use super::{RecentItem, continues};
+
+    /// GitHub #212.
+    #[test]
+    fn a_book_marked_finished_leaves_continue_reading() {
+        let mut r = RecentItem {
+            path: "a.pdf".into(),
+            title: String::new(),
+            author: None,
+            format: kitab_core::Format::Pdf,
+            progress: 0.4,
+            last_opened_ms: 1,
+            missing: false,
+            favourite: false,
+            finished: false,
+        };
+        assert!(continues(&r));
+        r.finished = true;
+        assert!(!continues(&r));
     }
 }
 

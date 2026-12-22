@@ -1040,6 +1040,7 @@ impl Library for StoreLibrary {
                                 progress: e.progress.unwrap_or(0.0),
                                 last_opened_ms: e.last_opened_at,
                                 favourite: e.favourite,
+                                finished: e.finished,
                             }
                         })
                         .collect(),
@@ -1418,6 +1419,7 @@ impl Library for StoreLibrary {
                             last_opened_ms: e.last_opened_at,
                             missing: e.missing,
                             favourite: e.favourite,
+                            finished: e.finished,
                         }
                     })
                     .collect(),

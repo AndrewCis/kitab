@@ -205,7 +205,7 @@ fn series_at(
     let total = chapters.len();
     let (at, done_in_it, finished) = match last {
         None => (0, 0.0, false),
-        Some((i, r)) if r.progress >= 0.995 => match chapters.get(i + 1) {
+        Some((i, r)) if r.finished || r.progress >= 0.995 => match chapters.get(i + 1) {
             Some(_) => (
                 i + 1,
                 read(&chapters[i + 1]).map_or(0.0, |n| n.progress),
@@ -249,6 +249,8 @@ fn series_at(
             last_opened_ms: last.map_or(0, |(_, r)| r.last_opened_ms),
             missing: false,
             favourite: false,
+            // Marked finished where the card opens: out of Continue reading.
+            finished: read(&chapters[at]).is_some_and(|r| r.finished),
         },
         root: root.to_path_buf(),
         first,
@@ -610,6 +612,7 @@ mod tests {
             last_opened_ms: at,
             missing: false,
             favourite: false,
+            finished: false,
         };
         let items = vec![
             // Alpha: chapter 2 finished, so chapter 3 (in Season 2) is next.
@@ -656,6 +659,7 @@ mod tests {
             last_opened_ms: at,
             missing: false,
             favourite: false,
+            finished: false,
         };
         let recent = vec![
             item(b.join("Beta 02.cbz"), 0.5, 500),

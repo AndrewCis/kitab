@@ -233,7 +233,8 @@ impl Store {
         };
         let sql = format!(
             "SELECT d.id, d.path, d.title, d.author, d.format, rs.progress,
-                    coalesce(d.last_opened_at, 0), d.missing, d.favourite
+                    coalesce(d.last_opened_at, 0), d.missing, d.favourite,
+                    d.finished_at IS NOT NULL
              FROM documents d
              LEFT JOIN reading_state rs ON rs.document_id = d.id
              WHERE {filter} AND (?2 = ?2)
@@ -252,11 +253,13 @@ impl Store {
                 r.get::<_, i64>(6)?,
                 r.get::<_, bool>(7)?,
                 r.get::<_, bool>(8)?,
+                r.get::<_, bool>(9)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, path, title, author, format, progress, last, missing, favourite) = row?;
+            let (id, path, title, author, format, progress, last, missing, favourite, finished) =
+                row?;
             out.push(RecentEntry {
                 id: DocumentId(id),
                 path: PathBuf::from(path),
@@ -266,6 +269,7 @@ impl Store {
                 progress: progress.map(|p| (p as f32).clamp(0.0, 1.0)),
                 last_opened_at: last,
                 favourite,
+                finished,
                 missing,
             });
         }

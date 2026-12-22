@@ -583,6 +583,7 @@ mod tests {
             last_opened_ms: at,
             missing: false,
             favourite: false,
+            finished: false,
         }
     }
 

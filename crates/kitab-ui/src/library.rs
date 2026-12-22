@@ -21,6 +21,8 @@ pub struct RecentItem {
     pub missing: bool,
     /// A favourite: its card wears a ribbon.
     pub favourite: bool,
+    /// Marked finished: no longer under Continue reading (GitHub #212).
+    pub finished: bool,
 }
 
 /// A page that matches a library search.
