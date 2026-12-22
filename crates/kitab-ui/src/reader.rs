@@ -26,6 +26,7 @@ pub use bookmarks::BookmarkRow;
 pub use dock::TOP_INSET;
 pub use info::human_size;
 pub use marks_list::{MarkRow, MarkSource};
+pub(crate) use vault::local_name;
 mod geom;
 mod info;
 mod layer;

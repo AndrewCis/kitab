@@ -1202,12 +1202,8 @@ impl kitab_md::print::PrintAssets for PaperAssets {
         if lower.contains("://") || lower.starts_with("data:") {
             return None;
         }
-        let clean = src
-            .split(['?', '#'])
-            .next()
-            .unwrap_or(src)
-            .replace("%20", " ");
-        let path = self.dir.join(clean);
+        let clean = src.split(['?', '#']).next().unwrap_or(src);
+        let path = self.dir.join(crate::reader::local_name(&self.dir, clean));
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         // What MuPDF draws in a page.
         if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp") {
@@ -1219,5 +1215,28 @@ impl kitab_md::print::PrintAssets for PaperAssets {
         let (to, name) = self.next(&ext);
         std::fs::copy(&path, &to).ok()?;
         Some((name, width.map(|w| w * 0.75)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PaperAssets;
+    use kitab_md::print::PrintAssets;
+
+    /// Markdown export writes a folder like "Report (1)" percent-encoded.
+    #[test]
+    fn a_picture_with_an_encoded_name_prints() {
+        let dir = std::env::temp_dir().join(format!("kitab-print-pic-{}", std::process::id()));
+        let pics = dir.join("Report (1) #2");
+        std::fs::create_dir_all(&pics).unwrap();
+        std::fs::write(pics.join("p1.png"), b"x").unwrap();
+        let paper = PaperAssets {
+            dir: dir.clone(),
+            page: dir.join("page.html"),
+            made: Default::default(),
+        };
+        assert!(paper.image("Report %281%29 %232/p1.png", None).is_some());
+        assert!(paper.image("Report%20(1)%20%232/p1.png", None).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

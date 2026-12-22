@@ -79,7 +79,7 @@ pub(super) fn resolve(doc: &mut MdDoc, dir: &Path) {
 
 /// A link's file name with its `%XX` escapes read, or as written when only a
 /// file of that very name is in `dir`.
-pub(super) fn local_name(dir: &Path, written: &str) -> String {
+pub(crate) fn local_name(dir: &Path, written: &str) -> String {
     let mut bytes = Vec::with_capacity(written.len());
     let mut rest = written.as_bytes();
     while let [first, tail @ ..] = rest {

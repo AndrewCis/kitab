@@ -131,7 +131,17 @@ pub(crate) fn arrange_in(doc: &mut mupdf::pdf::PdfDocument, order: &[u32]) -> Re
 /// in the file otherwise. Fields shown nowhere at all are left alone.
 pub(crate) fn keep_pages(doc: &mut mupdf::pdf::PdfDocument, kept: &[u32]) -> Result<(), String> {
     let err = |e: mupdf::Error| e.to_string();
-    let total = doc.page_count().map_err(err)?.max(0) as u32;
+    let form = doc
+        .trailer()
+        .and_then(|t| t.get_dict("Root"))
+        .ok()
+        .flatten()
+        .and_then(|r| r.get_dict("AcroForm").ok().flatten());
+    // Only a form needs its pages' boxes read.
+    let total = match form {
+        Some(_) => doc.page_count().map_err(err)?.max(0) as u32,
+        None => 0,
+    };
     let kept_set: HashSet<u32> = kept.iter().copied().collect();
     let (mut gone, mut stay) = (HashSet::new(), HashSet::new());
     for p in 0..total {
@@ -157,8 +167,7 @@ pub(crate) fn keep_pages(doc: &mut mupdf::pdf::PdfDocument, kept: &[u32]) -> Res
         kept.iter().map(|p| *p as usize).collect(),
     ))
     .map_err(|e| format!("could not select those pages: {e}"))?;
-    let root = doc.trailer().map_err(err)?.get_dict("Root").map_err(err)?;
-    let Some(form) = root.and_then(|r| r.get_dict("AcroForm").ok().flatten()) else {
+    let Some(form) = form else {
         return Ok(());
     };
     if let Some(mut fields) = form.get_dict("Fields").map_err(err)? {

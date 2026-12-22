@@ -1774,8 +1774,6 @@ mod tests {
         )
     }
 
-    /// A one-page PDF drawing `content`, with Helvetica as /F1 and
-    /// Helvetica-Bold as /F2, saved in the temp folder.
     #[test]
     fn picture_links_encode_what_would_cut_them() {
         assert_eq!(picture_link("pics/", "p1.png"), "![](pics/p1.png)");
@@ -1785,6 +1783,8 @@ mod tests {
         );
     }
 
+    /// A one-page PDF drawing `content`, with Helvetica as /F1 and
+    /// Helvetica-Bold as /F2, saved in the temp folder.
     fn text_pdf(name: &str, content: &str) -> PathBuf {
         use mupdf::pdf::PdfDocument;
         let mut doc = PdfDocument::new();
