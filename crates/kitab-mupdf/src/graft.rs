@@ -11,6 +11,9 @@
 //! source is never saved.
 
 use mupdf::Error;
+mod forms;
+
+use forms::{Forms, add_forms, plan_forms};
 use mupdf::pdf::{PdfDocument, PdfGraftMap, PdfObject};
 use std::collections::{HashMap, HashSet};
 
@@ -106,6 +109,8 @@ struct Source<'a> {
     names: Names<'a>,
     /// Object numbers of the pages being copied.
     pages: HashSet<i32>,
+    /// Object numbers of the annotations on those pages.
+    annots: HashSet<i32>,
 }
 
 impl Source<'_> {
@@ -173,8 +178,18 @@ impl Source<'_> {
     }
 
     /// Get one annotation of a copied page ready to graft. False to leave it out.
-    fn prepare_annot(&mut self, annot: &mut PdfObject, page: &PdfObject) -> Result<bool, Error> {
-        if !annot.is_dict()? || name_is(annot, "Subtype", "Widget") {
+    fn prepare_annot(
+        &mut self,
+        annot: &mut PdfObject,
+        page: &PdfObject,
+        forms: Option<&Forms>,
+    ) -> Result<bool, Error> {
+        if !annot.is_dict()? {
+            return Ok(false);
+        }
+        if name_is(annot, "Subtype", "Widget")
+            && !forms.is_some_and(|f| num(annot).is_some_and(|n| !f.dropped.contains(&n)))
+        {
             return Ok(false);
         }
         // The structure tree isn't copied, so neither is the place in it.
@@ -196,6 +211,10 @@ impl Source<'_> {
                     break;
                 }
             }
+        }
+        // A reply to something that isn't coming stands on its own.
+        if get(annot, "IRT").is_some_and(|to| num(&to).is_some_and(|n| !self.annots.contains(&n))) {
+            annot.dict_delete("IRT")?;
         }
         let mut parent = get(annot, "IRT");
         for _ in 0..MAX_CHAIN {
@@ -241,12 +260,16 @@ pub(crate) fn add_pages(
     let mut source = Source {
         names: Names { src, map: None },
         pages: HashSet::new(),
+        annots: HashSet::new(),
     };
     let mut chosen = Vec::with_capacity(pages.len());
     for &index in pages {
         let from = src.find_page(index as i32)?;
         source.pages.extend(num(&from));
         let annots = get(&from, "Annots").filter(|a| a.is_array().unwrap_or(false));
+        if let Some(annots) = &annots {
+            source.annots.extend(items(annots).iter().filter_map(num));
+        }
         chosen.push(Page { from, annots });
     }
 
@@ -275,6 +298,26 @@ pub(crate) fn add_pages(
         }
     }
 
+    // A form that can't be read is left behind, as they all were before.
+    let forms = plan_forms(dst, src, &source.annots, wanted.len() < total).ok();
+
+    // Every annotation is made ready before any is grafted: grafting one can
+    // take others with it (a popup, a reply's parent, a field's widgets). One
+    // that can't be read is left out rather than failing the whole file.
+    let mut kept = Vec::with_capacity(chosen.len());
+    for page in &chosen {
+        let mut list = Vec::new();
+        for mut annot in page.annots.as_ref().map(items).unwrap_or_default() {
+            if source
+                .prepare_annot(&mut annot, &page.from, forms.as_ref())
+                .unwrap_or(false)
+            {
+                list.push(annot);
+            }
+        }
+        kept.push(list);
+    }
+
     let mut map = dst.new_graft_map()?;
     let mut copies = Vec::with_capacity(chosen.len());
     let mut used = HashSet::new();
@@ -291,14 +334,19 @@ pub(crate) fn add_pages(
         copies.push(copy);
     }
 
-    for (page, mut copy) in chosen.iter().zip(copies) {
-        let Some(annots) = &page.annots else {
-            continue;
-        };
-        let list = graft_annots(dst, &mut map, &mut source, annots, &page.from)?;
+    for (annots, mut copy) in kept.iter().zip(copies) {
+        let mut list = dst.new_array()?;
+        for annot in annots {
+            if let Ok(graft) = map.graft_object(annot) {
+                list.array_push(graft)?;
+            }
+        }
         if list.len()? > 0 {
             copy.dict_put("Annots", list)?;
         }
+    }
+    if let Some(forms) = forms {
+        let _ = add_forms(dst, &mut map, forms);
     }
     // A damaged layer list or outline is left behind, as it always was.
     let _ = add_layers(dst, &mut map, src);
@@ -495,25 +543,4 @@ fn add_layers(dst: &PdfDocument, map: &mut PdfGraftMap, src: &PdfDocument) -> Re
         }
     }
     Ok(())
-}
-
-/// The copies of one page's annotations. One that can't be read is left out,
-/// as they all were before, rather than failing the whole file.
-fn graft_annots(
-    dst: &PdfDocument,
-    map: &mut PdfGraftMap,
-    source: &mut Source<'_>,
-    annots: &PdfObject,
-    page: &PdfObject,
-) -> Result<PdfObject, Error> {
-    let mut list = dst.new_array()?;
-    for mut annot in items(annots) {
-        if !source.prepare_annot(&mut annot, page).unwrap_or(false) {
-            continue;
-        }
-        if let Ok(copy) = map.graft_object(&annot) {
-            list.array_push(copy)?;
-        }
-    }
-    Ok(list)
 }

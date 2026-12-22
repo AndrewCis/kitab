@@ -491,3 +491,204 @@ fn merge_keeps_each_files_contents_list() {
     assert_eq!(get(&first, "F").expect("style").as_int().expect("int"), 2);
     assert_eq!(get(&first, "C").expect("colour").len().expect("len"), 3);
 }
+
+/// A two-page form with filled-in answers: a text field shown on both pages, a
+/// checkbox, a radio pair, a choice and a signed signature. `prefix` starts
+/// every field name; `font` is the form's `/F1`.
+fn form(file: &str, prefix: &str, answer: &str, font: &str) -> PathBuf {
+    let on = |state: &str| {
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 12 12]",
+            &format!("% {state}\n0 g 2 2 8 8 re f"),
+        )
+    };
+    let widget = |rect: &str, page: u32, more: &str| {
+        format!("<< /Type /Annot /Subtype /Widget /Rect [{rect}] /P {page} 0 R /F 4 {more} >>")
+    };
+    let page = |annots: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [{annots}] >>")
+    };
+    write_pdf(
+        file,
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_string(),
+            page("7 0 R 9 0 R 11 0 R 13 0 R 14 0 R"),
+            page("8 0 R"),
+            "<< /Fields [6 0 R 9 0 R 10 0 R 13 0 R 14 0 R] /CO [6 0 R] /DA (/F1 10 Tf 0 g) /DR << /Font << /F1 17 0 R >> >> >>".to_string(),
+            // 6: text field, 7 and 8: its widgets on each page
+            format!("<< /FT /Tx /T ({prefix}name) /V ({answer}) /Kids [7 0 R 8 0 R] >>"),
+            widget("10 160 150 180", 3, "/Parent 6 0 R"),
+            widget("10 160 150 180", 4, "/Parent 6 0 R"),
+            widget("10 130 22 142", 3, &format!("/FT /Btn /T ({prefix}tick) /V /Yes /AS /Yes /AP << /N << /Yes 15 0 R /Off 16 0 R >> >>")),
+            // 10: radio field, 11 its chosen widget on page one, 12 one on no page
+            format!("<< /FT /Btn /Ff 32768 /T ({prefix}radio) /V /B /Kids [11 0 R 12 0 R] >>"),
+            widget("10 100 22 112", 3, "/Parent 10 0 R /AS /B /AP << /N << /B 15 0 R /Off 16 0 R >> >>"),
+            widget("30 100 42 112", 3, "/Parent 10 0 R /AS /Off /AP << /N << /A 15 0 R /Off 16 0 R >> >>"),
+            widget("10 70 100 90", 3, &format!("/FT /Ch /Ff 131072 /T ({prefix}pick) /Opt [(red) (blue)] /V (blue) /DA (/F1 9 Tf 0 g)")),
+            widget("10 20 100 50", 3, &format!("/FT /Sig /T ({prefix}sig) /V << /Type /Sig /Contents <00> >>")),
+            on("on"),
+            stream("/Type /XObject /Subtype /Form /BBox [0 0 12 12]", ""),
+            format!("<< /Type /Font /Subtype /Type1 /BaseFont /{font} >>"),
+        ],
+    )
+}
+
+/// The form's fields as `name=value`, in order.
+fn values(doc: &PdfDocument) -> Vec<String> {
+    let Some(form) = get(&doc.catalog().expect("catalog"), "AcroForm") else {
+        return Vec::new();
+    };
+    let fields = get(&form, "Fields").expect("fields");
+    (0..fields.len().expect("len") as i32)
+        .map(|i| {
+            let field = at(&fields, i);
+            let value = get(&field, "V").expect("value");
+            let value = match value.is_name().expect("kind") {
+                true => name_of(&field, "V"),
+                false => value.as_string().expect("text"),
+            };
+            format!(
+                "{}={value}",
+                get(&field, "T").expect("name").as_string().expect("text")
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn merge_keeps_filled_in_forms() {
+    let a = form("form-a.pdf", "a.", "Ann", "Helvetica");
+    let b = form("form-b.pdf", "b.", "Bob", "Courier");
+    let doc = merged(&[&a, &b], "forms.pdf");
+    assert_eq!(
+        values(&doc),
+        [
+            "a.name=Ann",
+            "a.tick=Yes",
+            "a.radio=B",
+            "a.pick=blue",
+            "b.name=Bob",
+            "b.tick=Yes",
+            "b.radio=B",
+            "b.pick=blue"
+        ]
+    );
+    // Signed signatures stay out; widgets, their field and pages are linked.
+    assert_eq!(subtypes(&doc, 0), ["Widget"; 4]);
+    assert_eq!(subtypes(&doc, 3), ["Widget"]);
+    assert_eq!(page_objects(&doc), 4);
+    let text = number(&get(&annots(&doc, 2)[0], "Parent").expect("field"));
+    assert_eq!(
+        number(&get(&annots(&doc, 3)[0], "Parent").expect("field")),
+        text
+    );
+    assert_eq!(
+        number(&get(&annots(&doc, 2)[0], "P").expect("page")),
+        page_number(&doc, 2)
+    );
+    // The second file's /F1 is another font: it gets its own name.
+    let acro = get(&doc.catalog().expect("catalog"), "AcroForm").expect("form");
+    let fonts = get(&get(&acro, "DR").expect("DR"), "Font").expect("fonts");
+    assert_eq!(
+        name_of(&get(&fonts, "F1").expect("F1"), "BaseFont"),
+        "Helvetica"
+    );
+    assert_eq!(
+        name_of(&get(&fonts, "F1_2").expect("F1_2"), "BaseFont"),
+        "Courier"
+    );
+    let da = |i| {
+        get(&at(&get(&acro, "Fields").expect("fields"), i), "DA")
+            .expect("DA")
+            .as_string()
+            .expect("text")
+    };
+    assert_eq!(da(0), "/F1 10 Tf 0 g");
+    assert_eq!(da(4), "/F1_2 10 Tf 0 g");
+    assert_eq!(get(&acro, "CO").expect("order").len().expect("len"), 2);
+    // Kitab's own engine reads them as fields.
+    let fields: usize = (0..4)
+        .map(|p| doc.load_pdf_page(p).expect("page").widgets().count())
+        .sum();
+    assert_eq!(fields, 10);
+    for (page, source) in [(1, &a), (3, &b)] {
+        assert_same_look(&doc, page, source, 1);
+    }
+}
+
+#[test]
+fn fields_of_one_name_never_share_a_value() {
+    let a = form("same-a.pdf", "", "Ann", "Helvetica");
+    let b = form("same-b.pdf", "", "Bob", "Helvetica");
+    let doc = merged(&[&a, &b], "same.pdf");
+    assert_eq!(
+        values(&doc),
+        ["name=Ann", "tick=Yes", "radio=B", "pick=blue"]
+    );
+    assert_eq!(subtypes(&doc, 0), ["Widget"; 4]);
+    // As before this kept any form at all: the second file's fields stay out.
+    assert!(annots(&doc, 2).is_empty() && annots(&doc, 3).is_empty());
+
+    // The same when the pages go into a file that has the form already.
+    let out = temp("same-inserted.pdf");
+    kitab_mupdf::cli_ops::insert_pages(&a, None, &b, None, None, 2, &out).expect("inserts");
+    assert_eq!(
+        values(&open(&out)),
+        ["name=Ann", "tick=Yes", "radio=B", "pick=blue", "sig="]
+    );
+}
+
+#[test]
+fn inserting_part_of_a_form_brings_only_its_fields() {
+    let base = plain("form-base.pdf", "Base");
+    let from = form("form-from.pdf", "", "Ann", "Helvetica");
+    let out = temp("form-part.pdf");
+    kitab_mupdf::cli_ops::insert_pages(&base, None, &from, None, Some(&[1]), 1, &out)
+        .expect("inserts");
+    let doc = open(&out);
+    assert_eq!(values(&doc), ["name=Ann"]);
+    assert_eq!(subtypes(&doc, 1), ["Widget"]);
+    assert_eq!(page_objects(&doc), 2);
+}
+
+#[test]
+fn every_fixture_merges_and_looks_the_same() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/pdf");
+    let tail = plain("all-tail.pdf", "tail");
+    for entry in std::fs::read_dir(dir).expect("fixtures") {
+        let path = entry.expect("entry").path();
+        let file = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("name")
+            .to_string();
+        if !file.ends_with(".pdf") {
+            continue;
+        }
+        let password = file.starts_with("04a").then(|| "kitab".to_string());
+        let out = temp(&format!("all-{file}"));
+        let inputs = [(path.clone(), password), (tail.clone(), None)];
+        let done = kitab_mupdf::tools::merge(&inputs, &out);
+        // The truncated file and the one that isn't a PDF can't be merged,
+        // as before.
+        let broken = file.starts_with("05a") || file.starts_with("05c");
+        assert_eq!(done.is_ok(), !broken, "{file}: {done:?}");
+        // Damaged files have no sound original to compare with, and signed
+        // ones lose their signatures' pictures.
+        if done.is_err() || file.starts_with("05") || file.starts_with("08") {
+            continue;
+        }
+        let mut source = open(&path);
+        if file.starts_with("04a") {
+            assert!(source.authenticate("kitab").expect("unlocks"));
+        }
+        let doc = open(&out);
+        for page in 0..source.page_count().expect("count") {
+            assert!(
+                pixels(&doc, page) == pixels(&source, page),
+                "{file} page {page}"
+            );
+        }
+    }
+}
