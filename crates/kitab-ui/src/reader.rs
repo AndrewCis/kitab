@@ -1932,7 +1932,7 @@ impl Reader {
         let page = self
             .row_lead(top.item_ix)
             .min(self.page_count().saturating_sub(1));
-        let before = self.page_size(page).h * self.px_per_pt(page) + self.page_gap;
+        let before = self.row_sheet_h(page) + self.page_gap;
         // Filling the window, the page in view shows whole.
         let fraction = if before > 0.0 && !self.fills() {
             f32::from(top.offset_in_item) / before
@@ -1960,7 +1960,7 @@ impl Reader {
             self.pending.clear();
         }
         self.list.reset(self.page_count());
-        let after = self.page_size(page).h * self.px_per_pt(page) + self.page_gap;
+        let after = self.row_sheet_h(page) + self.page_gap;
         self.list.scroll_to(ListOffset {
             item_ix: page,
             offset_in_item: px(fraction * after),
@@ -1981,7 +1981,7 @@ impl Reader {
         if self.fills() {
             return self.sheet_top_pad(ix) + self.row_sheet_h(ix) + self.sheet_bottom_pad(ix);
         }
-        self.page_size(ix).h * self.px_per_pt(ix) + self.page_gap
+        self.row_sheet_h(ix) + self.page_gap
     }
 
     /// The spot `y` pixels below the top of the view: a row and how far
