@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.50.3] - 2026-12-22
+
+A list of every find result, search all your books from the find bar, a switch for File Explorer's previews, broader pens with see-through ink, and a Mac window that drags without scrolling the page.
+
+Closes GitHub #95, #97, #98 and #99.
+
 ### Added
 - **A list of every find result** (GitHub #99): the find bar's new list button shows each match with its page and its line of text, the match in bold. Click one to go there; the list stays open while you read and follows F3 and Enter.
 - **Search all your books from the find bar** (GitHub #98): the new book button opens Home with the same words searched across your library.
