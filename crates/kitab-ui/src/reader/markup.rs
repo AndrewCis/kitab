@@ -510,8 +510,7 @@ impl Reader {
 
     /// Remember a removal for undo.
     pub(super) fn push_removed(&mut self, mark: Mark) {
-        self.markup.undo.push(Edit::Removed(mark));
-        self.markup.redo.clear();
+        self.markup.record(Edit::Removed(mark));
     }
 
     /// The newest placed mark equal to `mark`.
@@ -1070,8 +1069,7 @@ impl Reader {
                 .find(|p| p.mark.page == page && p.mark.hits(at, slack))
                 .map(|p| p.local);
             if let Some(mark) = hit.and_then(|local| self.unplace(local, cx)) {
-                self.markup.undo.push(Edit::Removed(mark));
-                self.markup.redo.clear();
+                self.push_removed(mark);
             } else if let Some((p, i)) = self.file_annot_at(page, at, ix) {
                 // Not one of Kitab's: an annotation the PDF already has.
                 self.delete_file_annot(p, i, cx);
@@ -1501,7 +1499,7 @@ impl Reader {
                     .on_click(cx.listener(move |r, _, window, cx| {
                         if r.markup.tool == Some(Tool::Eraser) && r.markup.open {
                             if let Some(mark) = r.unplace(local, cx) {
-                                r.markup.undo.push(Edit::Removed(mark));
+                                r.push_removed(mark);
                             }
                             return;
                         }
@@ -2822,6 +2820,15 @@ mod tests {
         ));
         assert!(matches!(writing_step(None, Some(a)), Some(Edit::Added(_))));
         assert!(writing_step(None, None).is_none());
+    }
+
+    #[test]
+    fn a_new_step_drops_what_could_be_redone() {
+        let mut m = MarkupState::default();
+        m.redo.push(Edit::Added(note("old", (0, 0, 0))));
+        m.record(Edit::Removed(note("gone", (0, 0, 0))));
+        assert!(m.redo.is_empty());
+        assert_eq!(m.undo.len(), 1);
     }
 
     #[test]
