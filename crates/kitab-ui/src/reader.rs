@@ -1775,27 +1775,33 @@ impl Reader {
         let ppt = self.px_per_pt(ix);
         let (w, h) = (s.w * ppt, s.h * ppt);
         let y = item.origin.y + px(self.sheet_top_pad(lead));
-        let x = match self.row_partner(lead) {
-            None => item.origin.x + (item.size.width - px(w)) / 2.0,
+        // Moved sideways with its row (the row is drawn moved as much).
+        let x = item.origin.x + item.size.width / 2.0 + px(self.sheet_left(ix))
+            - px(self.row_shift(lead));
+        Some(Bounds::new(gpui::point(x, y), gpui::size(px(w), px(h))))
+    }
+
+    /// Where page `ix`'s sheet starts, from the middle of its row (before
+    /// any sideways move).
+    fn sheet_left(&self, ix: usize) -> f32 {
+        let lead = self.row_lead(ix);
+        let width = |p: usize| self.page_size(p).w * self.px_per_pt(p);
+        match self.row_partner(lead) {
+            None => -width(ix) / 2.0,
             Some(partner) => {
                 // Two sheets centred together, `spread_gap` apart; the lead on
                 // the left (on the right when pages run right to left).
-                let width = |p: usize| self.page_size(p).w * self.px_per_pt(p);
                 let (lw, pw) = (width(lead), width(partner));
                 let gap = self.spread_gap;
-                let left = item.origin.x + (item.size.width - px(lw + gap + pw)) / 2.0;
+                let left = -(lw + gap + pw) / 2.0;
                 let first_is_left = !self.spread_rtl;
-                let on_left = (ix == lead) == first_is_left;
-                if on_left {
+                if (ix == lead) == first_is_left {
                     left
                 } else {
-                    left + px(if first_is_left { lw } else { pw } + gap)
+                    left + if first_is_left { lw } else { pw } + gap
                 }
             }
-        };
-        // Moved sideways with its row (the row is drawn moved as much).
-        let x = x - px(self.row_shift(lead));
-        Some(Bounds::new(gpui::point(x, y), gpui::size(px(w), px(h))))
+        }
     }
 
     /// Row `lead`'s width: its page, or both pages of a spread and the gap.

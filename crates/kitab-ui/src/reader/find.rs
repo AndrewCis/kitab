@@ -513,7 +513,20 @@ impl Reader {
             self.rotation,
             ppt,
         );
-        let top_pad = self.sheet_top_pad(page as usize);
+        // Side by side, the right page is part of its pair's row.
+        let lead = self.row_lead(page as usize);
+        // A page wider than the window: bring the hit across into view too.
+        let x = self.sheet_left(page as usize) + view.x;
+        if let Some(pan) = pan_to_show(
+            (x, x + view.w),
+            self.row_shift(lead),
+            self.viewport.0,
+            self.row_overhang(lead),
+        ) {
+            self.pan_x = pan;
+            cx.notify();
+        }
+        let top_pad = self.sheet_top_pad(lead);
         if let Some(sheet) = self.sheet_bounds(page as usize) {
             let vb = self.list.viewport_bounds();
             let y = f32::from(sheet.origin.y) + view.y;
@@ -525,7 +538,7 @@ impl Reader {
         }
         let offset = (top_pad + view.y - self.viewport.1 * 0.33).max(0.0);
         self.list.scroll_to(ListOffset {
-            item_ix: page as usize,
+            item_ix: lead,
             offset_in_item: px(offset),
         });
         cx.notify();
@@ -967,6 +980,44 @@ fn bar_button(
         .when(on, |d| d.bg(st.c(|c| c.hover)).shadow(st.well()))
         .when(!on && !disabled, |d| d.hover(|d| d.bg(st.hover_bg())))
         .child(svg().path(icon(name)).size(px(16.0)).text_color(fg))
+}
+
+/// The sideways move that shows `hit` (its ends, from the middle of the row)
+/// in a window `view` wide, the row now moved `shift` of at most `overhang`
+/// either way. `None` when it already shows, or the row can't move.
+fn pan_to_show(hit: (f32, f32), shift: f32, view: f32, overhang: f32) -> Option<f32> {
+    const MARGIN: f32 = 24.0;
+    let half = view / 2.0;
+    if overhang <= 0.0 || (hit.0 - shift >= MARGIN - half && hit.1 - shift <= half - MARGIN) {
+        return None;
+    }
+    // In the middle, or its start at the left when wider than the window.
+    let to = ((hit.0 + hit.1) / 2.0).min(hit.0 + half - MARGIN);
+    Some(to.clamp(-overhang, overhang))
+}
+
+#[cfg(test)]
+mod pan_tests {
+    use super::pan_to_show;
+
+    #[test]
+    fn a_hit_off_to_the_side_is_brought_into_view() {
+        // An 800 px window over a row reaching 300 px past each side.
+        assert_eq!(pan_to_show((500.0, 560.0), 0.0, 800.0, 300.0), Some(300.0));
+        assert_eq!(
+            pan_to_show((-500.0, -460.0), 0.0, 800.0, 300.0),
+            Some(-300.0)
+        );
+        // Moved already, and still off to the right.
+        assert_eq!(
+            pan_to_show((500.0, 520.0), 100.0, 800.0, 600.0),
+            Some(510.0)
+        );
+        // Already showing, or a row that fits: left alone.
+        assert_eq!(pan_to_show((0.0, 60.0), 0.0, 800.0, 300.0), None);
+        assert_eq!(pan_to_show((500.0, 560.0), 300.0, 800.0, 300.0), None);
+        assert_eq!(pan_to_show((500.0, 560.0), 0.0, 800.0, 0.0), None);
+    }
 }
 
 #[cfg(test)]
