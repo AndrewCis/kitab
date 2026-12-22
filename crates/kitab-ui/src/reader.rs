@@ -4665,8 +4665,13 @@ impl Reader {
     /// floating pill. With the dock at the bottom it lives in the dock instead.
     fn page_nav(&self, st: &Style, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // At the bottom the navigator is part of the dock, unless minimal mode
-        // hides the dock but keeps the navigator.
-        let in_dock = st.dock == DockAt::Bottom && st.shows_dock();
+        // hides the dock but keeps the navigator, or the dock is put away
+        // while a page number is typed (Ctrl+G).
+        let in_dock = nav_in_dock(
+            st.dock == DockAt::Bottom && st.shows_dock(),
+            st.dock_hidden,
+            self.page_edit.is_some(),
+        );
         if self.status != Status::Open || in_dock || !st.shows_page_nav() {
             return None;
         }
@@ -4981,6 +4986,13 @@ fn type_page(text: &mut String, typed: &str, labels: bool) {
     if ok && text.len() + typed.len() <= max {
         text.push_str(typed);
     }
+}
+
+/// Whether the page navigator is left to the dock. `at_bottom`: the dock is
+/// there to hold it; `hidden`: put away to its handle; `typing`: a page
+/// number is being typed, which needs the field on screen.
+fn nav_in_dock(at_bottom: bool, hidden: bool, typing: bool) -> bool {
+    at_bottom && !(hidden && typing)
 }
 
 /// Whether a tab has put its file at the top of Recent. A tab restored from
@@ -5305,7 +5317,15 @@ mod first_zoom_tests {
 
 #[cfg(test)]
 mod page_field_tests {
-    use super::{Counting, parse_page, type_page};
+    use super::{Counting, nav_in_dock, parse_page, type_page};
+
+    #[test]
+    fn a_put_away_dock_leaves_the_page_field_to_float() {
+        assert!(!nav_in_dock(true, true, true));
+        assert!(nav_in_dock(true, true, false));
+        assert!(nav_in_dock(true, false, true));
+        assert!(!nav_in_dock(false, false, false));
+    }
 
     #[test]
     fn a_restored_tab_counts_once_it_is_turned_to() {
