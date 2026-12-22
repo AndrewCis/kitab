@@ -2504,15 +2504,11 @@ impl Reader {
         let k = &e.keystroke;
         if k.key == "backspace" {
             text.pop();
-        } else if let Some(ch) = k.key_char.as_ref() {
-            // With page labels, letters too ("iv", "A-3").
-            let labels = st_labels;
-            let ok = ch.chars().all(|c| {
-                c.is_ascii_digit() || (labels && (c.is_alphanumeric() || "-. ".contains(c)))
-            });
-            if !k.modifiers.control && !k.modifiers.alt && ok && text.len() < 16 {
-                text.push_str(ch);
-            }
+        } else if let Some(ch) = k.key_char.as_ref()
+            && !k.modifiers.control
+            && !k.modifiers.alt
+        {
+            type_page(text, ch, st_labels);
         }
         cx.stop_propagation();
         cx.notify();
@@ -4978,6 +4974,19 @@ pub fn jpeg_from_bgra(width: u32, height: u32, bgra: &[u8], quality: u8) -> Opti
     Some(out)
 }
 
+/// Add what was typed to the page field: digits, or with page `labels`
+/// anything printable ("iv", "A-3", "B:12"). A label cut short could name
+/// another page, so their limit is well past any real one.
+fn type_page(text: &mut String, typed: &str, labels: bool) {
+    let ok = typed
+        .chars()
+        .all(|c| c.is_ascii_digit() || (labels && !c.is_control()));
+    let max = if labels { 128 } else { 16 };
+    if ok && text.len() + typed.len() <= max {
+        text.push_str(typed);
+    }
+}
+
 /// A typed page label ("iv", "A-3") as a page index: the first page whose
 /// label is the same, ignoring case.
 fn parse_label(text: &str, labels: Option<&[String]>) -> Option<usize> {
@@ -5270,7 +5279,21 @@ mod first_zoom_tests {
 
 #[cfg(test)]
 mod page_field_tests {
-    use super::parse_page;
+    use super::{parse_page, type_page};
+
+    #[test]
+    fn a_page_label_is_typed_whole() {
+        let typed = |keys: &str, labels| {
+            let mut text = String::new();
+            for c in keys.chars() {
+                type_page(&mut text, &c.to_string(), labels);
+            }
+            text
+        };
+        assert_eq!(typed("A:4", true), "A:4");
+        assert_eq!(typed("Appendix-Drawing-12", true), "Appendix-Drawing-12");
+        assert_eq!(typed("1a2:", false), "12");
+    }
 
     #[test]
     fn page_numbers_are_one_based_and_clamped() {
