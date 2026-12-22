@@ -3963,7 +3963,8 @@ impl Reader {
                 if r.at_end() {
                     cx.emit(ReaderEvent::PastEnd);
                 } else {
-                    r.go_to_page(r.current_page() + 1, cx)
+                    // A pair at a time when side by side, as the button does.
+                    r.next_page(cx)
                 }
             }))
             .on_action(cx.listener(|r, _: &PrevPage, _, cx| {
