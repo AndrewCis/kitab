@@ -1357,6 +1357,7 @@ impl Reader {
                 self.info = Some(info);
                 self.status = Status::Open;
                 self.password.clear();
+                self.markup.forget_file_steps();
                 self.take_recovery(cx);
                 self.load_marks(cx);
                 self.load_bookmarks(cx);

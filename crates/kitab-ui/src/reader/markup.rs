@@ -132,6 +132,19 @@ pub(super) enum Edit {
         before: kitab_core::FieldEdit,
         after: kitab_core::FieldEdit,
     },
+    /// One of the PDF's own annotations taken out (`gone`) or kept after all.
+    FileDeleted {
+        page: u32,
+        index: u32,
+        gone: bool,
+    },
+    /// New text for one of the PDF's own annotations (`None`: its own).
+    FileText {
+        page: u32,
+        index: u32,
+        before: Option<String>,
+        after: Option<String>,
+    },
 }
 
 /// Strokes tessellated once, by a hash of their page-local points, width
@@ -216,6 +229,89 @@ impl MarkupState {
                 Some(c) => c,
                 None => ink::PEN_COLOURS[self.pen_colour % ink::PEN_COLOURS.len()].1,
             }
+        }
+    }
+}
+
+impl MarkupState {
+    /// A new step: what was undone can't be redone after it.
+    fn record(&mut self, edit: Edit) {
+        self.undo.push(edit);
+        self.redo.clear();
+    }
+
+    fn set_deleted(&mut self, page: u32, index: u32, gone: bool) {
+        self.deleted.retain(|d| *d != (page, index));
+        if gone {
+            self.deleted.push((page, index));
+        }
+    }
+
+    fn set_retext(&mut self, page: u32, index: u32, text: Option<String>) {
+        self.retexted.retain(|t| (t.0, t.1) != (page, index));
+        if let Some(text) = text {
+            self.retexted.push((page, index, text));
+        }
+    }
+
+    /// Take out one of the PDF's annotations, or keep it after all, as an
+    /// undo step. False when it already is so.
+    fn delete_annot(&mut self, page: u32, index: u32, gone: bool) -> bool {
+        if self.deleted.contains(&(page, index)) == gone {
+            return false;
+        }
+        self.set_deleted(page, index, gone);
+        self.record(Edit::FileDeleted { page, index, gone });
+        true
+    }
+
+    /// Give one of the PDF's annotations new text (`None`: its own again),
+    /// as an undo step. False when that changes nothing.
+    fn retext_annot(&mut self, page: u32, index: u32, after: Option<String>) -> bool {
+        let before = self
+            .retexted
+            .iter()
+            .find(|t| (t.0, t.1) == (page, index))
+            .map(|t| t.2.clone());
+        if before == after {
+            return false;
+        }
+        self.set_retext(page, index, after.clone());
+        self.record(Edit::FileText {
+            page,
+            index,
+            before,
+            after,
+        });
+        true
+    }
+
+    /// Undo (or, with `again`, redo) a step on the PDF's own annotations.
+    fn step_file(&mut self, edit: &Edit, again: bool) {
+        match edit {
+            Edit::FileDeleted { page, index, gone } => {
+                self.set_deleted(*page, *index, *gone == again);
+            }
+            Edit::FileText {
+                page,
+                index,
+                before,
+                after,
+            } => {
+                let text = if again { after } else { before };
+                self.set_retext(*page, *index, text.clone());
+            }
+            _ => {}
+        }
+    }
+
+    /// With no change to the PDF's own annotations waiting, the file may be
+    /// read anew from disk: steps that name them by place no longer apply.
+    pub(super) fn forget_file_steps(&mut self) {
+        if self.deleted.is_empty() && self.retexted.is_empty() {
+            let keep = |e: &Edit| !matches!(e, Edit::FileDeleted { .. } | Edit::FileText { .. });
+            self.undo.retain(keep);
+            self.redo.retain(keep);
         }
     }
 }
@@ -439,6 +535,12 @@ impl Reader {
             Edit::Field { before, after } => {
                 self.put_field(before.clone(), cx);
                 self.markup.redo.push(Edit::Field { before, after });
+            }
+            edit @ (Edit::FileDeleted { .. } | Edit::FileText { .. }) => {
+                self.markup.step_file(&edit, false);
+                self.markup.redo.push(edit);
+                self.work_serial += 1;
+                cx.notify();
             }
         }
     }
@@ -866,6 +968,12 @@ impl Reader {
             Edit::Field { before, after } => {
                 self.put_field(after.clone(), cx);
                 self.markup.undo.push(Edit::Field { before, after });
+            }
+            edit @ (Edit::FileDeleted { .. } | Edit::FileText { .. }) => {
+                self.markup.step_file(&edit, true);
+                self.markup.undo.push(edit);
+                self.work_serial += 1;
+                cx.notify();
             }
         }
     }
@@ -1570,8 +1678,7 @@ impl Reader {
     /// Delete an annotation the PDF already has: outlined on the page until
     /// Save (Ctrl+S) takes it out of the file.
     pub fn delete_file_annot(&mut self, page: u32, index: u32, cx: &mut Context<Self>) {
-        if !self.markup.deleted.contains(&(page, index)) {
-            self.markup.deleted.push((page, index));
+        if self.markup.delete_annot(page, index, true) {
             self.work_serial += 1;
             cx.notify();
         }
@@ -1579,9 +1686,10 @@ impl Reader {
 
     /// Keep an annotation after all (before saving).
     pub fn restore_file_annot(&mut self, page: u32, index: u32, cx: &mut Context<Self>) {
-        self.markup.deleted.retain(|d| *d != (page, index));
-        self.work_serial += 1;
-        cx.notify();
+        if self.markup.delete_annot(page, index, false) {
+            self.work_serial += 1;
+            cx.notify();
+        }
     }
 
     pub fn is_annot_deleted(&self, page: u32, index: u32) -> bool {
@@ -1652,21 +1760,21 @@ impl Reader {
     /// Keep new text for an annotation the PDF already has; its own text
     /// again drops the change.
     fn retext_file_annot(&mut self, page: u32, index: u32, text: String, cx: &mut Context<Self>) {
-        self.markup.retexted.retain(|t| (t.0, t.1) != (page, index));
         let own = self
             .file_annots
             .as_ref()
             .and_then(|v| v.iter().find(|a| (a.page, a.index) == (page, index)))
             .map(|a| a.text.clone().unwrap_or_default());
-        if own.is_some_and(|own| own.trim() != text.trim()) {
-            self.markup.retexted.push((page, index, text));
-        }
+        let after = own
+            .is_some_and(|own| own.trim() != text.trim())
+            .then_some(text);
+        self.markup.retext_annot(page, index, after);
         cx.notify();
     }
 
     /// Drop the new text given to an annotation the PDF already has.
     pub fn revert_file_annot_text(&mut self, page: u32, index: u32, cx: &mut Context<Self>) {
-        self.markup.retexted.retain(|t| (t.0, t.1) != (page, index));
+        self.markup.retext_annot(page, index, None);
         cx.notify();
     }
 
@@ -2643,6 +2751,34 @@ mod tests {
         let mut empty = Vec::new();
         straighten(&mut empty, pt(5.0, 5.0));
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn undo_and_redo_take_the_pdfs_own_annotations_in_turn() {
+        let mut m = MarkupState::default();
+        assert!(m.delete_annot(0, 2, true));
+        assert!(!m.delete_annot(0, 2, true), "already taken out");
+        assert!(m.retext_annot(0, 3, Some("new".into())));
+        assert!(!m.retext_annot(0, 3, Some("new".into())), "no change");
+        assert_eq!(m.undo.len(), 2);
+        let text = m.undo.pop().unwrap();
+        m.step_file(&text, false);
+        assert!(m.retexted.is_empty());
+        let gone = m.undo.pop().unwrap();
+        m.step_file(&gone, false);
+        assert!(m.deleted.is_empty());
+        m.step_file(&gone, true);
+        m.step_file(&text, true);
+        assert_eq!(m.deleted, [(0, 2)]);
+        assert_eq!(m.retexted, [(0, 3, "new".to_string())]);
+        // A new step drops what could be redone.
+        m.redo.push(gone);
+        assert!(m.delete_annot(0, 2, false));
+        assert!(m.redo.is_empty() && m.deleted.is_empty());
+        // Steps naming annotations by place go once nothing waits.
+        m.retext_annot(0, 3, None);
+        m.forget_file_steps();
+        assert!(m.undo.is_empty());
     }
 
     #[test]
