@@ -957,12 +957,16 @@ impl Workspace {
                             .child(
                                 button("arrange-turn", "rotate", crate::i18n::tr("Turn right"))
                                     .on_click(cx.listener(move |ws, _, _, cx| {
+                                        // Not a click on the tile, which would
+                                        // change what's picked (GitHub #137).
+                                        cx.stop_propagation();
                                         ws.arrange_turn(Some(page), 90, cx)
                                     })),
                             )
                             .child(
                                 button("arrange-del", "trash", crate::i18n::tr("Delete  Del"))
                                     .on_click(cx.listener(move |ws, _, _, cx| {
+                                        cx.stop_propagation();
                                         ws.arrange_delete(Some(page), cx)
                                     })),
                             ),
