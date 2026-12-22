@@ -212,19 +212,37 @@ pub fn json_path_at(text: &str, at: usize) -> Option<String> {
 
 /// The rows of a comma- (or tab-) separated file: quoted fields may hold the
 /// separator or a line break, and `""` is a quote. Blank lines are skipped.
+/// A quote inside a cell (`5" pipe`) is only a quote, and one that never
+/// closes spoils its own line, not the rest of the file.
 fn split_rows(text: &str, sep: char) -> Vec<Vec<String>> {
     let mut rows = Vec::new();
     let mut cells = Vec::new();
     let mut cell = String::new();
     let mut quoted = false;
     let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    // Where the last quoted cell began, to go back to if it never ends.
+    let mut opened = chars.clone();
+    loop {
+        let Some(c) = chars.next() else {
+            if !quoted {
+                break;
+            }
+            // Never closed: the quote is text, and lines end where they did.
+            quoted = false;
+            cell = String::from('"');
+            chars = opened.clone();
+            continue;
+        };
         match c {
             '"' if quoted && chars.peek() == Some(&'"') => {
                 cell.push('"');
                 chars.next();
             }
-            '"' => quoted = !quoted,
+            '"' if quoted => quoted = false,
+            '"' if cell.trim().is_empty() => {
+                quoted = true;
+                opened = chars.clone();
+            }
             c if c == sep && !quoted => cells.push(std::mem::take(&mut cell)),
             '\r' if chars.peek() == Some(&'\n') => {}
             '\n' if !quoted => {
@@ -425,6 +443,17 @@ mod tests {
             Some(r#"["say \"hi\""]"#)
         );
         assert_eq!(json_path_at(text, at("3}")).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_stray_quote_leaves_the_other_rows_alone() {
+        let rows = |s| split_rows(s, ',');
+        assert_eq!(
+            rows("5\" pipe,1\n6\" pipe,2\nend,3\n"),
+            [["5\" pipe", "1"], ["6\" pipe", "2"], ["end", "3"]]
+        );
+        assert_eq!(rows("\"open,1\nb,2\n"), [["\"open", "1"], ["b", "2"]]);
+        assert_eq!(rows("\"a \"\"b\"\"\",1\n"), [["a \"b\"", "1"]]);
     }
 
     #[test]
