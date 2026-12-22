@@ -77,6 +77,9 @@ pub fn note_text(chars: &[TextChar], y: Option<f32>, mark: Option<&str>, max: us
         }
     }
     let mut out = String::new();
+    let own = lines.get(start).and_then(|l| mark_number(l.2.trim()));
+    // The number a list inside the note goes on with.
+    let mut list: Option<u32> = None;
     let mut last_bottom: Option<f32> = None;
     for (i, (top, bottom, text)) in lines[start..].iter().enumerate() {
         let text = text.trim();
@@ -84,8 +87,20 @@ pub fn note_text(chars: &[TextChar], y: Option<f32>, mark: Option<&str>, max: us
             let height = (bottom - top).max(1.0);
             // A gap taller than a line ends the note, and so does the next
             // note's own mark at the start of a line.
-            if top - prev > height * 0.9 || (i > 0 && starts_with_mark(text)) {
+            if top - prev > height * 0.9 {
                 break;
+            }
+            if i > 0 && starts_with_mark(text) {
+                // Unless it's an item of a list the note brings in with a
+                // colon ("1." then "2.") and not the next note's number.
+                let number = mark_number(text);
+                let opens = number == Some(1) && out.ends_with([':', '：']);
+                if !(opens || (number.is_some() && number == list))
+                    || number == own.and_then(|n| n.checked_add(1))
+                {
+                    break;
+                }
+                list = number.and_then(|n| n.checked_add(1));
             }
         }
         if text.is_empty() {
@@ -109,12 +124,24 @@ pub fn note_text(chars: &[TextChar], y: Option<f32>, mark: Option<&str>, max: us
     out
 }
 
+/// The first word of a line, up to a space or a full stop.
+fn head(line: &str) -> String {
+    line.chars()
+        .take_while(|c| !c.is_whitespace() && *c != '.')
+        .collect()
+}
+
+/// The number a line opens with, as a note's mark or a list item's.
+fn mark_number(line: &str) -> Option<u32> {
+    head(line)
+        .trim_matches(|c: char| matches!(c, '[' | ']' | '(' | ')'))
+        .parse()
+        .ok()
+}
+
 /// "2. The second note" or "[3] Text": a line that opens with a note mark.
 fn starts_with_mark(line: &str) -> bool {
-    let head: String = line
-        .chars()
-        .take_while(|c| !c.is_whitespace() && *c != '.')
-        .collect();
+    let head = head(line);
     let dotted = line[head.len()..].starts_with('.') || head.ends_with(']');
     dotted && is_note_mark(&head)
 }
@@ -184,6 +211,35 @@ mod tests {
         assert_eq!(
             note_text(&gapped, None, None, 500),
             "Note one, line one line two"
+        );
+    }
+
+    #[test]
+    fn numbered_steps_stay_in_their_note() {
+        let chars = page(
+            &[
+                "2. Follow both steps:",
+                "1. Turn the knob.",
+                "2. Check the result.",
+                "3. The third note.",
+            ],
+            9,
+            0.0,
+        );
+        assert_eq!(
+            note_text(&chars, None, Some("[2]"), 500),
+            "2. Follow both steps: 1. Turn the knob. 2. Check the result."
+        );
+        // Without a colon bringing a list in, a number is the next note,
+        // even one that starts again at 1.
+        let chars = page(
+            &["12. Last of its chapter.", "1. First of the next."],
+            9,
+            0.0,
+        );
+        assert_eq!(
+            note_text(&chars, None, Some("12"), 500),
+            "12. Last of its chapter."
         );
     }
 
