@@ -109,9 +109,23 @@ pub const MAX_IMAGES: usize = 2_000;
 /// metre tall. The picture keeps all its pixels; only the page is smaller.
 const MAX_PAGE_PT: f32 = 842.0;
 
-/// The rotation a JPEG's EXIF data asks for (1 upright, 3 upside down, 6 a
-/// quarter turn clockwise, 8 anticlockwise; the mirrored ones read as their
-/// unmirrored turn). 1 when there's none.
+/// How to show a picture with EXIF orientation `o`: the matrix `[a b c d e f]`
+/// from the picture as stored to the picture upright, both as unit squares
+/// with y down.
+fn upright(o: u8) -> [f32; 6] {
+    match o {
+        2 => [-1.0, 0.0, 0.0, 1.0, 1.0, 0.0],
+        3 => [-1.0, 0.0, 0.0, -1.0, 1.0, 1.0],
+        4 => [1.0, 0.0, 0.0, -1.0, 0.0, 1.0],
+        5 => [0.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+        6 => [0.0, 1.0, -1.0, 0.0, 1.0, 0.0],
+        7 => [0.0, -1.0, -1.0, 0.0, 1.0, 1.0],
+        8 => [0.0, -1.0, 1.0, 0.0, 0.0, 1.0],
+        _ => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+    }
+}
+
+/// The orientation a JPEG's EXIF data asks for (1 to 8). 1 when there's none.
 fn jpeg_orientation(data: &[u8]) -> u8 {
     // Walk the markers up to the first APP1 "Exif" segment.
     let mut i = 2;
@@ -153,9 +167,7 @@ fn jpeg_orientation(data: &[u8]) -> u8 {
                 let entry = ifd + 2 + k * 12;
                 if u16_at(entry) == Some(0x0112) {
                     return match u16_at(entry + 8).unwrap_or(1) {
-                        3 | 4 => 3,
-                        5 | 6 => 6,
-                        7 | 8 => 8,
+                        o @ 1..=8 => o as u8,
                         _ => 1,
                     };
                 }
@@ -226,14 +238,20 @@ pub fn images_to_pdf(inputs: &[PathBuf], out: &Path) -> Result<u32, String> {
             (w, h) = (w * k, h * k);
         }
         let turn = jpeg_orientation(&data);
-        // The page (turned pictures swap its sides) and where the picture
-        // goes on it (`cm` maps the picture's unit square onto the page).
-        let ((pw, ph), cm) = match turn {
-            3 => ((w, h), format!("{} 0 0 {} {w} {h}", -w, -h)),
-            6 => ((h, w), format!("0 {} {h} 0 0 {w}", -w)),
-            8 => ((h, w), format!("0 {w} {} 0 {h} 0", -h)),
-            _ => ((w, h), format!("{w} 0 0 {h} 0 0")),
-        };
+        // The page (quarter turns swap its sides) and where the picture
+        // goes on it: `cm` maps the picture's unit square onto the page,
+        // whose y runs up.
+        let (pw, ph) = if turn >= 5 { (h, w) } else { (w, h) };
+        let [a, b, c, d, e, f] = upright(turn);
+        let cm = format!(
+            "{} {} {} {} {} {}",
+            pw * a,
+            -ph * b,
+            -pw * c,
+            ph * d,
+            pw * (c + e),
+            ph * (1.0 - d - f)
+        );
         let img = doc.add_image(&image).map_err(|e| fail(e.to_string()))?;
         let img = img.as_indirect().map_err(|e| fail(e.to_string()))?;
         let content = format!("q {cm} cm /Im0 Do Q\n");
@@ -274,11 +292,7 @@ pub fn picture_thumbnail(path: &Path, size: u32) -> Result<mupdf::Pixmap, String
         return Err("it has no pixels".into());
     }
     let turn = jpeg_orientation(&data);
-    let (w, h) = if matches!(turn, 6 | 8) {
-        (ih, iw)
-    } else {
-        (iw, ih)
-    };
+    let (w, h) = if turn >= 5 { (ih, iw) } else { (iw, ih) };
     let k = size.max(1) as f32 / w.max(h);
     let (tw, th) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
     let mut pix = mupdf::Pixmap::new_with_w_h(
@@ -293,12 +307,8 @@ pub fn picture_thumbnail(path: &Path, size: u32) -> Result<mupdf::Pixmap, String
         let dev = mupdf::Device::from_pixmap(&pix).map_err(err)?;
         // The picture's unit square (its first row at the top) onto the
         // thumbnail, turned as the camera said.
-        let ctm = match turn {
-            3 => mupdf::Matrix::new(-tw, 0.0, 0.0, -th, tw, th),
-            6 => mupdf::Matrix::new(0.0, th, -tw, 0.0, tw, 0.0),
-            8 => mupdf::Matrix::new(0.0, -th, tw, 0.0, 0.0, th),
-            _ => mupdf::Matrix::new(tw, 0.0, 0.0, th, 0.0, 0.0),
-        };
+        let [a, b, c, d, e, f] = upright(turn);
+        let ctm = mupdf::Matrix::new(a * tw, b * th, c * tw, d * th, e * tw, f * th);
         dev.fill_image(&image, &ctm, 1.0, mupdf::ColorParams::default())
             .map_err(err)?;
     }
@@ -528,6 +538,71 @@ mod tests {
         assert!(images_to_pdf(std::slice::from_ref(&a), &a).is_err());
         assert!(images_to_pdf(&[temp("missing.png")], &temp("x.pdf")).is_err());
         let _ = std::fs::remove_file(a);
+    }
+
+    /// A 24×16 JPEG in four greys: 0, 80 on top, 160, 240 below.
+    const QUADRANTS: &str = "ffd8ffe000104a46494600010100000100010000ffdb004300140e0f120f0d14121012171514181e32211e1c1c1e3d2c2e243249404c4b47404645505a736250556d5645466488656d777b8182814e608d978c7d96737e817cffc0000b080010001801011100ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffda0008010100003f00e32b434aff0096bf87f5ad0ae82b434aff0096bf87f5ad0affd9";
+
+    /// Every EXIF orientation, mirrored ones too, on the PDF's page and in
+    /// the thumbnail.
+    #[test]
+    fn photos_come_out_upright_and_unmirrored() {
+        let plain: Vec<u8> = (0..QUADRANTS.len() / 2)
+            .map(|i| u8::from_str_radix(&QUADRANTS[i * 2..i * 2 + 2], 16).expect("hex"))
+            .collect();
+        // The greys at the top left, top right, bottom left, bottom right.
+        let shown = |pix: &mupdf::Pixmap| -> [u32; 4] {
+            let (w, h) = (pix.width() as usize, pix.height() as usize);
+            let at = |x: usize, y: usize| {
+                let n = usize::from(pix.n());
+                let v = pix.samples()[y * pix.stride() as usize + x * n];
+                (u32::from(v) + 40) / 80 * 80
+            };
+            [
+                at(w / 4, h / 4),
+                at(w * 3 / 4, h / 4),
+                at(w / 4, h * 3 / 4),
+                at(w * 3 / 4, h * 3 / 4),
+            ]
+        };
+        let expected = [
+            [0, 80, 160, 240],
+            [80, 0, 240, 160],
+            [240, 160, 80, 0],
+            [160, 240, 0, 80],
+            [0, 160, 80, 240],
+            [160, 0, 240, 80],
+            [240, 80, 160, 0],
+            [80, 240, 0, 160],
+        ];
+        for (o, want) in (1u8..).zip(expected) {
+            // The same file with an EXIF segment asking for orientation `o`.
+            let mut data = vec![0xFF, 0xD8, 0xFF, 0xE1, 0, 34];
+            data.extend_from_slice(b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01");
+            data.extend_from_slice(&[0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, o, 0, 0, 0, 0, 0, 0]);
+            data.extend_from_slice(&plain[2..]);
+            let jpg = temp(&format!("turn-{o}.jpg"));
+            std::fs::write(&jpg, data).expect("writes");
+            let out = temp(&format!("turn-{o}.pdf"));
+            images_to_pdf(std::slice::from_ref(&jpg), &out).expect("makes");
+            let page = PdfDocument::open(out.to_str().expect("utf-8"))
+                .expect("opens")
+                .load_page(0)
+                .expect("page")
+                .to_pixmap(
+                    &mupdf::Matrix::new_scale(4.0, 4.0),
+                    &mupdf::Colorspace::device_rgb(),
+                    false,
+                    true,
+                )
+                .expect("draws");
+            assert_eq!(shown(&page), want, "page, orientation {o}");
+            assert_eq!(page.width() > page.height(), o < 5, "orientation {o}");
+            let thumb = picture_thumbnail(&jpg, 96).expect("thumbnail");
+            assert_eq!(shown(&thumb), want, "thumbnail, orientation {o}");
+            let _ = std::fs::remove_file(jpg);
+            let _ = std::fs::remove_file(out);
+        }
     }
 
     #[test]
