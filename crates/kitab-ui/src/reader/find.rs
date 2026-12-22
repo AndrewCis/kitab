@@ -218,6 +218,9 @@ impl Reader {
         if self.status != super::Status::Open {
             return;
         }
+        // A click on the title bar's Find is outside the page: it ends
+        // middle-button scrolling like any other.
+        self.autoscroll = None;
         let f = &mut self.find;
         if !f.open || f.closing {
             f.open = true;
