@@ -25,31 +25,68 @@ use kitab_core::{FindOptions, RectPt};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-/// Where `needle` (lower case) is in `line`, ignoring case: byte ranges
-/// into the line. Lines whose lower case changes length (a few scripts) are
-/// matched as written.
-pub(super) fn line_hits(line: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
-    if needle.is_empty() {
+/// Where `query` is in `line`, as byte ranges into the line, honouring Match
+/// case and Whole word.
+pub(super) fn line_hits(
+    line: &str,
+    query: &str,
+    options: FindOptions,
+) -> Vec<std::ops::Range<usize>> {
+    if query.is_empty() {
         return Vec::new();
     }
-    let lower = line.to_lowercase();
-    let (hay, needle) = if lower.len() == line.len() {
-        (lower.as_str(), needle)
-    } else {
-        (line, needle)
+    // Lower case one character at a time (ς as σ, as either may be typed).
+    let lower = |c: char| c.to_lowercase().map(|c| if c == 'ς' { 'σ' } else { c });
+    let fold = |s: &str| {
+        if options.match_case {
+            s.to_string()
+        } else if s.is_ascii() {
+            s.to_ascii_lowercase()
+        } else {
+            s.chars().flat_map(lower).collect()
+        }
     };
-    hay.match_indices(needle)
-        .map(|(i, m)| i..i + m.len())
-        .filter(|r| line.is_char_boundary(r.start) && line.is_char_boundary(r.end))
+    let (hay, needle) = (fold(line), fold(query));
+    // Lower case can change a character's length (Turkish İ): then, for each
+    // byte of `hay`, the range of the character in `line` it came from.
+    let moved = !options.match_case
+        && !line.is_ascii()
+        && line
+            .chars()
+            .any(|c| lower(c).map(char::len_utf8).sum::<usize>() != c.len_utf8());
+    let from: Vec<(usize, usize)> = if moved {
+        line.char_indices()
+            .flat_map(|(i, c)| {
+                let n = lower(c).map(char::len_utf8).sum();
+                std::iter::repeat_n((i, i + c.len_utf8()), n)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    hay.match_indices(&needle)
+        .map(|(i, m)| {
+            if moved {
+                from[i].0..from[i + m.len() - 1].1
+            } else {
+                i..i + m.len()
+            }
+        })
+        .filter(|r| {
+            !options.whole_word
+                || !word(line[..r.start].chars().next_back()) && !word(line[r.end..].chars().next())
+        })
         .collect()
 }
 
 /// A hit's line cut down for the results list: from a little before its
-/// `nth` match of `needle` (lower case), with every match in it as byte
+/// `nth` match of `query`, with every match in it as byte
 /// ranges to highlight. Spaces and line breaks run together.
 pub(super) fn snippet(
     line: &str,
-    needle: &str,
+    query: &str,
+    options: FindOptions,
     nth: usize,
 ) -> (String, Vec<std::ops::Range<usize>>) {
     /// Characters kept before the match.
@@ -57,7 +94,7 @@ pub(super) fn snippet(
     /// Bytes kept in all: the row shows one line, so the rest never shows.
     const KEEP: usize = 400;
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let hits = line_hits(&line, needle);
+    let hits = line_hits(&line, query, options);
     let at = hits
         .get(nth.min(hits.len().saturating_sub(1)))
         .map_or(0, |r| r.start);
@@ -309,8 +346,7 @@ impl Reader {
             .map(|e| (e.buf.text().to_string(), e.buf.line_of(e.buf.head) as u32));
         if let Some((text, here)) = code_text.filter(|_| !query.is_empty()) {
             f.done = false;
-            let generation = f.generation;
-            let needle = query.to_lowercase();
+            let (generation, options) = (f.generation, f.options);
             cx.notify();
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(DEBOUNCE).await;
@@ -318,7 +354,7 @@ impl Reader {
                     .background_spawn(async move {
                         let (mut out, mut lines) = (BTreeMap::new(), BTreeMap::new());
                         for (i, line) in text.split('\n').enumerate() {
-                            let n = line_hits(line, &needle).len();
+                            let n = line_hits(line, &query, options).len();
                             if n > 0 {
                                 out.insert(i as u32, vec![Vec::new(); n]);
                                 lines.insert(i as u32, vec![line.to_string(); n]);
@@ -352,8 +388,7 @@ impl Reader {
         if let Some(md) = self.md.as_ref().filter(|_| !query.is_empty()) {
             // Markdown: count hits per block off the UI thread.
             f.done = false;
-            let (doc, generation) = (md.doc.clone(), f.generation);
-            let needle = query.to_lowercase();
+            let (doc, generation, options) = (md.doc.clone(), f.generation, f.options);
             cx.notify();
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(DEBOUNCE).await;
@@ -362,7 +397,7 @@ impl Reader {
                         let (mut out, mut lines) = (BTreeMap::new(), BTreeMap::new());
                         for (i, b) in doc.blocks.iter().enumerate() {
                             let text = kitab_md::plain_text(b);
-                            let n = text.to_lowercase().matches(&needle).count();
+                            let n = line_hits(&text, &query, options).len();
                             if n > 0 {
                                 out.insert(i as u32, vec![Vec::new(); n]);
                                 lines.insert(i as u32, vec![text; n]);
@@ -482,7 +517,8 @@ impl Reader {
                 .scroll_to_item(n - 1, ScrollStrategy::Center);
         }
         // A data or text file: select the hit in the editor.
-        let query = self.find.query.trim().to_lowercase();
+        let query = self.find.query.trim().to_string();
+        let options = self.find.options;
         if let Some(edit) = self
             .md
             .as_mut()
@@ -490,7 +526,7 @@ impl Reader {
             .filter(|e| e.lang.is_some())
         {
             let line = (page as usize).min(edit.buf.line_count().saturating_sub(1));
-            if let Some(r) = line_hits(edit.buf.line(line), &query).get(ix).cloned() {
+            if let Some(r) = line_hits(edit.buf.line(line), &query, options).get(ix).cloned() {
                 let start = edit.buf.line_range(line).start;
                 edit.select_and_show(start + r.start, start + r.end);
             }
@@ -891,7 +927,7 @@ impl Reader {
         let nth = lines.map_or(0, |v| {
             v[..ix.min(v.len())].iter().filter(|l| *l == line).count()
         });
-        let (text, ranges) = snippet(line, &f.query.trim().to_lowercase(), nth);
+        let (text, ranges) = snippet(line, f.query.trim(), f.options, nth);
         let strong = HighlightStyle {
             color: Some(st.c(|c| c.text)),
             font_weight: Some(FontWeight::SEMIBOLD),
@@ -1025,7 +1061,21 @@ mod pan_tests {
 
 #[cfg(test)]
 mod line_hit_tests {
-    use super::{line_hits, snippet};
+    use super::FindOptions;
+
+    const ANY: FindOptions = FindOptions {
+        match_case: false,
+        whole_word: false,
+        ignore_diacritics: true,
+    };
+
+    fn line_hits(line: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+        super::line_hits(line, query, ANY)
+    }
+
+    fn snippet(line: &str, query: &str, nth: usize) -> (String, Vec<std::ops::Range<usize>>) {
+        super::snippet(line, query, ANY, nth)
+    }
 
     #[test]
     fn a_snippet_starts_a_little_before_its_match_and_marks_every_match() {
@@ -1063,8 +1113,30 @@ mod line_hit_tests {
         );
         assert_eq!(line_hits("\"key\": 1", "key").first(), Some(&(1..4)));
         assert!(line_hits("abc", "").is_empty());
-        // Lower case that changes length (Turkish İ): matched as written.
+        // Lower case that changes length (Turkish İ): offsets still the line's.
         assert_eq!(line_hits("İstanbul x", "x").first(), Some(&(10..11)));
         assert_eq!(line_hits("বাংলা লেখা", "লেখা").first(), Some(&(16..28)));
+    }
+
+    #[test]
+    fn an_expanding_letter_does_not_hide_a_match() {
+        assert_eq!(line_hits("\"İ\": \"Error\"", "error"), [7..12]);
+        assert_eq!(line_hits("aİb", "i"), [1..3]);
+        assert_eq!(line_hits("ΟΔΟΣ", "οδος"), [0..8]);
+    }
+
+    #[test]
+    fn match_case_and_whole_word() {
+        let line = "Cat cat category bobcat cat_1";
+        let case = FindOptions {
+            match_case: true,
+            ..ANY
+        };
+        let whole = FindOptions {
+            whole_word: true,
+            ..ANY
+        };
+        assert_eq!(super::line_hits(line, "Cat", case), [0..3]);
+        assert_eq!(super::line_hits(line, "cat", whole), [0..3, 4..7]);
     }
 }

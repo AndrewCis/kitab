@@ -106,8 +106,8 @@ struct Draw<'a> {
     scale: f32,
     dir: &'a Path,
     reader: WeakEntity<Reader>,
-    /// Find query, lower case, for highlighting.
-    query: Option<String>,
+    /// Find query and its options, for highlighting.
+    query: Option<(String, kitab_core::FindOptions)>,
     block: usize,
     seq: Cell<u64>,
     open: &'a HashSet<u64>,
@@ -242,25 +242,6 @@ fn font(family: impl Into<SharedString>, bold: bool, italic: bool) -> Font {
         f.style = FontStyle::Italic;
     }
     f
-}
-
-/// Byte ranges of `query` in `text`, ignoring case (ASCII and simple Unicode).
-fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let lower = text.to_lowercase();
-    // Lower-casing can change lengths; only highlight when it didn't.
-    if lower.len() != text.len() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(i) = lower[from..].find(query) {
-        out.push(from + i..from + i + query.len());
-        from += i + query.len().max(1);
-    }
-    out
 }
 
 impl Reader {
@@ -434,7 +415,7 @@ impl Reader {
             return div().into_any_element();
         };
         let query = (self.find.open && !self.find.closing && !self.find.query.trim().is_empty())
-            .then(|| self.find.query.trim().to_lowercase());
+            .then(|| (self.find.query.trim().to_string(), self.find.options));
         let d = Draw {
             align: md.doc.aligns.get(ix).copied(),
             st: &st,
@@ -2314,8 +2295,8 @@ fn text_el(d: &Draw, inlines: &[Inline], base: Base, _cx: &mut Context<Reader>) 
         // Find hits get the highlight colour.
         let hits = d
             .query
-            .as_deref()
-            .map(|q| matches(&piece, q))
+            .as_ref()
+            .map(|(q, options)| super::find::line_hits(&piece, q, *options))
             .unwrap_or_default();
         let mut cursor = 0;
         let add = |len: usize, hit: bool, runs: &mut Vec<TextRun>| {
