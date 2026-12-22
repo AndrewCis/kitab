@@ -553,10 +553,9 @@ mod tests {
         }
     }
 
-    /// GitHub #197: the chapter's own card and its series' card on Recent are
-    /// picked apart, and the chapter's stands for that one file.
+    /// GitHub #197: the chapter the series' card opens has no card of its own.
     #[test]
-    fn a_book_card_is_not_picked_as_its_series() {
+    fn a_series_shows_the_chapter_it_opens_once() {
         let tmp = std::env::temp_dir().join(format!("kitab-pick-one-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let dir = tmp.join("Orchard");
@@ -565,15 +564,11 @@ mod tests {
         for f in &files {
             std::fs::write(f, b"x").unwrap();
         }
-        // Afterword read last: the series' card opens it too.
+        // Afterword read last: the series' card opens it.
         let recent = vec![item(files[2].clone(), 3), item(files[0].clone(), 2)];
         let (shown, found) = series::group_recent(recent.clone(), &recent);
-        assert_eq!(shown[0].path, shown[1].path);
-        let keys: Vec<PathBuf> = shown
-            .iter()
-            .map(|i| pick_key(i, found.get(&i.path)))
-            .collect();
-        assert_eq!(keys, [files[2].clone(), dir.clone()]);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(pick_key(&shown[0], found.get(&shown[0].path)), dir);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

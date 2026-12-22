@@ -112,10 +112,10 @@ pub(crate) fn group_recent(
     let mut out = Vec::with_capacity(recent.len());
     let mut series = HashMap::new();
     // Each folder looked at, and the series it is in (`None`: not one).
-    let mut roots: HashMap<String, Option<String>> = HashMap::new();
+    let mut roots: HashMap<String, Option<PathBuf>> = HashMap::new();
     let mut shown: HashMap<String, ()> = HashMap::new();
     for item in recent {
-        let root = (!item.missing && may_be_chapter(&item.path))
+        let root = (!item.missing && is_comic(&item.path))
             .then(|| series_root(&item.path))
             .flatten();
         let Some(root) = root else {
@@ -124,25 +124,27 @@ pub(crate) fn group_recent(
         };
         let at = roots.entry(key(&root)).or_insert_with(|| {
             series_at(&root, &known, key).map(|s| {
-                let k = key(&root);
-                series.insert(s.card.path.clone(), s);
-                k
+                let card = s.card.path.clone();
+                series.insert(card.clone(), s);
+                card
             })
         });
-        match at.clone() {
-            // A chapter of a series already on the shelf.
-            Some(k) if shown.contains_key(&k) => {}
-            Some(k) => {
-                shown.insert(k.clone(), ());
-                let card = series
-                    .values()
-                    .find(|s| key(&s.root) == k)
-                    .map(|s| s.card.clone());
-                out.push(card.unwrap_or(item));
+        // A chapter without a number keeps its own card, unless it is the
+        // one the series' card opens: two cards for one file would be picked
+        // together, and stand for the whole series (GitHub #197).
+        let numbered = may_be_chapter(&item.path);
+        match at.clone().filter(|card| numbered || *card == item.path) {
+            Some(card) => {
+                // Once: the series' other chapters are left out.
+                if shown.insert(key(&root), ()).is_none() {
+                    out.push(series.get(&card).map_or(item, |s| s.card.clone()));
+                }
             }
             None => out.push(item),
         }
     }
+    // A series only an unnumbered comic led to isn't on the shelf.
+    series.retain(|_, s| shown.contains_key(&key(&s.root)));
     (out, series)
 }
 
