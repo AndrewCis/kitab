@@ -63,6 +63,24 @@ fn fake_ident(n: u64) -> FileIdentity {
     }
 }
 
+/// An open that read the file takes a removed title off the library's row; a
+/// scan that read nothing leaves it.
+#[test]
+fn only_a_real_open_clears_a_title() {
+    let mut store = Store::open_in_memory().unwrap();
+    let ident = fake_ident(1);
+    let path = Path::new("/a.pdf");
+    let id = store
+        .upsert_document(&ident, path, &pdf_meta("Old title"))
+        .unwrap();
+    let bare = DocMeta::new(Format::Pdf);
+    store.upsert_document(&ident, path, &bare).unwrap();
+    let title = |s: &Store| s.document(id).unwrap().unwrap().title;
+    assert_eq!(title(&store).as_deref(), Some("Old title"));
+    store.set_description(id, &bare).unwrap();
+    assert_eq!(title(&store), None);
+}
+
 #[test]
 fn rename_keeps_reading_state() {
     let dir = tempfile::tempdir().unwrap();

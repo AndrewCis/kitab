@@ -115,6 +115,21 @@ fn clip(s: Option<&str>) -> Option<String> {
 const MATCH_CANDIDATES: i64 = 16;
 
 impl Store {
+    /// After a real open, which has read the file's own metadata: take its
+    /// title and author as they are now, gone ones too.
+    /// [`Store::upsert_document`] keeps a known value when given none, as a
+    /// scan that hasn't read the file must.
+    pub fn set_description(&mut self, id: DocumentId, meta: &DocMeta) -> Result<()> {
+        self.conn
+            .prepare_cached("UPDATE documents SET title = ?1, author = ?2 WHERE id = ?3")?
+            .execute(params![
+                clip(meta.title.as_deref()),
+                clip(meta.author.as_deref()),
+                id.0
+            ])?;
+        Ok(())
+    }
+
     /// Add a document to the library, or update it if it is already known.
     /// Returns its id. Does not count as opening it: call
     /// [`Store::mark_opened`] for that.

@@ -975,6 +975,7 @@ impl Library for StoreLibrary {
             let store = s.store.as_mut()?;
             let identity = kitab_store::identify(&path).ok()?;
             let id = store.upsert_document(&identity, &path, &meta).ok()?;
+            let _ = store.set_description(id, &meta);
             if mark {
                 let _ = store.mark_opened(id);
             }
