@@ -237,7 +237,22 @@ pub fn placement(b: [f32; 4], rotate: i32, text_w: f32, size: f32, watermark: bo
     [d.0, d.1, up.0, up.1, x, y]
 }
 
-/// A PDF literal string for Helvetica (WinAnsi): outside ASCII becomes '?'.
+/// A character's WinAnsi byte, for those past ASCII: Latin-1's upper half,
+/// and the punctuation and letters Windows puts in 0x80–0x9F.
+fn win_ansi(c: char) -> Option<u8> {
+    const HIGH: [char; 32] = [
+        '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0',
+        '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
+    ];
+    match c {
+        '\u{a0}'..='\u{ff}' => u8::try_from(u32::from(c)).ok(),
+        '\0' => None,
+        _ => (0x80u8..).zip(HIGH).find(|&(_, h)| h == c).map(|(b, _)| b),
+    }
+}
+
+/// A PDF literal string for Helvetica (WinAnsi): what WinAnsi lacks
+/// becomes '?'.
 fn literal(s: &str) -> String {
     let mut out = String::from("(");
     for c in s.chars() {
@@ -247,7 +262,11 @@ fn literal(s: &str) -> String {
                 out.push(c);
             }
             ' '..='~' => out.push(c),
-            _ => out.push('?'),
+            _ => match win_ansi(c) {
+                // Octal, so the content stream itself stays ASCII.
+                Some(b) => out.push_str(&format!("\\{b:03o}")),
+                None => out.push('?'),
+            },
         }
     }
     out.push(')');
@@ -598,10 +617,20 @@ mod tests {
         watermark(&fixture("02-mixed-page-sizes.pdf"), None, "DRAFT", &out).unwrap();
         extract_text(&out, None, &out2).unwrap();
         assert!(std::fs::read_to_string(&out2).unwrap().contains("DRAFT"));
+        watermark(
+            &fixture("02-mixed-page-sizes.pdf"),
+            None,
+            "CAFÉ – “€” Œuvre",
+            &out,
+        )
+        .unwrap();
+        extract_text(&out, None, &out2).unwrap();
+        let text = std::fs::read_to_string(&out2).unwrap();
+        assert!(text.contains("CAFÉ – “€” Œuvre"), "{text}");
 
         let dir = temp("images");
         let n = extract_images(&fixture("10-scanned-and-images.pdf"), None, &dir).unwrap();
-        assert!(n >= 1, "10 has pictures");
+        assert!(!n.is_empty(), "10 has pictures");
         assert!(guard(&src, &src).is_err());
     }
 }
