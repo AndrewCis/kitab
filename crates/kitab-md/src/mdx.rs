@@ -22,6 +22,8 @@ pub fn to_markdown(source: &str) -> String {
     // Inside a statement or comment that runs over several lines.
     let mut statement = false;
     let mut braces: i32 = 0;
+    // A template literal or comment the statement's line left open.
+    let mut inside: Option<char> = None;
     let mut comment = false;
     for line in source.split('\n') {
         let trimmed = line.trim_start();
@@ -52,8 +54,8 @@ pub fn to_markdown(source: &str) -> String {
             continue;
         }
         if statement {
-            braces += brace_balance(line);
-            if braces <= 0 && ends_statement(line) {
+            braces += brace_balance(line, &mut inside);
+            if braces <= 0 && inside.is_none() && ends_statement(line) {
                 statement = false;
             }
             out.push(String::new());
@@ -65,8 +67,9 @@ pub fn to_markdown(source: &str) -> String {
                 .is_some_and(|r| r.starts_with([' ', '{', '*']))
         };
         if line == trimmed && (starts("import") || starts("export")) {
-            braces = brace_balance(line);
-            statement = !(braces <= 0 && ends_statement(line));
+            inside = None;
+            braces = brace_balance(line, &mut inside);
+            statement = !(braces <= 0 && inside.is_none() && ends_statement(line));
             out.push(String::new());
             continue;
         }
@@ -77,15 +80,54 @@ pub fn to_markdown(source: &str) -> String {
     out.join("\n")
 }
 
-/// `{` less `}` on a line (outside strings, roughly: enough for statements).
-fn brace_balance(line: &str) -> i32 {
-    line.chars()
-        .map(|c| match c {
-            '{' | '(' | '[' => 1,
-            '}' | ')' | ']' => -1,
-            _ => 0,
+/// Brackets a statement's line opens less those it closes, strings and
+/// comments skipped. `inside` carries a template literal (`` ` ``) or block
+/// comment (`*`) over to the next line.
+fn brace_balance(line: &str, inside: &mut Option<char>) -> i32 {
+    let mut depth = 0;
+    let mut chars = line.char_indices().peekable();
+    let mut last = ' ';
+    while let Some((i, c)) = chars.next() {
+        match (*inside, c) {
+            (Some('`'), '\\') => {
+                chars.next();
+            }
+            (Some('`'), '`') => *inside = None,
+            (Some('*'), '/') if last == '*' => *inside = None,
+            (Some(_), _) => {}
+            (None, '`') => *inside = Some('`'),
+            (None, '/') if chars.next_if(|&(_, n)| n == '*').is_some() => {
+                *inside = Some('*');
+                last = ' ';
+                continue;
+            }
+            // A comment to the line's end (not the `//` of an address).
+            (None, '/') if last != ':' && chars.peek().is_some_and(|&(_, n)| n == '/') => break,
+            // A quote that doesn't close on its line is an apostrophe in text.
+            (None, '"' | '\'') => {
+                if let Some(end) = closing_quote(&line[i + 1..], c) {
+                    while chars.next_if(|&(j, _)| j <= i + 1 + end).is_some() {}
+                }
+            }
+            (None, '{' | '(' | '[') => depth += 1,
+            (None, '}' | ')' | ']') => depth -= 1,
+            _ => {}
+        }
+        last = c;
+    }
+    depth
+}
+
+/// Where the string `s` is the inside of ends.
+fn closing_quote(s: &str, quote: char) -> Option<usize> {
+    let mut escaped = false;
+    s.char_indices()
+        .find(|&(_, c)| {
+            let end = c == quote && !escaped;
+            escaped = c == '\\' && !escaped;
+            end
         })
-        .sum()
+        .map(|(i, _)| i)
 }
 
 /// Whether a statement's last line: it ends with `;`, names its module
@@ -102,19 +144,46 @@ fn ends_statement(line: &str) -> bool {
         || !t.ends_with([',', '{', '(', '[', '=', '>'])
 }
 
-/// `{/* … */}` taken out of a line; `true` when one opens and doesn't close.
+/// `{/* … */}` taken out of a line, except inside inline code; `true` when
+/// one opens and doesn't close.
 fn strip_comments(line: &str) -> (String, bool) {
     let mut out = String::new();
     let mut rest = line;
-    while let Some(at) = rest.find("{/*") {
-        out.push_str(&rest[..at]);
-        match rest[at..].find("*/}") {
-            Some(end) => rest = &rest[at + end + 3..],
-            None => return (out, true),
-        }
+    while let Some(at) = rest.find(['{', '`']) {
+        let here = &rest[at..];
+        let ticks = here.len() - here.trim_start_matches('`').len();
+        let keep = if ticks > 0 && !rest[..at].ends_with('\\') {
+            // The whole code span, or just the backticks if it never closes.
+            at + ticks + closing_run(&here[ticks..], ticks).unwrap_or(0)
+        } else if here.starts_with("{/*") {
+            out.push_str(&rest[..at]);
+            match here.find("*/}") {
+                Some(end) => rest = &here[end + 3..],
+                None => return (out, true),
+            }
+            continue;
+        } else {
+            at + ticks.max(1)
+        };
+        out.push_str(&rest[..keep]);
+        rest = &rest[keep..];
     }
     out.push_str(rest);
     (out, false)
+}
+
+/// The end of the next run of exactly `n` backticks in `s`.
+fn closing_run(s: &str, n: usize) -> Option<usize> {
+    let mut from = 0;
+    while let Some(at) = s[from..].find('`') {
+        let start = from + at;
+        let len = s[start..].len() - s[start..].trim_start_matches('`').len();
+        from = start + len;
+        if len == n {
+            return Some(from);
+        }
+    }
+    None
 }
 
 /// Component tags (a capital first letter, or a dotted name) taken out of a
@@ -224,6 +293,31 @@ mod tests {
         assert!(out.contains("# Title "));
         assert!(!out.contains("note") && !out.contains("long comment"));
         assert!(out.ends_with("Text"));
+    }
+
+    #[test]
+    fn brackets_in_strings_do_not_hide_what_follows() {
+        for statement in [
+            "export const open = '{';",
+            "export const a = {\n  b: \"}(\", // ) {\n  /* [ */\n};",
+            "export const t = `\n{ ${x}\n`;",
+            "export default () => (\n  <p>Don't stop</p>\n)",
+            "export const u = {\n  at: <a>http://x</a> }",
+        ] {
+            let out = to_markdown(&format!("{statement}\n\n# Kept"));
+            assert_eq!(out.trim(), "# Kept", "{statement}");
+            assert_eq!(out.lines().count(), statement.lines().count() + 2);
+        }
+    }
+
+    #[test]
+    fn a_comment_opener_in_inline_code_is_text() {
+        for line in ["Type `{/*` to start.", "``a ` {/* b */}`` c"] {
+            assert_eq!(to_markdown(&format!("{line}\nnext")), format!("{line}\nnext"));
+        }
+        assert_eq!(to_markdown("a {/* b */} `c` {d}"), "a  `c` {d}");
+        // A lone backtick hides nothing.
+        assert_eq!(to_markdown("` {/* gone */}x"), "` x");
     }
 
     #[test]
