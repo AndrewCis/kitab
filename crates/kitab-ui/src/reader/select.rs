@@ -274,9 +274,10 @@ fn unit_index(chars: &[TextChar], (near, boundary): (usize, usize)) -> usize {
     }
 }
 
-/// A character of a word (letters, digits and joiners).
+/// A character of a word: letters, digits, joiners and the marks on them
+/// (an accent stored apart from its letter).
 fn is_word(ch: char) -> bool {
-    ch.is_alphanumeric() || matches!(ch, '\'' | '’' | '-' | '_')
+    ch.is_alphanumeric() || is_mark(ch) || matches!(ch, '\'' | '’' | '-' | '_')
 }
 
 /// Whether character `i` of a line is laid out backwards along it (right to
@@ -896,6 +897,26 @@ mod tests {
         assert_eq!(word(18.0, 5.0), (0, 2));
         // And the line, on a triple click.
         assert_eq!(line_at(&c, unit_index(&c, hit_at(&c, 48.0, 5.0))), (0, 5));
+    }
+
+    #[test]
+    fn a_word_keeps_its_accents_stored_apart() {
+        let c: Vec<TextChar> = "Cafe\u{301}ine x"
+            .chars()
+            .map(|ch| TextChar {
+                ch,
+                rect: RectPt {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 10.0,
+                    h: 10.0,
+                },
+                line: 0,
+            })
+            .collect();
+        for i in [0, 4, 6] {
+            assert_eq!(word_at(&c, i), (0, 8), "from {i}");
+        }
     }
 
     #[test]
