@@ -29,6 +29,8 @@ const PAGE_KEYS: [&str; 9] = [
 /// The longest chain of replies or follow-on actions kept. The graft follows
 /// each by recursion, so a hostile file's endless chain would end the program.
 const MAX_CHAIN: usize = 64;
+/// The most Contents entries carried from one file, and how deep they go.
+const MAX_OUTLINE: usize = 100_000;
 
 /// The number of an indirect reference.
 fn num(obj: &PdfObject) -> Option<i32> {
@@ -219,12 +221,14 @@ struct Page {
 }
 
 /// Copy pages `pages` (0-based, in this order) of `src` into `dst` before its
-/// page `at`. `src` is changed in memory and must not be saved afterwards.
+/// page `at`, with the source's Contents entries after `dst`'s when `outline`
+/// is set. `src` is changed in memory and must not be saved afterwards.
 pub(crate) fn add_pages(
     dst: &mut PdfDocument,
     src: &PdfDocument,
     pages: &[usize],
     at: usize,
+    outline: bool,
 ) -> Result<(), Error> {
     let total = src.page_count()?.max(0) as usize;
     if let Some(bad) = pages.iter().find(|p| **p >= total) {
@@ -296,9 +300,121 @@ pub(crate) fn add_pages(
             copy.dict_put("Annots", list)?;
         }
     }
-    // A damaged layer list is left behind, as it always was.
+    // A damaged layer list or outline is left behind, as it always was.
     let _ = add_layers(dst, &mut map, src);
+    if outline {
+        let _ = add_outline(dst, &mut map, &mut source, src);
+    }
     Ok(())
+}
+
+/// One Contents entry read from a source.
+struct Entry {
+    from: PdfObject,
+    children: Vec<Entry>,
+}
+
+/// The entries from `first` on, with their children.
+fn read_outline(first: Option<PdfObject>, depth: usize, seen: &mut HashSet<i32>) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    let mut next = first;
+    while let Some(from) = next {
+        // Every entry is an object of its own; one met again is a loop.
+        if seen.len() >= MAX_OUTLINE || !num(&from).is_some_and(|n| seen.insert(n)) {
+            break;
+        }
+        next = get(&from, "Next");
+        let children = if depth < MAX_CHAIN {
+            read_outline(get(&from, "First"), depth + 1, seen)
+        } else {
+            Vec::new()
+        };
+        entries.push(Entry { from, children });
+    }
+    entries
+}
+
+/// Write `entries` under `parent`, after any it already has. Returns how many
+/// of them show when `parent` is open.
+fn write_outline(
+    dst: &mut PdfDocument,
+    map: &mut PdfGraftMap,
+    source: &mut Source<'_>,
+    parent: &mut PdfObject,
+    entries: Vec<Entry>,
+) -> Result<i32, Error> {
+    let mut last = get(parent, "Last");
+    let mut visible = 0;
+    for mut entry in entries {
+        source.fix_dest(&mut entry.from, "Dest")?;
+        if let Some(mut action) = get(&entry.from, "A")
+            && !source.fix_action(&mut action, 0)?
+        {
+            entry.from.dict_delete("A")?;
+        }
+        let mut dict = dst.new_dict()?;
+        for key in ["Title", "Dest", "A", "C", "F"] {
+            if let Some(value) = get(&entry.from, key) {
+                dict.dict_put(key, map.graft_object(&value)?)?;
+            }
+        }
+        dict.dict_put("Parent", parent.clone())?;
+        let mut item = dst.add_object(&dict)?;
+        match last.take() {
+            Some(mut before) => {
+                item.dict_put("Prev", before.clone())?;
+                before.dict_put("Next", item.clone())?;
+            }
+            None => parent.dict_put("First", item.clone())?,
+        }
+        parent.dict_put("Last", item.clone())?;
+        visible += 1;
+        if !entry.children.is_empty() {
+            let below = write_outline(dst, map, source, &mut item, entry.children)?;
+            // A negative count is a closed entry, as in the source.
+            let open = get(&entry.from, "Count")
+                .and_then(|c| c.as_int().ok())
+                .is_some_and(|c| c > 0);
+            item.dict_put("Count", dst.new_int(if open { below } else { -below })?)?;
+            if open {
+                visible += below;
+            }
+        }
+        last = Some(item);
+    }
+    Ok(visible)
+}
+
+/// Add the source's Contents entries after the copy's. Nothing is added for a
+/// file that has none.
+fn add_outline(
+    dst: &mut PdfDocument,
+    map: &mut PdfGraftMap,
+    source: &mut Source<'_>,
+    src: &PdfDocument,
+) -> Result<(), Error> {
+    let first = get(&src.catalog()?, "Outlines").and_then(|o| get(&o, "First"));
+    let entries = read_outline(first, 0, &mut HashSet::new());
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut catalog = dst.catalog()?;
+    let mut root = match get(&catalog, "Outlines") {
+        Some(root) => root,
+        None => {
+            let mut dict = dst.new_dict()?;
+            dict.dict_put("Type", dst.new_name("Outlines")?)?;
+            let root = dst.add_object(&dict)?;
+            catalog.dict_put("Outlines", root.clone())?;
+            root
+        }
+    };
+    let shown = get(&root, "Count")
+        .and_then(|c| c.as_int().ok())
+        .unwrap_or(0)
+        .max(0);
+    let added = write_outline(dst, map, source, &mut root, entries)?;
+    root.dict_put("Count", dst.new_int(shown.saturating_add(added))?)
 }
 
 /// The dictionary's array under `key`, made empty if it has none.

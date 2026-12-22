@@ -42,7 +42,7 @@ pub fn insert_pages(
         Some(pages) => pages.iter().map(|p| *p as usize).collect(),
         None => (0..other.page_count().map_err(|e| e.to_string())?.max(0) as usize).collect(),
     };
-    crate::graft::add_pages(&mut doc, &other, &pages, before as usize)
+    crate::graft::add_pages(&mut doc, &other, &pages, before as usize, false)
         .map_err(|e| format!("could not insert the pages: {e}"))?;
     let now = doc.page_count().map_err(|e| e.to_string())?.max(0) as u32;
     save_pdf(&doc, out)?;

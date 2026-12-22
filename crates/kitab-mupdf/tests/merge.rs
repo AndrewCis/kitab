@@ -415,3 +415,79 @@ fn inserting_layered_pages_keeps_both_files_settings() {
     assert_same_look(&doc, 0, &base, 0);
     assert_same_look(&doc, 1, &from, 0);
 }
+
+/// Two pages and a Contents list of each kind of entry: a styled direct one
+/// with a closed child group, one by name, one by action and a web address.
+fn outlined(file: &str, word: &str) -> PathBuf {
+    let page = |n: u32| format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 {n}] >>");
+    write_pdf(
+        file,
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R /Dests << /second [4 0 R /Fit] >> >>"
+                .to_string(),
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_string(),
+            page(100),
+            page(101),
+            "<< /Type /Outlines /First 6 0 R /Last 9 0 R /Count 3 >>".to_string(),
+            format!(
+                "<< /Title ({word} one) /Parent 5 0 R /Next 8 0 R /First 7 0 R /Last 7 0 R /Count -1 /Dest [3 0 R /XYZ 0 90 0] /C [1 0 0] /F 2 >>"
+            ),
+            format!("<< /Title ({word} child) /Parent 6 0 R /Dest /second >>"),
+            format!(
+                "<< /Title ({word} two) /Parent 5 0 R /Prev 6 0 R /Next 9 0 R /A << /S /GoTo /D [4 0 R /Fit] >> >>"
+            ),
+            format!(
+                "<< /Title ({word} web) /Parent 5 0 R /Prev 8 0 R /A << /S /URI /URI (https://example.com/) >> >>"
+            ),
+        ],
+    )
+}
+
+/// (depth, title, page index) of every entry, as Kitab's engine would list it.
+fn contents(doc: &PdfDocument) -> Vec<(usize, String, Option<u32>)> {
+    fn walk(out: &mut Vec<(usize, String, Option<u32>)>, items: &[mupdf::Outline], depth: usize) {
+        for item in items {
+            out.push((
+                depth,
+                item.title.clone(),
+                item.dest.map(|d| d.loc.page_number),
+            ));
+            walk(out, &item.down, depth + 1);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&mut out, &doc.outlines().expect("outline"), 0);
+    out
+}
+
+#[test]
+fn merge_keeps_each_files_contents_list() {
+    let a = outlined("outline-a.pdf", "A");
+    let b = outlined("outline-b.pdf", "B");
+    let tail = plain("outline-tail.pdf", "tail");
+    let doc = merged(&[&tail, &a, &tail, &b], "outline.pdf");
+    let expected = |word: &str, start: u32| {
+        [
+            (0, format!("{word} one"), Some(start)),
+            (1, format!("{word} child"), Some(start + 1)),
+            (0, format!("{word} two"), Some(start + 1)),
+            (0, format!("{word} web"), None),
+        ]
+    };
+    assert_eq!(
+        contents(&doc),
+        [expected("A", 1), expected("B", 4)].concat()
+    );
+    let root = get(&doc.catalog().expect("catalog"), "Outlines").expect("outline");
+    assert_eq!(
+        get(&root, "Count").expect("count").as_int().expect("int"),
+        6
+    );
+    let first = get(&root, "First").expect("first");
+    assert_eq!(
+        get(&first, "Count").expect("closed").as_int().expect("int"),
+        -1
+    );
+    assert_eq!(get(&first, "F").expect("style").as_int().expect("int"), 2);
+    assert_eq!(get(&first, "C").expect("colour").len().expect("len"), 3);
+}

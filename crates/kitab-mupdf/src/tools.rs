@@ -95,7 +95,7 @@ pub fn merge(inputs: &[(PathBuf, Option<String>)], out: &Path) -> Result<u32, St
         let src = open(path, password.as_deref())?;
         let failed = |e| format!("could not merge {}: {e}", file_name(path));
         let pages: Vec<usize> = (0..src.page_count().map_err(failed)?.max(0) as usize).collect();
-        crate::graft::add_pages(&mut dst, &src, &pages, total as usize).map_err(failed)?;
+        crate::graft::add_pages(&mut dst, &src, &pages, total as usize, true).map_err(failed)?;
         total += pages.len() as u32;
     }
     save(&dst, out)?;
