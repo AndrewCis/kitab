@@ -1390,6 +1390,14 @@ impl Reader {
         if self.status != Status::Open || self.is_code() {
             return None;
         }
+        // Not yet put where it was (a restored tab not looked at): the top
+        // the list shows now would overwrite the saved place.
+        if self.restore.is_some()
+            || self.pending_page.is_some()
+            || self.book.as_ref().is_some_and(|b| b.restore.is_some())
+        {
+            return None;
+        }
         let top = self.list.logical_scroll_top();
         let page = top.item_ix.min(self.page_count().saturating_sub(1));
         let ppt = self.px_per_pt(page).max(0.01);

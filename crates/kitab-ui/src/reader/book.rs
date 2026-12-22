@@ -189,7 +189,10 @@ impl Reader {
             (want.width - was.width).abs() > 4.0 || (want.height - was.height).abs() > 4.0;
         // New typography counts as new text: it runs at once.
         let retexted = (want.em - was.em).abs() > 0.01 || want.style != was.style;
-        if !resized && !retexted {
+        // A saved place still waits for a layout: run one even at the size
+        // the book opened with.
+        let unplaced = book.restore.is_some() && book.wanted.is_none() && !book.busy;
+        if !resized && !retexted && !unplaced {
             return;
         }
         // The first layout to the window runs at once too, and a new
@@ -300,6 +303,8 @@ impl Reader {
                 // The book stays at its old layout; no path in the log (rule 13).
                 log::warn!("book layout failed: {e}");
                 book.wanted = None;
+                // Read at the old layout: its place is saved from now on.
+                book.restore = None;
             }
         }
         // A newer size arrived while this one ran.
