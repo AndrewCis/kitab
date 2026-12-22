@@ -156,6 +156,40 @@ pub(crate) fn fields(pdf: &PdfDocument, page_ix: u32) -> Result<Vec<FormField>, 
         .collect())
 }
 
+/// Finish what MuPDF's `set_value` leaves wrong for other readers, on the
+/// widget and on the parents it takes the field from: a button's `/V` is a
+/// name (MuPDF writes a string, so Poppler reads it as unticked), and a
+/// list's old `/I` (selected indexes) goes, or it wins over the new value.
+fn tidy_value(widget: &PdfObject, button: Option<&str>) -> Result<(), String> {
+    let err = |e: mupdf::Error| e.to_string();
+    let mut at = Some(widget.get_dict("Parent").map_err(err)?);
+    let mut obj = widget.clone();
+    // A hostile file could link parents in a circle.
+    for _ in 0..32 {
+        let head = obj.get_dict("T").map_err(err)?.is_some();
+        match button {
+            // The value sits on the first object with a name of its own.
+            Some(state) if head => {
+                let name = PdfObject::new_name(state).map_err(err)?;
+                return obj.dict_put("V", name).map_err(err);
+            }
+            Some(_) => {}
+            None => {
+                obj.dict_delete("I").map_err(err)?;
+                if head {
+                    return Ok(());
+                }
+            }
+        }
+        let Some(parent) = at.take().flatten() else {
+            break;
+        };
+        at = Some(parent.get_dict("Parent").map_err(err)?);
+        obj = parent;
+    }
+    Ok(())
+}
+
 /// Set a field's value in the open document and draw it anew, on its page
 /// and on every other page showing the same field. Returns the pages whose
 /// look changed. Nothing changes if the widget isn't there or is read-only.
@@ -213,6 +247,7 @@ pub(crate) fn apply(
     // No scripts run (ignore trigger events): the value goes in as given.
     w.set_value(pdf, &value, true)
         .map_err(|e| format!("could not fill in the field: {e}"))?;
+    tidy_value(&w.annotation().object(), button.then_some(value.as_str()))?;
     // A ticked box or radio shows the state it was set to; every other
     // button of the group shows Off (MuPDF sets the field's value, but only
     // the clicked widget's look).
@@ -377,6 +412,85 @@ mod tests {
         )
         .expect("choice");
         assert_eq!(find(&pdf, 0, "branch").value, "North");
+    }
+
+    /// The saved file, reopened, and the field object named `name` in it.
+    fn saved_field(pdf: &PdfDocument, name: &str) -> (PdfDocument, PdfObject) {
+        let out = std::env::temp_dir().join(format!("kitab-{name}-{}.pdf", std::process::id()));
+        crate::tools::save_pdf(pdf, &out).expect("saves");
+        let again = PdfDocument::open(out.to_str().expect("utf-8")).expect("reopens");
+        let _ = std::fs::remove_file(&out);
+        let list = again
+            .trailer()
+            .expect("trailer")
+            .get_dict("Root")
+            .expect("root")
+            .expect("root")
+            .get_dict("AcroForm")
+            .expect("form")
+            .expect("form")
+            .get_dict("Fields")
+            .expect("fields")
+            .expect("fields");
+        let field = (0..list.len().expect("len"))
+            .filter_map(|i| list.get_array(i as i32).expect("field"))
+            .find(|f| {
+                f.get_dict("T")
+                    .expect("T")
+                    .is_some_and(|t| t.as_string().expect("name") == name)
+            })
+            .expect(name);
+        // The object reads through its document, so that goes along.
+        (again, field)
+    }
+
+    #[test]
+    fn saved_buttons_hold_a_name_and_lists_no_old_index() {
+        let mut pdf = open("03-forms.pdf");
+        let newsletter = find(&pdf, 0, "newsletter");
+        apply(&mut pdf, 1, &edit(&newsletter, FieldValue::Checked(true))).expect("tick");
+        let large = fields(&pdf, 0)
+            .expect("fields")
+            .into_iter()
+            .filter(|f| f.name == "card_size")
+            .nth(1)
+            .expect("second radio");
+        apply(&mut pdf, 1, &edit(&large, FieldValue::Checked(true))).expect("radio");
+        // A list with the old choice's index, as other editors write it.
+        let branch = find(&pdf, 0, "branch");
+        {
+            let p = page(&pdf, 0).expect("page");
+            let w = p.widgets().nth(branch.index as usize).expect("widget");
+            let mut obj = w.annotation().object();
+            let mut old = pdf.new_array().expect("array");
+            old.array_push(PdfObject::new_int(0).expect("int"))
+                .expect("push");
+            obj.dict_put("I", old).expect("I");
+        }
+        apply(
+            &mut pdf,
+            1,
+            &edit(&branch, FieldValue::Choice("North".into())),
+        )
+        .expect("choice");
+
+        for (name, state) in [("newsletter", "Yes"), ("card_size", "large")] {
+            let (_doc, f) = saved_field(&pdf, name);
+            let v = f.get_dict("V").expect("V").expect(name);
+            assert!(v.is_name().expect("kind"), "{name}'s value is a name");
+            assert_eq!(name_of(&v).as_deref(), Some(state), "{name}");
+        }
+        let (_doc, saved) = saved_field(&pdf, "branch");
+        assert!(saved.get_dict("I").expect("I").is_none(), "no old index");
+        assert_eq!(
+            saved
+                .get_dict("V")
+                .expect("V")
+                .expect("V")
+                .as_string()
+                .expect("text"),
+            "North"
+        );
     }
 
     /// Page `n` as drawn, annotations and fields included.
