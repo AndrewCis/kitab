@@ -861,6 +861,33 @@ fn write_text(path: &Path, source: &str, new: &str) -> Result<Written, String> {
     Ok((written, mtime))
 }
 
+/// What Enter puts in with the caret `col` bytes into `line`: a new line
+/// keeping its indent. Markdown continues a list; a data file only its
+/// indent, one step deeper after an opening bracket (JSON).
+fn enter_text(line: &str, col: usize, code: Option<Lang>) -> String {
+    let indent: String = line
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect();
+    let rest = &line[indent.len()..];
+    let marker = ["- [ ] ", "- [x] ", "- ", "* ", "+ "]
+        .into_iter()
+        .filter(|_| code.is_none())
+        .find(|p| rest.starts_with(p));
+    let before_caret = &line[..col.min(line.len())];
+    let opens = code == Some(Lang::Json) && before_caret.trim_end().ends_with(['{', '[']);
+    match marker {
+        // Before the item: a plain new line, or its bullet would double.
+        Some(p) if col < indent.len() + p.len() => "\n".into(),
+        Some(p) if rest.trim() != p.trim() => {
+            let p = if p.starts_with("- [") { "- [ ] " } else { p };
+            format!("\n{indent}{p}")
+        }
+        _ if opens => format!("\n{indent}  "),
+        _ => format!("\n{indent}"),
+    }
+}
+
 impl Reader {
     pub fn is_editing(&self) -> bool {
         self.md.as_ref().is_some_and(|m| m.edit.is_some())
@@ -1321,29 +1348,9 @@ impl Reader {
                 true
             }
             "enter" => {
-                // Keep the indentation of the line (and continue a list marker).
-                let line = b.line(b.line_of(b.head)).to_string();
-                let indent: String = line
-                    .chars()
-                    .take_while(|c| *c == ' ' || *c == '\t')
-                    .collect();
-                let rest = line[indent.len()..].to_string();
-                // Markdown continues a list; a data file only its indent,
-                // one step deeper after an opening bracket (JSON).
-                let marker = ["- [ ] ", "- [x] ", "- ", "* ", "+ "]
-                    .into_iter()
-                    .filter(|_| code.is_none())
-                    .find(|p| rest.starts_with(p))
-                    .map(|p| if p.starts_with("- [") { "- [ ] " } else { p });
-                let before_caret =
-                    &line[..(b.head - b.line_range(b.line_of(b.head)).start).min(line.len())];
-                let opens =
-                    code == Some(Lang::Json) && before_caret.trim_end().ends_with(['{', '[']);
-                let continued = match marker {
-                    Some(p) if rest.trim() != p.trim() => format!("\n{indent}{p}"),
-                    _ if opens => format!("\n{indent}  "),
-                    _ => format!("\n{indent}"),
-                };
+                let line = b.line_of(b.head);
+                let col = b.head - b.line_range(line).start;
+                let continued = enter_text(b.line(line), col, code);
                 b.replace(None, &continued, false);
                 changed = true;
                 true
@@ -2600,5 +2607,23 @@ impl EntityInputHandler for Reader {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enter_continues_a_list_only_past_its_marker() {
+        assert_eq!(enter_text("- item", 6, None), "\n- ");
+        assert_eq!(enter_text("  - [x] done", 12, None), "\n  - [ ] ");
+        for col in [0, 1] {
+            assert_eq!(enter_text("- item", col, None), "\n", "{col}");
+        }
+        assert_eq!(enter_text("  - item", 2, None), "\n");
+        assert_eq!(enter_text("- ", 2, None), "\n");
+        assert_eq!(enter_text("    code", 8, None), "\n    ");
+        assert_eq!(enter_text("{", 1, Some(Lang::Json)), "\n  ");
     }
 }
