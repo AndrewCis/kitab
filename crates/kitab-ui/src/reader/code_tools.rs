@@ -267,17 +267,32 @@ pub fn env_keys(text: &str) -> String {
 /// notes: one paragraph per cue.
 pub fn subtitle_text(text: &str) -> String {
     let mut cues: Vec<String> = Vec::new();
-    for block in text.replace("\r\n", "\n").split("\n\n") {
-        let lines: Vec<&str> = block.lines().map(str::trim).collect();
-        let first = lines.first().copied().unwrap_or("");
-        if first.starts_with("WEBVTT") || first.starts_with("NOTE") || first.starts_with("STYLE") {
+    let text = text
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let lines: Vec<_> = text.lines().map(str::trim).collect();
+    for (index, block) in lines.split(|l| l.is_empty()).enumerate() {
+        let Some(&first) = block.first() else {
+            continue;
+        };
+        let keyword = first.split_ascii_whitespace().next();
+        if keyword == Some("NOTE") || (index == 0 && keyword == Some("WEBVTT")) {
             continue;
         }
-        let words: Vec<&str> = lines
-            .into_iter()
-            .skip_while(|l| l.chars().all(|c| c.is_ascii_digit()) && !l.is_empty())
-            .filter(|l| !l.contains("-->") && !l.is_empty())
-            .collect();
+
+        // A cue may have one identifier. Only strip it when followed by timing.
+        let timing = block.iter().take(2).position(|l| {
+            l.split_once("-->")
+                .is_some_and(|(start, end)| start.contains(':') && end.contains(':'))
+        });
+        let words = match timing {
+            Some(i) => &block[i + 1..],
+            None if matches!(first, "STYLE" | "REGION") => continue,
+            // A subtitle being edited may not have a timing line yet.
+            None if block.len() > 1 && first.bytes().all(|b| b.is_ascii_digit()) => &block[1..],
+            None => block,
+        };
         if !words.is_empty() {
             cues.push(words.join(" "));
         }
@@ -370,6 +385,55 @@ mod tests {
     fn a_dot_env_without_its_values() {
         let env = "# keys\nAPI_KEY=secret\nexport HOST = example.com\n\nODD\n";
         assert_eq!(env_keys(env), "# keys\nAPI_KEY=\nexport HOST=\n\nODD\n");
+    }
+
+    #[test]
+    fn subtitle_text_preserves_drafts_and_numeric_dialogue() {
+        let text =
+            "1\n00:00:00,000 --> 00:00:01,000\n42\n\n2\nStill editing.\n\n123\n\nLook --> here";
+        assert_eq!(
+            subtitle_text(text),
+            "42\n\nStill editing.\n\n123\n\nLook --> here\n"
+        );
+    }
+
+    #[test]
+    fn subtitle_text_handles_whitespace_and_metadata() {
+        let vtt = concat!(
+            "\u{feff}WEBVTT title\nKind: captions\n \t\n",
+            "STYLE\n::cue { color: lime }\n\nREGION\nid:bottom\n\n",
+            "NOTE\tinternal\nnot dialogue\n\n",
+            "alpha\n00:00.100 --> 00:01.200\nOne.\n \n",
+            "STYLEBOOK\n00:01.300 --> 00:02.000\nTwo.\n",
+        );
+        for ending in ["\n", "\r", "\r\n"] {
+            assert_eq!(subtitle_text(&vtt.replace('\n', ending)), "One.\n\nTwo.\n");
+        }
+    }
+
+    #[test]
+    fn webvtt_is_a_header_only_at_the_start() {
+        let vtt = concat!(
+            "WEBVTT title\n\n",
+            "00:00.000 --> 00:00.500\nFirst.\n\n",
+            "WEBVTT\n00:01.000 --> 00:02.000\nSecond.\n\n",
+            "WEBVTT third\n00:02.000 --> 00:03.000\nThird.\n",
+        );
+        assert_eq!(subtitle_text(vtt), "First.\n\nSecond.\n\nThird.\n");
+    }
+
+    #[test]
+    fn subtitle_ids_are_not_dialogue_or_block_markers() {
+        let vtt = concat!(
+            "WEBVTT\n\nNOTE Editorial note\n\n",
+            "00:01.000 --> 00:02.000\nHello.\n\n",
+            "scene-A\n00:03.000 --> 00:04.000 align:start\n42\n\n",
+            "NOTEBOOK\n00:05.000 --> 00:06.000\nKeep this cue.\n\n",
+            "7\n00:07.000 --> 00:08.000\nCount\ntwo\n",
+        );
+        let expected = "Hello.\n\n42\n\nKeep this cue.\n\nCount two\n";
+        assert_eq!(subtitle_text(vtt), expected);
+        assert_eq!(subtitle_text(&vtt.replace('\n', "\r\n")), expected);
     }
 
     #[test]

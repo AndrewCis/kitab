@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Copy text without timings keeps the dialogue from labeled WebVTT cues** (GitHub #159). Kitab now leaves out cue identifiers such as `scene-A` and keeps lines labeled `NOTEBOOK`.
+
 ## [1.50.4] - 2026-12-22
 
 Markdown and AsciiDoc now scroll as smoothly as a PDF.
