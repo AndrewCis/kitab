@@ -331,7 +331,6 @@ impl Workspace {
             .shelves
             .collections
             .iter()
-            .take(12)
             .map(|c| (c.id, c.name.clone()))
             .collect();
         let bar = div()

@@ -814,7 +814,7 @@ impl Workspace {
             )
             .icon("check"),
         );
-        for c in self.shelves.collections.iter().take(12) {
+        for c in &self.shelves.collections {
             let (id, on, p) = (c.id, inside.contains(&c.id), path.to_path_buf());
             items.push(
                 MenuItem::new(
