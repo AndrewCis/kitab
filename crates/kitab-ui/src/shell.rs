@@ -681,7 +681,7 @@ fn confirm_close(me: &gpui::WeakEntity<Workspace>, window: &mut Window, cx: &mut
                 // A failed save keeps the window, showing why.
                 if !saved.await {
                     let _ = handle.update(cx, |_, window, cx| {
-                        let _ = ws.update(cx, |ws, cx| {
+                        ws.update(cx, |ws, cx| {
                             ws.quit_after = false;
                             if let Some(ix) = ws.tabs.iter().position(|t| t == r) {
                                 ws.activate(ix, window, cx);
@@ -6998,8 +6998,8 @@ impl Workspace {
                     r.save_markdown(w, cx).detach();
                 }),
             )
-                .icon("save")
-                .key("Ctrl+S"),
+            .icon("save")
+            .key("Ctrl+S"),
         );
         if m.from_book {
             items.push(

@@ -610,13 +610,25 @@ mod tests {
 
     #[test]
     fn saving_keeps_the_files_own_line_endings() {
-        for source in ["a,b\r\n1,2\r\n", "a\nb\n", "\u{feff}a\r\nb", "a\r\nb\nc\r\n"] {
+        for source in [
+            "a,b\r\n1,2\r\n",
+            "a\nb\n",
+            "\u{feff}a\r\nb",
+            "a\r\nb\nc\r\n",
+        ] {
             let lf = to_lf(source);
             assert!(!lf.contains("\r\n"));
-            assert_eq!(save_text(Some(source.as_bytes()), source, &lf), None, "{source:?}");
+            assert_eq!(
+                save_text(Some(source.as_bytes()), source, &lf),
+                None,
+                "{source:?}"
+            );
             assert_eq!(with_line_endings(source, &lf), source);
         }
-        assert_eq!(with_line_endings("a\r\nb\r\n", "a\nx\nb\n"), "a\r\nx\r\nb\r\n");
+        assert_eq!(
+            with_line_endings("a\r\nb\r\n", "a\nx\nb\n"),
+            "a\r\nx\r\nb\r\n"
+        );
         // Mixed: untouched lines keep theirs, whatever is edited around them.
         let mixed = "one\r\ntwo\nthree\r\nfour\nfive\r\n";
         assert_eq!(
@@ -642,7 +654,10 @@ mod tests {
         let source = String::from_utf8_lossy(latin1);
         assert_eq!(save_text(Some(latin1), &source, &to_lf(&source)), None);
         // Gone from disk: written again, CRLF kept.
-        assert_eq!(save_text(None, "old\r\n", "old\n").as_deref(), Some("old\r\n"));
+        assert_eq!(
+            save_text(None, "old\r\n", "old\n").as_deref(),
+            Some("old\r\n")
+        );
     }
 
     #[test]

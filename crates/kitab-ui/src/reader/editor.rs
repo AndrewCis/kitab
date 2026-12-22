@@ -14,11 +14,12 @@ use crate::icons::icon;
 use crate::style::Style;
 use crate::tooltip::Tip;
 use gpui::{
-    AnyElement, App, AppContext, AsyncWindowContext, Bounds, Context, ElementInputHandler, EntityInputHandler,
-    FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ListOffset, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, ScrollStrategy, SharedString,
-    StatefulInteractiveElement, Styled, Task, TextRun, UTF16Selection, UniformListScrollHandle, Window,
-    canvas, div, point, prelude::FluentBuilder, px, size, svg, uniform_list,
+    AnyElement, App, AppContext, AsyncWindowContext, Bounds, Context, ElementInputHandler,
+    EntityInputHandler, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ListOffset,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, ScrollStrategy,
+    SharedString, StatefulInteractiveElement, Styled, Task, TextRun, UTF16Selection,
+    UniformListScrollHandle, Window, canvas, div, point, prelude::FluentBuilder, px, size, svg,
+    uniform_list,
 };
 use kitab_md::code::{Fold, Lang};
 use std::cell::{Cell, RefCell};
@@ -915,11 +916,7 @@ impl Reader {
 
     /// Save what the close prompt asked about: the Markdown, or the PDF's
     /// marks and form. True when it is safe to close.
-    pub fn save_changes(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Task<bool> {
+    pub fn save_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         if self.is_pdf() {
             // The PDF's save runs on; the window waits on `markup_saving`.
             self.save_marks(cx);
@@ -1027,11 +1024,7 @@ impl Reader {
 
     /// Ctrl+S: write the file off the UI thread (temp file, then rename).
     /// True when the file holds all of the editor's text.
-    pub fn save_markdown(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Task<bool> {
+    pub fn save_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         let Some(edit) = self.md.as_mut().and_then(|m| m.edit.as_mut()) else {
             return Task::ready(true);
         };

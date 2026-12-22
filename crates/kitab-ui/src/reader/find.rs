@@ -526,7 +526,10 @@ impl Reader {
             .filter(|e| e.lang.is_some())
         {
             let line = (page as usize).min(edit.buf.line_count().saturating_sub(1));
-            if let Some(r) = line_hits(edit.buf.line(line), &query, options).get(ix).cloned() {
+            if let Some(r) = line_hits(edit.buf.line(line), &query, options)
+                .get(ix)
+                .cloned()
+            {
                 let start = edit.buf.line_range(line).start;
                 edit.select_and_show(start + r.start, start + r.end);
             }
@@ -1120,9 +1123,12 @@ mod line_hit_tests {
 
     #[test]
     fn an_expanding_letter_does_not_hide_a_match() {
-        assert_eq!(line_hits("\"İ\": \"Error\"", "error"), [7..12]);
-        assert_eq!(line_hits("aİb", "i"), [1..3]);
-        assert_eq!(line_hits("ΟΔΟΣ", "οδος"), [0..8]);
+        assert_eq!(
+            line_hits("\"İ\": \"Error\"", "error"),
+            std::slice::from_ref(&(7..12))
+        );
+        assert_eq!(line_hits("aİb", "i"), std::slice::from_ref(&(1..3)));
+        assert_eq!(line_hits("ΟΔΟΣ", "οδος"), std::slice::from_ref(&(0..8)));
     }
 
     #[test]
@@ -1136,7 +1142,10 @@ mod line_hit_tests {
             whole_word: true,
             ..ANY
         };
-        assert_eq!(super::line_hits(line, "Cat", case), [0..3]);
+        assert_eq!(
+            super::line_hits(line, "Cat", case),
+            std::slice::from_ref(&(0..3))
+        );
         assert_eq!(super::line_hits(line, "cat", whole), [0..3, 4..7]);
     }
 }

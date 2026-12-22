@@ -393,7 +393,14 @@ mod tests {
         for pretty in [true, false] {
             let out = json_layout(text, pretty);
             assert_eq!(kitab_md::code::json_problem(&out), None, "{out}");
-            for comment in ["// top", "// one", "// after", "/* two */", "// open", "/* in */"] {
+            for comment in [
+                "// top",
+                "// one",
+                "// after",
+                "/* two */",
+                "// open",
+                "/* in */",
+            ] {
                 assert!(out.contains(comment), "{out}");
             }
             for setting in ["\"a\"", "\"b\"", "2"] {
@@ -424,7 +431,10 @@ mod tests {
     fn a_csv_cell_keeps_its_line_break_and_backslash() {
         let csv = "a,b\r\n\"one\r\ntwo\",x\\|y\r\n\r\n";
         let table = table_markdown(csv, ',');
-        assert_eq!(table, "| a | b |\n| --- | --- |\n| one<br>two | x\\\\\\|y |\n");
+        assert_eq!(
+            table,
+            "| a | b |\n| --- | --- |\n| one<br>two | x\\\\\\|y |\n"
+        );
         // As Kitab renders it.
         let doc = kitab_md::Syntax::Markdown.parse(&table);
         let text = kitab_md::plain_text(&doc.blocks[0]);

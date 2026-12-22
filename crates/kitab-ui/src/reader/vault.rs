@@ -96,7 +96,9 @@ pub(super) fn local_name(dir: &Path, written: &str) -> String {
         }
     }
     match String::from_utf8(bytes) {
-        Ok(read) if read != written && (dir.join(&read).exists() || !dir.join(written).exists()) => {
+        Ok(read)
+            if read != written && (dir.join(&read).exists() || !dir.join(written).exists()) =>
+        {
             read
         }
         _ => written.to_string(),

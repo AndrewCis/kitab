@@ -313,7 +313,10 @@ mod tests {
     #[test]
     fn a_comment_opener_in_inline_code_is_text() {
         for line in ["Type `{/*` to start.", "``a ` {/* b */}`` c"] {
-            assert_eq!(to_markdown(&format!("{line}\nnext")), format!("{line}\nnext"));
+            assert_eq!(
+                to_markdown(&format!("{line}\nnext")),
+                format!("{line}\nnext")
+            );
         }
         assert_eq!(to_markdown("a {/* b */} `c` {d}"), "a  `c` {d}");
         // A lone backtick hides nothing.
