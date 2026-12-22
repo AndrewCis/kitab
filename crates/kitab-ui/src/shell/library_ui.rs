@@ -166,6 +166,18 @@ impl Workspace {
         .detach();
     }
 
+    /// From a document's find bar: Home, searching every book for `query`.
+    pub(super) fn search_library_for(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_home(window, cx);
+        self.lib.search.update(cx, |f, cx| f.set_text(query, cx));
+        self.search_changed(cx);
+    }
+
     fn clear_search(&mut self, cx: &mut Context<Self>) {
         self.lib.search = cx.new(|cx| TextField::new("", false, "Search your library", cx));
         self.lib.query.clear();

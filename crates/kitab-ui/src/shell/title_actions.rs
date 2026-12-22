@@ -183,6 +183,9 @@ impl Workspace {
                         ws.toggle_present(window, cx)
                     }))
                 }
+                Click::Act(_) if matches!(tool, Tool::PageColour) => el.on_click(
+                    cx.listener(|ws, _: &gpui::ClickEvent, _, cx| ws.toggle_page_colour(cx)),
+                ),
                 Click::Act(_) if matches!(tool, Tool::Export) => {
                     el.on_click(cx.listener(|ws, _: &gpui::ClickEvent, _, cx| {
                         if let Some(r) = ws.active_reader().cloned() {

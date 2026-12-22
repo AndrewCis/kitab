@@ -67,6 +67,10 @@ fn main() {
             .skip(2)
             .map(|a| a.into_string().ok())
             .collect();
+        // Turned off in Settings: no picture, so the icon shows (GitHub #97).
+        if kitab_os::file_thumbnails_off() {
+            std::process::exit(2);
+        }
         let code = match args {
             Some(args) => kitab_thumb::cli(
                 &args,

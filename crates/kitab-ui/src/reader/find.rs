@@ -16,9 +16,10 @@ use crate::style::Style;
 use crate::text_field::{FieldEvent, TextField};
 use crate::tooltip::Tip;
 use gpui::{
-    AnyElement, AppContext, Context, ElementId, Entity, Focusable, InteractiveElement, IntoElement,
-    ListOffset, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Window, div, prelude::FluentBuilder, px, svg,
+    AnyElement, AppContext, Context, ElementId, Entity, Focusable, FontWeight, HighlightStyle,
+    InteractiveElement, IntoElement, ListOffset, MouseButton, ParentElement, ScrollStrategy,
+    SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
+    UniformListScrollHandle, Window, div, prelude::FluentBuilder, px, svg, uniform_list,
 };
 use kitab_core::{FindOptions, RectPt};
 use std::collections::BTreeMap;
@@ -43,6 +44,50 @@ pub(super) fn line_hits(line: &str, needle: &str) -> Vec<std::ops::Range<usize>>
         .collect()
 }
 
+/// A hit's line cut down for the results list: from a little before its
+/// `nth` match of `needle` (lower case), with every match in it as byte
+/// ranges to highlight. Spaces and line breaks run together.
+pub(super) fn snippet(
+    line: &str,
+    needle: &str,
+    nth: usize,
+) -> (String, Vec<std::ops::Range<usize>>) {
+    /// Characters kept before the match.
+    const LEAD: usize = 28;
+    /// Bytes kept in all: the row shows one line, so the rest never shows.
+    const KEEP: usize = 400;
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let hits = line_hits(&line, needle);
+    let at = hits
+        .get(nth.min(hits.len().saturating_sub(1)))
+        .map_or(0, |r| r.start);
+    let before = line[..at].chars().count();
+    let cut = if before > LEAD {
+        line.char_indices().nth(before - LEAD).map_or(0, |(i, _)| i)
+    } else {
+        0
+    };
+    let mut end = (cut + KEEP).min(line.len());
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    let lead = if cut > 0 { "…" } else { "" };
+    let text = format!("{lead}{}", &line[cut..end]);
+    let ranges = hits
+        .into_iter()
+        .filter(|r| r.start >= cut && r.end <= end)
+        .map(|r| r.start - cut + lead.len()..r.end - cut + lead.len())
+        .collect();
+    (text, ranges)
+}
+
+/// A row of the results list.
+const ROW_H: f32 = 30.0;
+/// The bar's width, and the list's under it.
+const BAR_W: f32 = 500.0;
+/// The results list's most height; it scrolls past that.
+const LIST_MAX_H: f32 = 360.0;
+
 /// Pause after the last keystroke before searching.
 const DEBOUNCE: Duration = Duration::from_millis(140);
 /// Pages searched per background job; results show after each batch.
@@ -66,12 +111,19 @@ pub(super) struct FindState {
     pub options: FindOptions,
     /// Hits by page, each a list of boxes in page points, in reading order.
     pub hits: BTreeMap<u32, Vec<Vec<RectPt>>>,
+    /// Each hit's line of text (its block, in Markdown), keyed and ordered
+    /// as `hits`: the results list's snippets (GitHub #99).
+    pub lines: BTreeMap<u32, Vec<String>>,
     pub total: usize,
     pub current: Option<(u32, usize)>,
     /// Pages searched so far for this query.
     pub scanned: u32,
     pub done: bool,
     pub generation: u64,
+    /// The list of every hit under the bar is showing. Stays open while
+    /// reading, and across closing and opening the bar.
+    pub list_open: bool,
+    pub list_scroll: UniformListScrollHandle,
 }
 
 impl FindState {
@@ -88,11 +140,14 @@ impl FindState {
                 ignore_diacritics: true,
             },
             hits: BTreeMap::new(),
+            lines: BTreeMap::new(),
             total: 0,
             current: None,
             scanned: 0,
             done: true,
             generation: 0,
+            list_open: false,
+            list_scroll: UniformListScrollHandle::new(),
         }
     }
 
@@ -103,13 +158,16 @@ impl FindState {
         Some(before + ix + 1)
     }
 
-    /// The hit after (or before) `from` in document order, wrapping around.
-    fn step(&self, from: Option<(u32, usize)>, forward: bool) -> Option<(u32, usize)> {
-        let flat: Vec<(u32, usize)> = self
-            .hits
+    /// Every hit in document order, as `(key, index on that key)`.
+    fn flat(&self) -> impl Iterator<Item = (u32, usize)> + '_ {
+        self.hits
             .iter()
             .flat_map(|(p, v)| (0..v.len()).map(move |i| (*p, i)))
-            .collect();
+    }
+
+    /// The hit after (or before) `from` in document order, wrapping around.
+    fn step(&self, from: Option<(u32, usize)>, forward: bool) -> Option<(u32, usize)> {
+        let flat: Vec<(u32, usize)> = self.flat().collect();
         if flat.is_empty() {
             return None;
         }
@@ -184,6 +242,7 @@ impl Reader {
         }
         self.find.generation += 1;
         self.find.hits.clear();
+        self.find.lines.clear();
         self.find.total = 0;
         self.find.current = None;
         self.find.done = true;
@@ -233,6 +292,7 @@ impl Reader {
         let f = &mut self.find;
         f.generation += 1;
         f.hits.clear();
+        f.lines.clear();
         f.total = 0;
         f.current = None;
         f.scanned = 0;
@@ -251,16 +311,17 @@ impl Reader {
             cx.notify();
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(DEBOUNCE).await;
-                let hits = cx
+                let (hits, lines) = cx
                     .background_spawn(async move {
-                        let mut out = BTreeMap::new();
+                        let (mut out, mut lines) = (BTreeMap::new(), BTreeMap::new());
                         for (i, line) in text.split('\n').enumerate() {
                             let n = line_hits(line, &needle).len();
                             if n > 0 {
                                 out.insert(i as u32, vec![Vec::new(); n]);
+                                lines.insert(i as u32, vec![line.to_string(); n]);
                             }
                         }
-                        out
+                        (out, lines)
                     })
                     .await;
                 let _ = this.update(cx, |r, cx| {
@@ -269,6 +330,7 @@ impl Reader {
                     }
                     r.find.total = hits.values().map(Vec::len).sum::<usize>().min(MAX_HITS);
                     r.find.hits = hits;
+                    r.find.lines = lines;
                     r.find.done = true;
                     r.find.current = r
                         .find
@@ -292,19 +354,18 @@ impl Reader {
             cx.notify();
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(DEBOUNCE).await;
-                let hits = cx
+                let (hits, lines) = cx
                     .background_spawn(async move {
-                        let mut out = BTreeMap::new();
+                        let (mut out, mut lines) = (BTreeMap::new(), BTreeMap::new());
                         for (i, b) in doc.blocks.iter().enumerate() {
-                            let n = kitab_md::plain_text(b)
-                                .to_lowercase()
-                                .matches(&needle)
-                                .count();
+                            let text = kitab_md::plain_text(b);
+                            let n = text.to_lowercase().matches(&needle).count();
                             if n > 0 {
                                 out.insert(i as u32, vec![Vec::new(); n]);
+                                lines.insert(i as u32, vec![text; n]);
                             }
                         }
-                        out
+                        (out, lines)
                     })
                     .await;
                 let _ = this.update(cx, |r, cx| {
@@ -313,6 +374,7 @@ impl Reader {
                     }
                     r.find.total = hits.values().map(Vec::len).sum::<usize>().min(MAX_HITS);
                     r.find.hits = hits;
+                    r.find.lines = lines;
                     r.find.done = true;
                     let here = r.current_page() as u32;
                     r.find.current = r
@@ -373,9 +435,10 @@ impl Reader {
                             }
                             r.find.total += hits.len();
                             first.get_or_insert((page, 0));
-                            r.find
-                                .hits
-                                .insert(page, hits.into_iter().map(|h| h.quads).collect());
+                            let (quads, lines) =
+                                hits.into_iter().map(|h| (h.quads, h.context)).unzip();
+                            r.find.hits.insert(page, quads);
+                            r.find.lines.insert(page, lines);
                         }
                         if r.find.current.is_none()
                             && let Some(first) = first
@@ -407,6 +470,14 @@ impl Reader {
         let Some((page, ix)) = self.find.current else {
             return;
         };
+        // The results list follows F3 and Enter.
+        if self.find.list_open
+            && let Some(n) = self.find.current_number()
+        {
+            self.find
+                .list_scroll
+                .scroll_to_item(n - 1, ScrollStrategy::Center);
+        }
         // A data or text file: select the hit in the editor.
         let query = self.find.query.trim().to_lowercase();
         if let Some(edit) = self
@@ -620,7 +691,7 @@ impl Reader {
         let has_hits = f.total > 0;
         let bar = div()
             .id("find-bar")
-            .w(px(440.0))
+            .w(px(BAR_W))
             .p(px(6.0))
             .flex()
             .items_center()
@@ -664,6 +735,25 @@ impl Reader {
                     .on_click(cx.listener(|r, _, window, cx| r.find_step(true, window, cx))),
             )
             .child(
+                bar_button("find-list", "outline", f.list_open, false, st)
+                    .tip(if f.list_open {
+                        crate::i18n::tr("Hide the list of results")
+                    } else {
+                        crate::i18n::tr("Show all results in a list")
+                    })
+                    .on_click(cx.listener(|r, _, _, cx| r.toggle_results_list(cx))),
+            )
+            .child(
+                bar_button("find-library", "book", false, empty, st)
+                    .tip(crate::i18n::tr("Search all your books, on Home"))
+                    .on_click(cx.listener(|r, _, _, cx| {
+                        let query = r.find.query.trim().to_string();
+                        if !query.is_empty() {
+                            cx.emit(super::ReaderEvent::SearchLibrary(query));
+                        }
+                    })),
+            )
+            .child(
                 bar_button("find-close", "close", false, false, st)
                     .tip(crate::i18n::tr("Close (Esc)"))
                     .on_click(cx.listener(|r, _, window, cx| r.close_find(window, cx))),
@@ -692,9 +782,163 @@ impl Reader {
                 .absolute()
                 .top(px(10.0 + self.top_inset + below))
                 .right(px(18.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
                 .child(bar)
+                .children(self.results_list(st, cx))
                 .into_any_element(),
         )
+    }
+}
+
+impl Reader {
+    /// The bar's list button: show or hide every hit in a list.
+    fn toggle_results_list(&mut self, cx: &mut Context<Self>) {
+        self.find.list_open = !self.find.list_open;
+        if self.find.list_open
+            && let Some(n) = self.find.current_number()
+        {
+            self.find
+                .list_scroll
+                .scroll_to_item(n - 1, ScrollStrategy::Center);
+        }
+        cx.notify();
+    }
+
+    /// Every hit under the bar, one row each: where it is and its line, the
+    /// match in bold. A click goes there; the list stays (GitHub #99).
+    fn results_list(&self, st: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let f = &self.find;
+        if !f.list_open || f.closing || f.query.trim().is_empty() || f.total == 0 {
+            return None;
+        }
+        let count: usize = f.hits.values().map(Vec::len).sum();
+        let height = (count as f32 * ROW_H).min(LIST_MAX_H) + 12.0;
+        let list = uniform_list(
+            "find-results-list",
+            count,
+            cx.processor(|r, range: std::ops::Range<usize>, _, cx| {
+                let st = Style::get(cx).clone();
+                let current = r.find.current;
+                let rows: Vec<(u32, usize)> =
+                    r.find.flat().skip(range.start).take(range.len()).collect();
+                rows.into_iter()
+                    .enumerate()
+                    .map(|(k, (key, ix))| {
+                        r.result_row(
+                            range.start + k,
+                            key,
+                            ix,
+                            current == Some((key, ix)),
+                            &st,
+                            cx,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(f.list_scroll.clone())
+        .size_full();
+        Some(
+            div()
+                .id("find-results")
+                .w(px(BAR_W))
+                .h(px(height))
+                .p(px(6.0))
+                .rounded(px(12.0))
+                .bg(st.c(|c| c.raised))
+                .shadow(st.float())
+                .border_1()
+                .border_color(st.c(|c| c.line))
+                // Clicks and the wheel are the list's, not the page's below.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .child(list)
+                .into_any_element(),
+        )
+    }
+
+    fn result_row(
+        &self,
+        n: usize,
+        key: u32,
+        ix: usize,
+        current: bool,
+        st: &Style,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let f = &self.find;
+        let lines = f.lines.get(&key);
+        let line = lines.and_then(|v| v.get(ix)).map_or("", String::as_str);
+        // Which match on its line this is: a page can hold several lines.
+        let nth = lines.map_or(0, |v| {
+            v[..ix.min(v.len())].iter().filter(|l| *l == line).count()
+        });
+        let (text, ranges) = snippet(line, &f.query.trim().to_lowercase(), nth);
+        let strong = HighlightStyle {
+            color: Some(st.c(|c| c.text)),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..Default::default()
+        };
+        let code = self
+            .md
+            .as_ref()
+            .and_then(|m| m.edit.as_ref())
+            .is_some_and(|e| e.lang.is_some());
+        // Markdown's hits are blocks, which have no number worth showing.
+        let place = if code {
+            Some(crate::i18n::trf(
+                "line {n}",
+                &[("n", &(key + 1).to_string())],
+            ))
+        } else if self.md.is_some() {
+            None
+        } else {
+            Some(crate::i18n::trf(
+                "p. {page}",
+                &[("page", &self.page_label(key as usize, st))],
+            ))
+        };
+        div()
+            .id(("find-hit", n))
+            .w_full()
+            .h(px(ROW_H))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .rounded(px(7.0))
+            .cursor_pointer()
+            .when(current, |d| d.bg(st.ca(|c| c.accent, 0.14)))
+            .when(!current, |d| d.hover(|d| d.bg(st.hover_bg())))
+            .on_click(cx.listener(move |r, _, _, cx| {
+                r.find.current = Some((key, ix));
+                r.reveal_hit(cx);
+                cx.notify();
+            }))
+            .children(place.map(|place| {
+                div()
+                    .flex_none()
+                    .w(px(56.0))
+                    .text_size(px(11.5))
+                    .text_color(st.c(|c| c.faint))
+                    .truncate()
+                    .child(place)
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .text_color(st.c(|c| c.muted))
+                    .child(
+                        StyledText::new(text)
+                            .with_highlights(ranges.into_iter().map(|r| (r, strong))),
+                    ),
+            )
+            .into_any_element()
     }
 }
 
@@ -727,7 +971,35 @@ fn bar_button(
 
 #[cfg(test)]
 mod line_hit_tests {
-    use super::line_hits;
+    use super::{line_hits, snippet};
+
+    #[test]
+    fn a_snippet_starts_a_little_before_its_match_and_marks_every_match() {
+        let line = "The quick brown fox jumps over the lazy dog, and then the fox sleeps soundly all night";
+        let (text, ranges) = snippet(line, "fox", 1);
+        assert!(text.starts_with('…'), "{text}");
+        let marked: Vec<&str> = ranges.iter().map(|r| &text[r.clone()]).collect();
+        assert_eq!(marked, ["fox"], "only the matches the snippet still shows");
+        let (text, ranges) = snippet(line, "fox", 0);
+        assert!(text.starts_with("The quick"));
+        assert_eq!(ranges.len(), 2);
+        assert!(
+            ranges
+                .iter()
+                .all(|r| text[r.clone()].eq_ignore_ascii_case("fox"))
+        );
+    }
+
+    #[test]
+    fn a_snippet_runs_spaces_together_and_stays_on_char_boundaries() {
+        let (text, ranges) = snippet("লণ্ঠন\n\n  আলো   লণ্ঠন", "লণ্ঠন", 1);
+        assert_eq!(text, "লণ্ঠন আলো লণ্ঠন");
+        assert_eq!(ranges.len(), 2);
+        // A line with no match (accents ignored by the search) shows from its start.
+        let (text, ranges) = snippet("café au lait", "cafe", 0);
+        assert_eq!(text, "café au lait");
+        assert!(ranges.is_empty());
+    }
 
     #[test]
     fn hits_ignore_case_and_stay_on_char_boundaries() {

@@ -316,6 +316,16 @@ fn icon_style(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     group("File icons", None, well, st)
 }
 
+/// Settings › File types › Thumbnails: Kitab draws Explorer's page previews.
+fn thumbnails_switch(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
+    switch(
+        "file-thumbnails",
+        st.file_thumbnails,
+        st,
+        change(ws, |s: &mut Style| s.file_thumbnails = !s.file_thumbnails),
+    )
+}
+
 pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style) -> AnyElement {
     // Flatpak and the Microsoft Store register Kitab's file types (and, on
     // Windows, its thumbnails) themselves when they install it.
@@ -358,6 +368,24 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
                 rows(vec![icon_row(Some("file"), title, about, control, st)]),
                 st,
             ))
+            // The package always brings the thumbnails; Kitab can still
+            // decline to draw them (GitHub #97).
+            .when(store, |d| {
+                d.child(group(
+                    "Thumbnails",
+                    Some(crate::i18n::tr(
+                        "Page previews of PDFs, books and Markdown in File Explorer, drawn by Kitab. Turn them off to see each file type's icon; previews Windows has already kept can stay until it clears them (Disk Cleanup › Thumbnails).",
+                    )),
+                    icon_row(
+                        Some("image"),
+                        crate::i18n::tr("File Explorer thumbnails"),
+                        "",
+                        thumbnails_switch(ws, st),
+                        st,
+                    ),
+                    st,
+                ))
+            })
             .into_any_element();
     }
     let windows = cfg!(windows);
@@ -474,14 +502,14 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
         let (about, label) = if windows {
             (
                 crate::i18n::tr(
-                    "Page previews of PDFs, books and Markdown in File Explorer, drawn by Kitab. Make default turns them on.",
+                    "Page previews of PDFs, books and Markdown in File Explorer, drawn by Kitab. Make default turns them on. Turn them off to see each file type's icon; previews Windows has already kept can stay until it clears them (Disk Cleanup › Thumbnails).",
                 ),
                 crate::i18n::tr("File Explorer thumbnails"),
             )
         } else {
             (
                 crate::i18n::tr(
-                    "Page previews of PDFs, books and Markdown in your file manager, drawn by Kitab. Set up turns them on.",
+                    "Page previews of PDFs, books and Markdown in your file manager, drawn by Kitab. Set up turns them on. Turn them off to see each file type's icon.",
                 ),
                 crate::i18n::tr("File manager thumbnails"),
             )
@@ -495,7 +523,8 @@ pub(super) fn file_types(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Sty
                 "",
                 match thumbs {
                     None => status("…", false, st),
-                    Some(true) => status(crate::i18n::tr("On"), true, st),
+                    // Set up: Kitab draws them unless turned off here (GitHub #97).
+                    Some(true) => thumbnails_switch(ws, st),
                     Some(false) => status(crate::i18n::tr("Off"), false, st),
                 },
                 st,

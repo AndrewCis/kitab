@@ -27,6 +27,8 @@ pub enum Tool {
     RotateLeft,
     Rotate,
     Focus,
+    /// The file's own colours or the page colour chosen in Settings (Shift+I).
+    PageColour,
     Markup,
     ReadAloud,
     Present,
@@ -69,7 +71,7 @@ impl ToolGroup {
 
 impl Tool {
     /// Every tool, in the add menu's order.
-    pub const ALL: [Tool; 20] = [
+    pub const ALL: [Tool; 21] = [
         Tool::Sidebar,
         Tool::History,
         Tool::Find,
@@ -82,6 +84,7 @@ impl Tool {
         Tool::RotateLeft,
         Tool::Rotate,
         Tool::Focus,
+        Tool::PageColour,
         Tool::Markup,
         Tool::ReadAloud,
         Tool::Present,
@@ -106,6 +109,7 @@ impl Tool {
             Tool::RotateLeft => "Rotate left",
             Tool::Rotate => "Rotate right",
             Tool::Focus => "Focus mode",
+            Tool::PageColour => "Page colour",
             Tool::Markup => "Draw and mark up",
             Tool::ReadAloud => "Read aloud",
             Tool::Present => "Present",
@@ -121,9 +125,12 @@ impl Tool {
         match self {
             Tool::Sidebar | Tool::History | Tool::Find | Tool::Bookmark => ToolGroup::Navigate,
             Tool::Zoom | Tool::Fit | Tool::Hand => ToolGroup::Zoom,
-            Tool::TwoPages | Tool::BookView | Tool::RotateLeft | Tool::Rotate | Tool::Focus => {
-                ToolGroup::Layout
-            }
+            Tool::TwoPages
+            | Tool::BookView
+            | Tool::RotateLeft
+            | Tool::Rotate
+            | Tool::Focus
+            | Tool::PageColour => ToolGroup::Layout,
             Tool::Markup | Tool::ReadAloud | Tool::Present | Tool::Password => ToolGroup::Tools,
             Tool::Open | Tool::Print | Tool::Export | Tool::More => ToolGroup::File,
         }
@@ -144,6 +151,7 @@ impl Tool {
             Tool::RotateLeft => "rotate-left",
             Tool::Rotate => "rotate",
             Tool::Focus => "focus",
+            Tool::PageColour => "contrast",
             Tool::Markup => "pen",
             Tool::ReadAloud => "speaker",
             Tool::Present => "play",
@@ -170,7 +178,7 @@ impl Tool {
     /// `Reader::tool_buttons`.
     pub fn only_in(self) -> Option<&'static str> {
         match self {
-            Tool::Hand => Some("Shows for PDFs, comics, XPS and DjVu"),
+            Tool::Hand | Tool::PageColour => Some("Shows for PDFs, comics, XPS and DjVu"),
             Tool::Bookmark | Tool::Markup => {
                 Some("Shows for PDFs, comics, XPS and DjVu, not books")
             }
@@ -525,6 +533,17 @@ mod tests {
                 .unwrap();
         assert_eq!(t.title, [Tool::Find, Tool::More]);
         assert_eq!(t.dock_align, DockAlign::End);
+    }
+
+    #[test]
+    fn page_colour_is_offered_but_not_added() {
+        // New, so nobody's bars change: it waits in the add menu.
+        let t = Toolbar::default();
+        assert!(!t.title.contains(&Tool::PageColour) && !t.dock.contains(&Tool::PageColour));
+        assert!(Tool::ALL.contains(&Tool::PageColour));
+        let json = r#"{"title":["more"],"dock":["page-colour","zoom"]}"#;
+        let t: Toolbar = serde_json::from_str(json).unwrap();
+        assert_eq!(t.dock[0], Tool::PageColour);
     }
 
     #[test]

@@ -1200,7 +1200,22 @@ fn reading(ws: &WeakEntity<Workspace>, st: &Style, hex: &HexState, window: &Wind
                         ))
                         .into_any_element(),
                     st,
-                )),
+                ))
+                .when(st.page_zones != crate::settings::PageZones::Off, |d| {
+                    d.child(well_row(
+                        "A click in the middle shows or hides everything",
+                        "With the page edges on, a click in the middle third shows or hides everything around the page, as Focus mode does. Turn it off if a light tap keeps doing that; F11 still does.",
+                        switch(
+                            "middle-click-focus",
+                            st.middle_click_focus,
+                            st,
+                            change(ws, |s: &mut Style| {
+                                s.middle_click_focus = !s.middle_click_focus
+                            }),
+                        ),
+                        st,
+                    ))
+                }),
             st,
         ))
         .child(group(
