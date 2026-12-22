@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.50.4] - 2026-12-22
+
+Markdown and AsciiDoc now scroll as smoothly as a PDF.
+
 ### Fixed
 - **Markdown and AsciiDoc scroll as smoothly as a PDF**: while a page of text scrolled, some lines moved a frame before the others and the text shook by a pixel, most of all on a screen at 125 % or 150 %. All the lines now move together. Home scrolls the same way.
 
