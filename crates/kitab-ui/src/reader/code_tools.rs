@@ -7,19 +7,56 @@
 
 /// JSON laid out with two spaces (`pretty`), or on one line. Keys keep
 /// their order and numbers their spelling: only the space between tokens
-/// changes. The text must be valid JSON (the editor checks first).
+/// changes, and comments stay. The text must be valid JSON (the editor
+/// checks first).
 pub fn json_layout(text: &str, pretty: bool) -> String {
     let mut out = String::with_capacity(text.len() + text.len() / 4);
     let mut depth = 0usize;
     let mut chars = text.chars().peekable();
     let newline = |out: &mut String, depth: usize| {
+        out.truncate(out.trim_end().len());
         out.push('\n');
         for _ in 0..depth {
             out.push_str("  ");
         }
     };
+    // Whether a line ended since the last token.
+    let mut broke = false;
     while let Some(c) = chars.next() {
+        let own_line = broke;
+        broke = c == '\n' || broke && c.is_whitespace();
         match c {
+            '/' if matches!(chars.peek(), Some('/' | '*')) => {
+                let block = chars.peek() == Some(&'*');
+                let mut comment = String::from("/");
+                comment.extend(chars.next());
+                while let Some(&n) = chars.peek() {
+                    if !block && n == '\n' {
+                        break;
+                    }
+                    chars.next();
+                    comment.push(n);
+                    if block && n == '/' && comment.len() > 3 && comment.ends_with("*/") {
+                        break;
+                    }
+                }
+                if pretty {
+                    // On its own line, or after what it followed.
+                    out.truncate(out.trim_end().len());
+                    if own_line && !out.is_empty() {
+                        newline(&mut out, depth);
+                    } else if !out.is_empty() {
+                        out.push(' ');
+                    }
+                }
+                out.push_str(comment.trim_end());
+                if pretty {
+                    newline(&mut out, depth);
+                } else if !block {
+                    // A line comment runs to the end of its line.
+                    out.push('\n');
+                }
+            }
             '"' => {
                 out.push('"');
                 let mut escaped = false;
@@ -37,7 +74,8 @@ pub fn json_layout(text: &str, pretty: bool) -> String {
             '{' | '[' => {
                 out.push(c);
                 // An empty object or array stays `{}` / `[]`.
-                while chars.peek().is_some_and(|n| n.is_whitespace()) {
+                while let Some(n) = chars.peek().copied().filter(|n| n.is_whitespace()) {
+                    broke |= n == '\n';
                     chars.next();
                 }
                 if matches!(chars.peek(), Some('}' | ']')) {
@@ -68,6 +106,7 @@ pub fn json_layout(text: &str, pretty: bool) -> String {
         }
     }
     if pretty {
+        out.truncate(out.trim_end().len());
         out.push('\n');
     }
     out
@@ -87,6 +126,19 @@ pub fn json_path_at(text: &str, at: usize) -> Option<String> {
             break;
         }
         match c {
+            '/' if matches!(iter.peek(), Some((_, '/'))) => {
+                while iter.next_if(|&(_, c)| c != '\n').is_some() {}
+            }
+            '/' if matches!(iter.peek(), Some((_, '*'))) => {
+                iter.next();
+                let mut last = ' ';
+                for (_, c) in iter.by_ref() {
+                    if last == '*' && c == '/' {
+                        break;
+                    }
+                    last = c;
+                }
+            }
             '"' => {
                 let start = i + 1;
                 let mut end = text.len();
@@ -104,7 +156,13 @@ pub fn json_path_at(text: &str, at: usize) -> Option<String> {
                 if let Some(Frame::Object { key, want_key }) = stack.last_mut()
                     && *want_key
                 {
-                    *key = Some(text[start..end].to_string());
+                    // The name itself, its escapes read.
+                    let raw = &text[start..end];
+                    *key = Some(
+                        text.get(i..=end)
+                            .and_then(|quoted| serde_json::from_str(quoted).ok())
+                            .unwrap_or_else(|| raw.to_string()),
+                    );
                     *want_key = false;
                 }
             }
@@ -141,7 +199,8 @@ pub fn json_path_at(text: &str, at: usize) -> Option<String> {
                     }
                     path.push_str(k);
                 } else {
-                    path.push_str(&format!("[{k:?}]"));
+                    let quoted = serde_json::to_string(k).unwrap_or_default();
+                    path.push_str(&format!("[{quoted}]"));
                 }
             }
             Frame::Object { key: None, .. } => break,
@@ -151,13 +210,14 @@ pub fn json_path_at(text: &str, at: usize) -> Option<String> {
     (!path.is_empty()).then_some(path)
 }
 
-/// One row of a comma- (or tab-) separated file: quoted fields may hold the
-/// separator, and `""` is a quote.
-fn split_row(line: &str, sep: char) -> Vec<String> {
+/// The rows of a comma- (or tab-) separated file: quoted fields may hold the
+/// separator or a line break, and `""` is a quote. Blank lines are skipped.
+fn split_rows(text: &str, sep: char) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
     let mut cells = Vec::new();
     let mut cell = String::new();
     let mut quoted = false;
-    let mut chars = line.chars().peekable();
+    let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '"' if quoted && chars.peek() == Some(&'"') => {
@@ -166,21 +226,25 @@ fn split_row(line: &str, sep: char) -> Vec<String> {
             }
             '"' => quoted = !quoted,
             c if c == sep && !quoted => cells.push(std::mem::take(&mut cell)),
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\n' if !quoted => {
+                cells.push(std::mem::take(&mut cell));
+                rows.push(std::mem::take(&mut cells));
+            }
             c => cell.push(c),
         }
     }
     cells.push(cell);
-    cells
+    rows.push(cells);
+    rows.retain(|r| r.len() > 1 || !r[0].trim().is_empty());
+    rows
 }
 
-/// A CSV or TSV as a Markdown table, its first row the header. Pipes in a
-/// cell are escaped; short rows are filled out.
+/// A CSV or TSV as a Markdown table, its first row the header. Pipes and
+/// backslashes in a cell are escaped, its line breaks are `<br>`; short rows
+/// are filled out.
 pub fn table_markdown(text: &str, sep: char) -> String {
-    let rows: Vec<Vec<String>> = text
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| split_row(l, sep))
-        .collect();
+    let rows = split_rows(text, sep);
     let Some(width) = rows.iter().map(Vec::len).max() else {
         return String::new();
     };
@@ -189,7 +253,8 @@ pub fn table_markdown(text: &str, sep: char) -> String {
         for i in 0..width {
             let cell = row.get(i).map_or("", |c| c.trim());
             s.push(' ');
-            s.push_str(&cell.replace('|', "\\|"));
+            let cell = cell.replace('\\', "\\\\").replace('|', "\\|");
+            s.push_str(&cell.replace('\n', "<br>"));
             s.push_str(" |");
         }
         s
@@ -320,6 +385,50 @@ mod tests {
             json_layout(r#"{"q":"say \"hi\""}"#, false),
             r#"{"q":"say \"hi\""}"#
         );
+    }
+
+    #[test]
+    fn json_layout_keeps_comments_and_stays_valid() {
+        let text = "// top\n{\n  // one\n  \"a\": 1, // after\n  /* two */\n  \"b\": [ // open\n    2 /* in */\n  ]\n}\n";
+        for pretty in [true, false] {
+            let out = json_layout(text, pretty);
+            assert_eq!(kitab_md::code::json_problem(&out), None, "{out}");
+            for comment in ["// top", "// one", "// after", "/* two */", "// open", "/* in */"] {
+                assert!(out.contains(comment), "{out}");
+            }
+            for setting in ["\"a\"", "\"b\"", "2"] {
+                let line = out.lines().find(|l| l.contains(setting)).unwrap();
+                let code = &line[..line.find(setting).unwrap()];
+                assert!(!code.contains("//"), "commented out: {line:?}");
+            }
+        }
+        assert_eq!(
+            json_layout(text, true),
+            "// top\n{\n  // one\n  \"a\": 1, // after\n  /* two */\n  \"b\": [ // open\n    2 /* in */\n  ]\n}\n"
+        );
+    }
+
+    #[test]
+    fn the_json_path_reads_escapes_and_skips_comments() {
+        let text = r#"{"caf\u00e9": 1, "say \"hi\"": 2, /* "x": { */ "b": 3}"#;
+        let at = |s: &str| text.find(s).expect("in the text");
+        assert_eq!(json_path_at(text, at("1,")).as_deref(), Some("café"));
+        assert_eq!(
+            json_path_at(text, at("2,")).as_deref(),
+            Some(r#"["say \"hi\""]"#)
+        );
+        assert_eq!(json_path_at(text, at("3}")).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_csv_cell_keeps_its_line_break_and_backslash() {
+        let csv = "a,b\r\n\"one\r\ntwo\",x\\|y\r\n\r\n";
+        let table = table_markdown(csv, ',');
+        assert_eq!(table, "| a | b |\n| --- | --- |\n| one<br>two | x\\\\\\|y |\n");
+        // As Kitab renders it.
+        let doc = kitab_md::Syntax::Markdown.parse(&table);
+        let text = kitab_md::plain_text(&doc.blocks[0]);
+        assert!(text.contains("x\\|y"), "{text:?}");
     }
 
     #[test]
