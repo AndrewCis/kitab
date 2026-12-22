@@ -94,20 +94,25 @@ impl Workspace {
             match answer.await.ok() {
                 Some(0) => {
                     let _ = this.update_in(cx, |ws, window, cx| {
+                        // A file that isn't there now (an unplugged drive)
+                        // keeps its work for next time (GitHub #111).
+                        let mut kept = Vec::new();
                         for work in left {
                             let path = work.path.clone();
                             if !path.exists() {
+                                kept.push(work);
                                 continue;
                             }
                             ws.open_tab(path.clone(), window, cx);
-                            if let Some(r) = ws.tabs.iter().find(|t| t.read(cx).path == path).cloned() {
-                                r.update(cx, |r, cx| r.restore_work(work, cx));
+                            match ws.tabs.iter().find(|t| t.read(cx).path == path).cloned() {
+                                Some(r) => r.update(cx, |r, cx| r.restore_work(work, cx)),
+                                None => kept.push(work),
                             }
                         }
+                        recovery::keep_leftovers(&kept);
                     });
-                    recovery::clear_leftovers();
                 }
-                Some(_) => recovery::clear_leftovers(),
+                Some(_) => recovery::keep_leftovers(&[]),
                 // No answer (the window went): asked again next time.
                 None => {}
             }

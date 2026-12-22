@@ -200,10 +200,24 @@ fn read_file(file: &Path) -> Vec<Unsaved> {
         .collect()
 }
 
-/// Remove the leftovers (restored, or the user let them go).
-pub fn clear_leftovers() {
+/// Keep only `left` for next time: what couldn't be restored. Nothing left
+/// (all restored, or the user let them go) removes the file.
+pub fn keep_leftovers(left: &[Unsaved]) {
     if let Some(d) = dir() {
-        let _ = std::fs::remove_file(d.join(LEFTOVER));
+        keep_in(&d, left);
+    }
+}
+
+fn keep_in(dir: &Path, left: &[Unsaved]) {
+    let file = dir.join(LEFTOVER);
+    if left.is_empty() {
+        let _ = std::fs::remove_file(file);
+    } else if let Ok(json) = serde_json::to_vec(left) {
+        // Beside it, then swapped in: a failed write keeps the old one.
+        let tmp = dir.join(format!("{LEFTOVER}.tmp"));
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, file);
+        }
     }
 }
 
@@ -311,6 +325,11 @@ mod tests {
         assert_eq!(take_from(&dir), all);
         assert!(!dir.join(FILE).exists());
         assert_eq!(take_from(&dir), all, "still there until restored or let go");
+        // GitHub #111: one couldn't be restored; it alone is offered again.
+        keep_in(&dir, &all[1..]);
+        assert_eq!(take_from(&dir), all[1..]);
+        keep_in(&dir, &[]);
+        assert!(take_from(&dir).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
