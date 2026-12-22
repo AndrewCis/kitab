@@ -276,6 +276,8 @@ pub struct Workspace {
     /// Clear reading history stays cleared (GitHub #94). A file Kitab was
     /// started with isn't among them.
     quiet_opens: Vec<PathBuf>,
+    /// The tab that showed when Home was last turned to.
+    last_read: Option<gpui::EntityId>,
     /// Contents entries the reader folded or unfolded, per document.
     toc_toggled: HashMap<PathBuf, HashSet<Vec<u16>>>,
     /// A setting picked from search: scrolled to and glowing.
@@ -459,6 +461,7 @@ impl Workspace {
             restoring: false,
             restore_staging: false,
             quiet_opens: Vec::new(),
+            last_read: None,
             toc_toggled: HashMap::new(),
             settings_found: None,
             modal_exit: None,
@@ -937,12 +940,18 @@ impl Workspace {
     }
 
     fn session_tabs(&self, cx: &App) -> Vec<SessionTab> {
+        let active = session_active(
+            self.active,
+            Style::get(cx).startup == crate::settings::Startup::LastFile,
+            self.last_read
+                .and_then(|id| self.tabs.iter().position(|t| t.entity_id() == id)),
+        );
         self.tabs
             .iter()
             .enumerate()
             .map(|(i, t)| SessionTab {
                 path: t.read(cx).path.clone(),
-                active: self.active == Some(i),
+                active: active == Some(i),
                 pinned: i < self.pinned_n,
             })
             .collect()
@@ -1196,6 +1205,7 @@ impl Workspace {
         if self.active.is_some() {
             self.home_serial += 1;
             self.home.arrived();
+            self.last_read = self.active_reader().map(|r| r.entity_id());
         }
         self.active = None;
         self.watch_active(cx);
@@ -1397,6 +1407,17 @@ impl Focusable for Workspace {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// The tab the session is saved with as showing. On Home none is, unless
+/// Kitab starts with the last file (`last_file`): then it's the one read
+/// last (GitHub #208). Starting with every tab still comes back to Home.
+fn session_active(
+    active: Option<usize>,
+    last_file: bool,
+    last_read: Option<usize>,
+) -> Option<usize> {
+    active.or(last_read.filter(|_| last_file))
 }
 
 // ── pieces ───────────────────────────────────────────────────────────────
@@ -8904,6 +8925,17 @@ mod pin_tests {
         assert_eq!(toc_active(&pages, at(50)), Some(3));
         assert_eq!(toc_active(&[None, Some((2, None))], at(1)), None);
         assert_eq!(toc_active(&[], at(1)), None);
+    }
+
+    #[test]
+    fn quitting_from_home_still_starts_with_the_last_file() {
+        use super::session_active;
+        assert_eq!(session_active(None, true, Some(2)), Some(2));
+        // Restore every tab: Home comes back as Home.
+        assert_eq!(session_active(None, false, Some(2)), None);
+        // A tab that shows is the one, whatever was read before it.
+        assert_eq!(session_active(Some(0), true, Some(2)), Some(0));
+        assert_eq!(session_active(None, true, None), None);
     }
 
     #[test]
