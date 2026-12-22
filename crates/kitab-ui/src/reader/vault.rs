@@ -10,7 +10,7 @@
 //! for a few seconds so typing in the editor doesn't walk again.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -44,7 +44,7 @@ pub(super) fn resolve(doc: &mut MdDoc, dir: &Path) {
     let mut checked: HashMap<String, bool> = HashMap::new();
     let mut missing = false;
     each_target(&mut doc.blocks, &mut |target| {
-        let Some(path) = local_path(target) else {
+        let Some(path) = local_path(dir, target) else {
             return;
         };
         if checked.len() >= MAX_CHECKS && !checked.contains_key(&path) {
@@ -64,7 +64,7 @@ pub(super) fn resolve(doc: &mut MdDoc, dir: &Path) {
         return;
     }
     each_target(&mut doc.blocks, &mut |target| {
-        let Some(path) = local_path(target) else {
+        let Some(path) = local_path(dir, target) else {
             return;
         };
         if checked.get(&path) != Some(&false) {
@@ -77,9 +77,52 @@ pub(super) fn resolve(doc: &mut MdDoc, dir: &Path) {
     });
 }
 
-/// The file part of a relative link or picture: no address, anchor or query;
-/// `%20` read as a space. `None` for anything that isn't a file nearby.
-fn local_path(target: &str) -> Option<String> {
+/// A link's file name with its `%XX` escapes read, or as written when only a
+/// file of that very name is in `dir`.
+pub(super) fn local_name(dir: &Path, written: &str) -> String {
+    let mut bytes = Vec::with_capacity(written.len());
+    let mut rest = written.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let hex = |b: u8| char::from(b).to_digit(16);
+        match (first, tail) {
+            (b'%', [a, b, tail @ ..]) if hex(*a).is_some() && hex(*b).is_some() => {
+                bytes.push((hex(*a).unwrap_or(0) * 16 + hex(*b).unwrap_or(0)) as u8);
+                rest = tail;
+            }
+            _ => {
+                bytes.push(*first);
+                rest = tail;
+            }
+        }
+    }
+    match String::from_utf8(bytes) {
+        Ok(read) if read != written && (dir.join(&read).exists() || !dir.join(written).exists()) => {
+            read
+        }
+        _ => written.to_string(),
+    }
+}
+
+/// `path` with its `.` and `..` steps worked out, so one file has one path
+/// (and one tab).
+pub(super) fn tidy(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        let after = out.components().next_back();
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(after, Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            _ => out.push(part),
+        }
+    }
+    out
+}
+
+/// The file part of a relative link or picture: no address, anchor or query,
+/// escapes read. `None` for anything that isn't a file nearby.
+fn local_path(dir: &Path, target: &str) -> Option<String> {
     let t = target.trim();
     if t.is_empty() || t.starts_with('#') || t.starts_with("fn:") {
         return None;
@@ -88,7 +131,7 @@ fn local_path(target: &str) -> Option<String> {
     if lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("mailto:") {
         return None;
     }
-    let file = t.split(['#', '?']).next().unwrap_or("").replace("%20", " ");
+    let file = local_name(dir, t.split(['#', '?']).next().unwrap_or(""));
     if file.is_empty() || Path::new(&file).is_absolute() || file.starts_with(['/', '\\']) {
         return None;
     }
@@ -294,6 +337,22 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn link_escapes_are_read_and_dot_steps_worked_out() {
+        let dir = std::env::temp_dir().join(format!("kitab-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(local_name(&dir, "caf%C3%A9%20%231.md"), "café #1.md");
+        assert_eq!(local_name(&dir, "100%.md"), "100%.md");
+        assert_eq!(local_name(&dir, "bad%FF.md"), "bad%FF.md");
+        // A file really named with the escape is still found.
+        std::fs::write(dir.join("a%20b.md"), b"x").unwrap();
+        assert_eq!(local_name(&dir, "a%20b.md"), "a%20b.md");
+        let joined = dir.join("notes").join("../index.md");
+        assert_eq!(tidy(&joined), dir.join("index.md"));
+        assert_eq!(tidy(Path::new("../a/./b/../c")), Path::new("../a/c"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

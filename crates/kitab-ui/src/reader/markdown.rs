@@ -364,9 +364,10 @@ impl Reader {
             return;
         }
         // A relative path: open it in Kitab (another tab).
-        let path = target.split('#').next().unwrap_or("").replace("%20", " ");
+        let path = target.split('#').next().unwrap_or("");
         if !path.is_empty() {
-            cx.emit(ReaderEvent::OpenPath(md.dir.join(path)));
+            let path = md.dir.join(super::vault::local_name(&md.dir, path));
+            cx.emit(ReaderEvent::OpenPath(super::vault::tidy(&path)));
         }
     }
 
@@ -2111,12 +2112,8 @@ fn image_el(d: &Draw, src: &str, alt: &str, size: (Option<f32>, Option<f32>)) ->
             )
         });
     }
-    let clean = src
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(src)
-        .replace("%20", " ");
-    let path = d.dir.join(&clean);
+    let clean = src.split(['?', '#']).next().unwrap_or(src);
+    let path = d.dir.join(super::vault::local_name(d.dir, clean));
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
