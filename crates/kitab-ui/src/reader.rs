@@ -428,6 +428,8 @@ pub struct Reader {
     /// A text file showing as a book is to open in the editor instead, this
     /// far through (0 to 1): where it was being read.
     as_text: Option<f32>,
+    /// Keys typed to start editing a text book, waiting for its editor.
+    typed: String,
     /// Ctrl+wheel's movement not yet a whole text-size step (data files).
     text_zoom_acc: f32,
     /// A touchpad's movement over the page track not yet a whole step.
@@ -770,6 +772,7 @@ impl Reader {
             row_leads: std::cell::RefCell::new(None),
             md: None,
             as_text: None,
+            typed: String::new(),
             text_zoom_acc: 0.0,
             track_wheel_acc: 0.0,
             dock_zoom_acc: 0.0,
@@ -1105,6 +1108,7 @@ impl Reader {
                         editor.buf.click(at, false);
                         editor.scroll_to_line(line);
                     }
+                    let typed = std::mem::take(&mut this.typed);
                     this.md = Some(markdown::MdState {
                         block_lines: doc.block_lines.clone(),
                         doc: Arc::new(doc),
@@ -1127,10 +1131,17 @@ impl Reader {
                     this.info = Some(info);
                     this.status = Status::Open;
                     this.take_recovery(cx);
+                    if let Some(e) = this.md.as_mut().and_then(|m| m.edit.as_mut())
+                        && !typed.is_empty()
+                    {
+                        e.buf.insert(&typed);
+                        this.edited(cx);
+                    }
                     cx.emit(ReaderEvent::Opened);
                     cx.notify();
                 }
                 Err(e) => {
+                    this.typed.clear();
                     this.status = Status::Failed(e);
                     cx.notify();
                 }
@@ -4153,8 +4164,15 @@ impl Reader {
                     }
                 }
                 // A text book: typing (not a shortcut) turns it into text to
-                // edit, where it was being read.
-                if r.is_text_book() && r.focus.is_focused(window) && starts_typing(&e.keystroke) {
+                // edit, where it was being read. What's typed goes in once
+                // the editor is there.
+                let waiting = !r.typed.is_empty() && r.status == Status::Opening;
+                if (r.is_text_book() || waiting)
+                    && r.focus.is_focused(window)
+                    && (starts_typing(&e.keystroke) || waiting && types_text(&e.keystroke))
+                {
+                    r.typed
+                        .push_str(e.keystroke.key_char.as_deref().unwrap_or_default());
                     r.start_text_edit(cx);
                     cx.stop_propagation();
                     return;
@@ -5103,20 +5121,19 @@ fn round_outer<E: Styled>(el: E, radius: Pixels, side: Option<bool>) -> E {
 /// Ctrl, Alt or Cmd, and not one of the reader's own one-key shortcuts
 /// (j, k, n, p, h, /, space…), which keep working.
 fn starts_typing(k: &gpui::Keystroke) -> bool {
+    types_text(k)
+        && !k.key_char.as_deref().unwrap_or_default().trim().is_empty()
+        && !matches!(k.key.as_str(), "j" | "k" | "n" | "p" | "h" | "/")
+}
+
+/// Whether a key press puts one character into text.
+fn types_text(k: &gpui::Keystroke) -> bool {
     let m = &k.modifiers;
     if m.control || m.alt || m.platform || m.function {
         return false;
     }
-    let Some(ch) = k.key_char.as_deref() else {
-        return false;
-    };
-    let mut chars = ch.chars();
-    let (Some(c), None) = (chars.next(), chars.next()) else {
-        return false;
-    };
-    !c.is_control()
-        && !c.is_whitespace()
-        && !matches!(k.key.as_str(), "j" | "k" | "n" | "p" | "h" | "/")
+    let mut chars = k.key_char.as_deref().unwrap_or_default().chars();
+    matches!((chars.next(), chars.next()), (Some(c), None) if !c.is_control())
 }
 
 /// The language of a data file that opens straight into the editor
