@@ -10,7 +10,7 @@
 //! Normalisation, always: compatibility decomposition (NFKD, so ligatures like
 //! "ﬁ" become "fi" and composed and decomposed accents compare equal) and every
 //! run of whitespace becomes one space. With `!match_case`: lower case, with
-//! the Greek final sigma as a plain sigma. With
+//! the Greek final sigma as a plain sigma and "ß" as "ss". With
 //! `ignore_diacritics`: drop combining diacritical marks (Latin, Greek and
 //! Cyrillic accents, Arabic harakat, Hebrew points). Vowel signs of Indic
 //! scripts are letters, not accents, and are kept.
@@ -88,8 +88,13 @@ fn push_normalised(c: char, src: usize, opts: FindOptions, out: &mut Vec<(char, 
             out.push((d, src));
         } else {
             for l in d.to_lowercase() {
-                // Both sigmas are "Σ" in capitals.
-                out.push((if l == 'ς' { 'σ' } else { l }, src));
+                // As Unicode case folding has them: both sigmas are "Σ" in
+                // capitals, and "ß" is "SS".
+                match l {
+                    'ς' => out.push(('σ', src)),
+                    'ß' => out.extend([('s', src), ('s', src)]),
+                    _ => out.push((l, src)),
+                }
             }
         }
     });
@@ -284,6 +289,15 @@ mod tests {
             ..CASELESS
         };
         assert_eq!(find_in_page(&t, "ὁδόσ", cased).len(), 0);
+    }
+
+    #[test]
+    fn sharp_s_matches_double_s_without_case() {
+        let t = page(&["Straße STRASSE"]);
+        assert_eq!(find_in_page(&t, "strasse", CASELESS).len(), 2);
+        assert_eq!(find_in_page(&t, "straße", CASELESS).len(), 2);
+        // Half of one "ß" is no hit.
+        assert_eq!(find_in_page(&t, "stras", CASELESS).len(), 1);
     }
 
     #[test]
