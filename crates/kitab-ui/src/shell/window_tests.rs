@@ -264,7 +264,8 @@ fn any_press_ends_homes_middle_click_scrolling(cx: &mut TestAppContext) {
 fn a_page_jump_closes_the_footnote(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx, true, |_| {});
     let r = reader(&ws, cx);
-    let jumps: [(&str, fn(&mut Reader, &mut Context<Reader>)); 4] = [
+    type Jump = fn(&mut Reader, &mut Context<Reader>);
+    let jumps: [(&str, Jump); 4] = [
         ("jump", |r, cx| r.jump(5, cx)),
         ("next page", |r, cx| r.next_page(cx)),
         ("previous page", |r, cx| r.prev_page(cx)),
