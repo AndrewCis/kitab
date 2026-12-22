@@ -402,6 +402,16 @@ impl Workspace {
             .into_any_element()
     }
 
+    pub(super) fn home_autoscrolling(&self) -> bool {
+        self.home.auto.is_some()
+    }
+
+    pub(super) fn end_home_autoscroll(&mut self, cx: &mut Context<Self>) {
+        if self.home.auto.take().is_some() {
+            cx.notify();
+        }
+    }
+
     fn toggle_home_autoscroll(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         if self.home.auto.take().is_some() {
             cx.notify();

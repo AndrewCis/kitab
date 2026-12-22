@@ -2734,6 +2734,17 @@ impl Reader {
         cx.notify();
     }
 
+    /// Whether the page scrolls by a middle click.
+    pub(crate) fn autoscrolling(&self) -> bool {
+        self.autoscroll.is_some()
+    }
+
+    pub(crate) fn end_autoscroll(&mut self, cx: &mut Context<Self>) {
+        if self.autoscroll.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// One frame of middle-click scrolling: as far as its speed covers in
     /// the screen's frames since the last one ([`GlidePace`]). It used to
     /// move on a 16 ms timer, which Windows fires at 16 or 31 ms: jumps of

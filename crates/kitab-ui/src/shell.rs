@@ -1363,6 +1363,29 @@ impl Workspace {
         (self.themes, self.theme_problems) = crate::themes::all();
     }
 
+    /// A press anywhere in the window ends middle-click scrolling, on the
+    /// tabs, the title bar or a sheet too. Only once the press has been
+    /// handled: over the page it does nothing else, which the page sees to,
+    /// and a middle press that starts the scrolling isn't one that ends it.
+    fn end_autoscroll_after(&mut self, cx: &mut Context<Self>) {
+        let readers: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|t| t.read(cx).autoscrolling())
+            .cloned()
+            .collect();
+        if readers.is_empty() && !self.home_autoscrolling() {
+            return;
+        }
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            for r in readers {
+                r.update(cx, |r, cx| r.end_autoscroll(cx));
+            }
+            let _ = this.update(cx, |ws, cx| ws.end_home_autoscroll(cx));
+        });
+    }
+
     fn active_reader(&self) -> Option<&Entity<Reader>> {
         self.active.and_then(|i| self.tabs.get(i))
     }
@@ -5028,6 +5051,23 @@ impl Workspace {
                     ws.open_tab(p.clone(), window, cx);
                 }
             }))
+            .child(
+                // Every press in the window, also on what covers the page
+                // (the dock, a sheet), where an element's own listener
+                // isn't called.
+                gpui::canvas(|_, _, _| (), {
+                    let ws = cx.weak_entity();
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                            if phase == gpui::DispatchPhase::Capture {
+                                let _ = ws.update(cx, |ws, cx| ws.end_autoscroll_after(cx));
+                            }
+                        });
+                    }
+                })
+                .absolute()
+                .size_0(),
+            )
             .children(title_bar)
             .children(menu_bar)
             .child(body)
