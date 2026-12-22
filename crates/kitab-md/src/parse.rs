@@ -321,13 +321,14 @@ impl Builder {
             Frame::Heading(level, content) => {
                 let text = inline_text(&content);
                 let base = slugify(&text);
-                let n = self.slugs.entry(base.clone()).or_insert(0);
-                let slug = if *n == 0 {
-                    base.clone()
-                } else {
-                    format!("{base}-{n}")
-                };
-                *n += 1;
+                // As github-slugger: count on until the anchor is unused.
+                let mut slug = base.clone();
+                while self.slugs.contains_key(&slug) {
+                    let n = self.slugs.entry(base.clone()).or_insert(0);
+                    *n += 1;
+                    slug = format!("{base}-{n}");
+                }
+                self.slugs.insert(slug.clone(), 0);
                 // A heading inside a quote or list points at its container.
                 let block = self.root_len();
                 self.outline.push(Heading {

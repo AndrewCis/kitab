@@ -172,14 +172,20 @@ impl MdDoc {
         }
     }
 
-    /// The block a `#anchor` points at. Trailing hyphens are ignored, so
-    /// links written without GitHub's trailing `-` (from a trailing emoji) work.
+    /// The block a `#anchor` points at. Without an exact match, trailing
+    /// hyphens are ignored, so links written without GitHub's trailing `-`
+    /// (from a trailing emoji) work.
     pub fn anchor(&self, fragment: &str) -> Option<usize> {
         let want = crate::slugify(fragment.trim_start_matches('#'));
-        let want = want.trim_end_matches('-');
+        let trimmed = want.trim_end_matches('-');
         self.outline
             .iter()
-            .find(|h| h.slug.trim_end_matches('-') == want)
+            .find(|h| h.slug == want)
+            .or_else(|| {
+                self.outline
+                    .iter()
+                    .find(|h| h.slug.trim_end_matches('-') == trimmed)
+            })
             .map(|h| h.block)
     }
 

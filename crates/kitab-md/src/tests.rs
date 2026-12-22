@@ -229,6 +229,20 @@ fn deep_nesting_stays_shallow() {
 }
 
 #[test]
+fn a_repeated_heading_takes_an_unused_anchor() {
+    let doc = parse("# A\n\n# A-1\n\n# A\n\n# A");
+    let slugs: Vec<_> = doc.outline.iter().map(|h| h.slug.as_str()).collect();
+    assert_eq!(slugs, ["a", "a-1", "a-2", "a-3"]);
+}
+
+#[test]
+fn an_exact_anchor_wins_over_a_trimmed_one() {
+    let doc = parse("# Signal\n\n# Signal-");
+    assert_eq!(doc.anchor("#signal-"), Some(1));
+    assert_eq!(doc.anchor("#signal"), Some(0));
+}
+
+#[test]
 fn anchors_follow_github_slugs() {
     let doc = parse(&fixture("08-links-and-anchors.md"));
     assert!(doc.anchor("#section-a").is_some());
