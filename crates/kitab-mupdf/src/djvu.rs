@@ -8,7 +8,7 @@
 use djvu_rs::DjVuDocument;
 use djvu_rs::Rotation;
 use djvu_rs::annotation::Shape;
-use djvu_rs::text::{TextZone, TextZoneKind};
+use djvu_rs::text::{TextLayer, TextZone, TextZoneKind};
 use kitab_core::{Link, LinkTarget, OutlineItem, RectPt, SizePt};
 
 use crate::find::{PageText, SourceChar};
@@ -34,14 +34,26 @@ pub(crate) fn page_size(doc: &DjVuDocument, index: usize) -> Option<SizePt> {
 /// The page's text with a box per character, lines in reading order. Pages
 /// without a text layer (not OCRed) have none.
 pub(crate) fn page_text(doc: &DjVuDocument, index: usize) -> PageText {
-    let mut text = PageText::default();
     let Ok(page) = doc.page(index) else {
-        return text;
+        return PageText::default();
     };
     let Ok(Some(layer)) = page.text_layer() else {
-        return text;
+        return PageText::default();
     };
+    let size = (u32::from(page.width()), u32::from(page.height()));
     let scale = 72.0 / f32::from(page.dpi().max(1));
+    layer_text(&layer, size, page.rotation(), scale)
+}
+
+/// The layer's text, its boxes turned the way the page shows (they are
+/// stored as the unturned picture has them).
+fn layer_text(layer: &TextLayer, (w, h): (u32, u32), rotation: Rotation, scale: f32) -> PageText {
+    let mut text = PageText::default();
+    let (shown_w, shown_h) = match rotation {
+        Rotation::Ccw90 | Rotation::Cw90 => (h, w),
+        _ => (w, h),
+    };
+    let layer = layer.transform(w, h, rotation, shown_w, shown_h);
     let mut lines = Vec::new();
     for zone in &layer.zones {
         collect_lines(zone, &mut lines);
@@ -358,6 +370,45 @@ mod tests {
             (None, None)
         );
         assert_eq!(target("other.djvu", &names, 5, Some(0)), (None, None));
+    }
+
+    #[test]
+    fn text_boxes_turn_with_the_page() {
+        use djvu_rs::text::Rect;
+        let zone = |kind, children| TextZone {
+            kind,
+            rect: Rect {
+                x: 10,
+                y: 20,
+                width: 30,
+                height: 5,
+            },
+            text: "word".into(),
+            children,
+        };
+        let layer = TextLayer {
+            text: "word".into(),
+            zones: vec![zone(
+                TextZoneKind::Line,
+                vec![zone(TextZoneKind::Word, Vec::new())],
+            )],
+        };
+        // The box round the whole word, on a 100 × 200 picture.
+        let at = |rotation| {
+            let t = layer_text(&layer, (100, 200), rotation, 1.0);
+            let x0 = t.chars.iter().map(|c| c.rect.x).fold(f32::MAX, f32::min);
+            let x1 = t
+                .chars
+                .iter()
+                .map(|c| c.rect.x + c.rect.w)
+                .fold(0.0, f32::max);
+            let r = t.chars[0].rect;
+            (x0, r.y, x1 - x0, r.h)
+        };
+        assert_eq!(at(Rotation::None), (10.0, 20.0, 30.0, 5.0));
+        assert_eq!(at(Rotation::Rot180), (60.0, 175.0, 30.0, 5.0));
+        assert_eq!(at(Rotation::Cw90), (175.0, 10.0, 5.0, 30.0));
+        assert_eq!(at(Rotation::Ccw90), (20.0, 60.0, 5.0, 30.0));
     }
 
     #[test]
