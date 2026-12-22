@@ -27,6 +27,24 @@ const FIRST_CHECK_AFTER: Duration = Duration::from_secs(10);
 /// Then once every six hours while Kitab stays open.
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// Every window's open documents: their places were cleared, so they
+/// aren't written back until they're read on (GitHub #155).
+fn forget_places(cx: &mut Context<Workspace>) {
+    // After this update: the window asking is in the middle of one.
+    cx.defer(|cx| {
+        for window in cx.windows() {
+            let Some(window) = window.downcast::<Workspace>() else {
+                continue;
+            };
+            let _ = window.update(cx, |ws, _, cx| {
+                for tab in ws.tabs.clone() {
+                    tab.update(cx, |r, _| r.history_cleared());
+                }
+            });
+        }
+    });
+}
+
 impl Workspace {
     // ── settings pages ──
 
@@ -541,6 +559,7 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |ws, cx| {
                 if ok {
+                    forget_places(cx);
                     ws.refresh_recent(cx);
                     ws.toast(crate::i18n::tr("Reading history cleared."), false, None, cx);
                 } else {

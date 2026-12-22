@@ -284,6 +284,8 @@ pub struct Reader {
     last_page: usize,
     /// A save is scheduled (debounced: at most one write per 2 s).
     save_scheduled: bool,
+    /// Where this tab was when Clear reading history ran (GitHub #155).
+    cleared_at: Option<ReadingState>,
     /// The tab has closed: its document is handed back and never reopened.
     pub(crate) closing: bool,
     /// When this tab puts its file at the top of Recent (`Counting`).
@@ -700,6 +702,7 @@ impl Reader {
             viewport: (0.0, 0.0),
             last_page: 0,
             save_scheduled: false,
+            cleared_at: None,
             closing: false,
             counting: Counting::new(counts),
             drawn_look: tint::Look::default(),
@@ -1417,9 +1420,22 @@ impl Reader {
         })
     }
 
+    /// Clear reading history ran: the place shown now isn't saved again
+    /// until it's read on from.
+    pub(crate) fn history_cleared(&mut self) {
+        self.cleared_at = self.reading_state();
+    }
+
+    /// [`Self::reading_state`], unless it is the place history forgot.
+    pub(crate) fn state_to_save(&self) -> Option<ReadingState> {
+        self.reading_state()
+            .filter(|now| !self.cleared_at.as_ref().is_some_and(|c| same_place(c, now)))
+    }
+
     /// Save now (tab closing, app quitting). Runs the store call off the UI thread.
     pub fn save_now(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = self.reading_state() {
+        if let Some(state) = self.state_to_save() {
+            self.cleared_at = None;
             let (library, path) = (self.library.clone(), self.path.clone());
             cx.background_spawn(async move { library.save_state(&path, state) })
                 .detach();
@@ -5043,6 +5059,18 @@ fn parse_page(text: &str, count: usize) -> Option<usize> {
 /// Create a reader for `path` in its own entity. `counts`: opening it puts
 /// the file at the top of Recent (not for a tab restored from the last
 /// session, which counts once the user turns to it).
+/// The same page at the same spot and size: nothing was read since. A
+/// point's slack for a window resized around it.
+fn same_place(a: &ReadingState, b: &ReadingState) -> bool {
+    let (Locator::Fixed { page, y, .. }, Locator::Fixed { page: p, y: at, .. }) =
+        (a.locator, b.locator);
+    page == p
+        && (y - at).abs() < 1.0
+        && a.zoom == b.zoom
+        && a.rotation == b.rotation
+        && a.spread == b.spread
+}
+
 pub fn open_reader(
     path: PathBuf,
     engine: Arc<dyn DocEngine>,
@@ -5444,5 +5472,25 @@ mod arrow_tests {
         assert!(forward(true, false) && !forward(false, false));
         // Right to left: the left arrow is the next page.
         assert!(forward(false, true) && !forward(true, true));
+    }
+}
+
+#[cfg(test)]
+mod cleared_place_tests {
+    use super::{Locator, ReadingState, ZoomMode, same_place};
+
+    /// GitHub #155: only a place read on from is saved after a clear.
+    #[test]
+    fn a_place_is_the_same_until_read_on_from() {
+        let at = |page, y| ReadingState {
+            locator: Locator::Fixed { page, x: 0.0, y },
+            zoom: ZoomMode::FitWidth,
+            rotation: 0,
+            progress: 0.0,
+            spread: None,
+        };
+        assert!(same_place(&at(3, 10.0), &at(3, 10.4)));
+        assert!(!same_place(&at(3, 10.0), &at(4, 10.0)));
+        assert!(!same_place(&at(3, 10.0), &at(3, 60.0)));
     }
 }

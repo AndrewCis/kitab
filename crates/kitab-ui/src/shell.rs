@@ -938,7 +938,7 @@ impl Workspace {
             .iter()
             .filter_map(|t| {
                 let r = t.read(cx);
-                Some((r.path.clone(), r.reading_state()?))
+                Some((r.path.clone(), r.state_to_save()?))
             })
             .collect();
         // Mid-restore, the strip isn't the whole session yet: keep the saved one.
