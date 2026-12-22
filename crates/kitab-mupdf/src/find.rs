@@ -9,7 +9,8 @@
 //!
 //! Normalisation, always: compatibility decomposition (NFKD, so ligatures like
 //! "ﬁ" become "fi" and composed and decomposed accents compare equal) and every
-//! run of whitespace becomes one space. With `!match_case`: lower case. With
+//! run of whitespace becomes one space. With `!match_case`: lower case, with
+//! the Greek final sigma as a plain sigma. With
 //! `ignore_diacritics`: drop combining diacritical marks (Latin, Greek and
 //! Cyrillic accents, Arabic harakat, Hebrew points). Vowel signs of Indic
 //! scripts are letters, not accents, and are kept.
@@ -87,7 +88,8 @@ fn push_normalised(c: char, src: usize, opts: FindOptions, out: &mut Vec<(char, 
             out.push((d, src));
         } else {
             for l in d.to_lowercase() {
-                out.push((l, src));
+                // Both sigmas are "Σ" in capitals.
+                out.push((if l == 'ς' { 'σ' } else { l }, src));
             }
         }
     });
@@ -270,6 +272,18 @@ mod tests {
         assert_eq!(find_in_page(&t, "cafe\u{301}", CASELESS).len(), 1);
         assert_eq!(find_in_page(&t, "final", CASELESS).len(), 1);
         assert_eq!(find_in_page(&t, "NAIVE", loose).len(), 1);
+    }
+
+    #[test]
+    fn final_sigma_ignores_case() {
+        let t = page(&["ὁδός"]);
+        assert_eq!(find_in_page(&t, "ὉΔΌΣ", CASELESS).len(), 1);
+        assert_eq!(find_in_page(&t, "ὁδόσ", CASELESS).len(), 1);
+        let cased = FindOptions {
+            match_case: true,
+            ..CASELESS
+        };
+        assert_eq!(find_in_page(&t, "ὁδόσ", cased).len(), 0);
     }
 
     #[test]
