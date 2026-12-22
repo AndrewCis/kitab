@@ -346,6 +346,23 @@ fn writing_step(old: Option<Mark>, new: Option<Mark>) -> Option<Edit> {
     }
 }
 
+/// The colour, text size and style the writer keeps: those of the note or
+/// text box being edited, else the drawing tool's.
+fn writing_look(
+    old: Option<&Mark>,
+    tool: ((u8, u8, u8), f32, kitab_core::TextStyle),
+) -> ((u8, u8, u8), f32, kitab_core::TextStyle) {
+    let (colour, size, style) = tool;
+    let Some(old) = old else {
+        return (colour, size, style);
+    };
+    let c = old.color;
+    match old.shape {
+        MarkShape::Text { size, style, .. } => ((c.r, c.g, c.b), size, style),
+        _ => ((c.r, c.g, c.b), size, style),
+    }
+}
+
 /// Snap `to` so the line from `from` runs at a multiple of 45°.
 fn snap_45(from: PointPt, to: PointPt) -> PointPt {
     let (dx, dy) = (to.x - from.x, to.y - from.y);
@@ -1279,13 +1296,11 @@ impl Reader {
             },
         );
         let m = &self.markup;
-        let style = replaces
-            .and_then(|l| m.marks.iter().find(|p| p.local == l))
-            .and_then(|p| match &p.mark.shape {
-                MarkShape::Text { style, .. } => Some(*style),
-                _ => None,
-            })
-            .unwrap_or(m.text_style);
+        let old = replaces.and_then(|l| m.marks.iter().find(|p| p.local == l));
+        let (colour, size, style) = writing_look(
+            old.map(|p| &*p.mark),
+            (m.colour(false), TEXT_SIZES[m.size % SIZES], m.text_style),
+        );
         self.markup.writing = Some(Writing {
             page,
             at,
@@ -1293,8 +1308,8 @@ impl Reader {
             field,
             replaces,
             file: None,
-            colour: m.colour(false),
-            size: TEXT_SIZES[m.size % SIZES],
+            colour,
+            size,
             style,
             _sub: sub,
         });
@@ -2829,6 +2844,30 @@ mod tests {
         m.record(Edit::Removed(note("gone", (0, 0, 0))));
         assert!(m.redo.is_empty());
         assert_eq!(m.undo.len(), 1);
+    }
+
+    #[test]
+    fn editing_keeps_the_marks_own_colour_and_size() {
+        let style = kitab_core::TextStyle::default();
+        let tool = ((9, 9, 9), 40.0, style);
+        let old = note("a", (1, 2, 3));
+        assert_eq!(writing_look(Some(&old), tool).0, (1, 2, 3));
+        let boxed = Mark {
+            shape: MarkShape::Text {
+                rect: RectPt {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 50.0,
+                    h: 16.0,
+                },
+                text: "a".into(),
+                size: 12.0,
+                style,
+            },
+            ..old
+        };
+        assert_eq!(writing_look(Some(&boxed), tool), ((1, 2, 3), 12.0, style));
+        assert_eq!(writing_look(None, tool), tool);
     }
 
     #[test]
