@@ -302,8 +302,38 @@ pub fn default_bindings() -> Vec<KeyBinding> {
     ]
 }
 
+/// Unbound while a page number or label is typed: the field sits in the
+/// reader, whose letter keys would turn the page or open Find. Enter,
+/// Escape and the Ctrl shortcuts keep working.
+fn page_field_keys() -> Vec<KeyBinding> {
+    ('a'..='z')
+        .chain('0'..='9')
+        .map(String::from)
+        .chain(('a'..='z').map(|c| format!("shift-{c}")))
+        .chain(
+            [
+                "space",
+                "shift-space",
+                "backspace",
+                "delete",
+                "/",
+                "-",
+                "left",
+                "right",
+                "up",
+                "down",
+                "home",
+                "end",
+            ]
+            .map(String::from),
+        )
+        .map(|k| key(&k, NoAction, Some(PAGE_FIELD)))
+        .collect()
+}
+
 pub fn bind_default_keys(cx: &mut App) {
     cx.bind_keys(default_bindings());
+    cx.bind_keys(page_field_keys());
     // Inside the find field these keys type (or move nothing): unbind the
     // reader's page keys there.
     let typing = Some(FIND_BAR);
@@ -434,4 +464,27 @@ pub fn bind_default_keys(cx: &mut App) {
         ]
         .map(|k| key(k, NoAction, field)),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{KeyContext, Keymap, Keystroke};
+
+    #[test]
+    fn typing_in_the_page_field_runs_no_reader_command() {
+        let mut all = default_bindings();
+        all.extend(page_field_keys());
+        let keymap = Keymap::new(all);
+        let context =
+            [WORKSPACE, READER, PAGE_FIELD].map(|c| KeyContext::parse(c).expect("a context"));
+        let runs = |keys: &str| {
+            let stroke = Keystroke::parse(keys).expect("a key");
+            !keymap.bindings_for_input(&[stroke], &context).0.is_empty()
+        };
+        for k in ["n", "p", "j", "k", "h", "/", "space", "2"] {
+            assert!(!runs(k), "{k}");
+        }
+        assert!(runs("enter") && runs("escape"));
+    }
 }
