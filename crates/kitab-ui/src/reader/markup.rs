@@ -335,6 +335,17 @@ fn rgba((r, g, b): (u8, u8, u8)) -> gpui::Rgba {
     }
 }
 
+/// The one undo step for what was written: `old` is the note or text box
+/// being edited, `new` what it says now (`None`: emptied). `None` when
+/// nothing changed.
+fn writing_step(old: Option<Mark>, new: Option<Mark>) -> Option<Edit> {
+    match (old, new) {
+        (Some(old), Some(new)) => (old != new).then_some(Edit::Moved(old, new)),
+        (Some(old), None) => Some(Edit::Removed(old)),
+        (None, new) => new.map(Edit::Added),
+    }
+}
+
 /// Snap `to` so the line from `from` runs at a multiple of 45°.
 fn snap_45(from: PointPt, to: PointPt) -> PointPt {
     let (dx, dy) = (to.x - from.x, to.y - from.y);
@@ -1308,13 +1319,11 @@ impl Reader {
             self.retext_file_annot(page, index, text, cx);
             return;
         }
-        if let Some(old) = w.replaces.and_then(|l| self.unplace(l, cx)) {
-            self.markup.undo.push(Edit::Removed(old));
-        }
-        if text.trim().is_empty() {
-            cx.notify();
-            return;
-        }
+        let old = w
+            .replaces
+            .and_then(|l| self.markup.marks.iter().find(|p| p.local == l))
+            .map(|p| (*p.mark).clone());
+        let blank = text.trim().is_empty();
         let shape = if w.note {
             MarkShape::Note { at: w.at, text }
         } else {
@@ -1340,10 +1349,15 @@ impl Reader {
             width: 1.0,
             opacity: 1.0,
         };
-        if mark.is_valid() {
-            self.place(mark.clone(), cx);
-            self.markup.undo.push(Edit::Added(mark));
-            self.markup.redo.clear();
+        let new = (!blank && mark.is_valid()).then_some(mark);
+        if let Some(step) = writing_step(old, new) {
+            if let Some(local) = w.replaces {
+                self.unplace(local, cx);
+            }
+            if let Edit::Added(m) | Edit::Moved(_, m) = &step {
+                self.place(m.clone(), cx);
+            }
+            self.markup.record(step);
         }
         cx.notify();
     }
@@ -2779,6 +2793,35 @@ mod tests {
         m.retext_annot(0, 3, None);
         m.forget_file_steps();
         assert!(m.undo.is_empty());
+    }
+
+    fn note(text: &str, colour: (u8, u8, u8)) -> Mark {
+        Mark {
+            page: 0,
+            shape: MarkShape::Note {
+                at: pt(1.0, 2.0),
+                text: text.into(),
+            },
+            color: rgb(colour),
+            width: 1.0,
+            opacity: 1.0,
+        }
+    }
+
+    #[test]
+    fn editing_a_note_is_one_undo_step() {
+        let (a, b) = (note("a", (1, 2, 3)), note("b", (1, 2, 3)));
+        assert!(matches!(
+            writing_step(Some(a.clone()), Some(b.clone())),
+            Some(Edit::Moved(from, to)) if from == a && to == b
+        ));
+        assert!(writing_step(Some(a.clone()), Some(a.clone())).is_none());
+        assert!(matches!(
+            writing_step(Some(a.clone()), None),
+            Some(Edit::Removed(_))
+        ));
+        assert!(matches!(writing_step(None, Some(a)), Some(Edit::Added(_))));
+        assert!(writing_step(None, None).is_none());
     }
 
     #[test]
