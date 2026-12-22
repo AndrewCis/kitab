@@ -178,6 +178,9 @@ impl Reader {
         // if the document refuses it.
         self.form.edits.push(edit.clone());
         self.work_serial += 1;
+        // The field's other boxes read the same at once, before the engine
+        // answers: Tab goes to the next one straight away.
+        mirror_value(&mut self.form.fields, page, index, &edit.value);
         let engine = self.engine.clone();
         let sent = edit.clone();
         cx.spawn(async move |this, cx| {
@@ -200,6 +203,8 @@ impl Reader {
                         r.form.edits.remove(i);
                         r.work_serial += 1;
                     }
+                    // Refused: read the fields again.
+                    r.form.fields.clear();
                     r.markup.note = Some(
                         crate::i18n::trf(
                             "Couldn't fill in the field: {error}",
@@ -281,7 +286,16 @@ impl Reader {
         }
     }
 
-    fn start_typing(&mut self, field: FormField, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_typing(&mut self, mut field: FormField, window: &mut Window, cx: &mut Context<Self>) {
+        // `field` may be as last drawn: its value may have changed since.
+        if let Some(now) = self
+            .form
+            .fields
+            .get(&field.page)
+            .and_then(|all| all.iter().find(|f| f.index == field.index))
+        {
+            field.value.clone_from(&now.value);
+        }
         let FieldKind::Text {
             multiline,
             password,
@@ -361,19 +375,8 @@ impl Reader {
             (Some(i), true) => i.checked_sub(1).and_then(|i| texts.get(i)),
             (None, _) => texts.first(),
         };
-        // The field's value may have just changed: start from what was typed.
         if let Some(f) = next {
-            let mut f = (*f).clone();
-            if let Some(e) = self
-                .form
-                .edits
-                .iter()
-                .rev()
-                .find(|e| (e.page, e.index) == (f.page, f.index))
-                && let FieldValue::Text(t) = &e.value
-            {
-                f.value = t.clone();
-            }
+            let f = (*f).clone();
             self.start_typing(f, window, cx);
         }
     }
@@ -555,6 +558,33 @@ impl Reader {
     }
 }
 
+/// A text or list value typed into widget `index` of `page` shows in every
+/// widget of the same name: they are one field (`FormField::name`).
+fn mirror_value(
+    fields: &mut HashMap<u32, Rc<Vec<FormField>>>,
+    page: u32,
+    index: u32,
+    value: &FieldValue,
+) {
+    let (FieldValue::Text(value) | FieldValue::Choice(value)) = value else {
+        return;
+    };
+    let Some(name) = fields
+        .get(&page)
+        .and_then(|all| all.iter().find(|f| f.index == index))
+        .map(|f| f.name.clone())
+    else {
+        return;
+    };
+    for all in fields.values_mut() {
+        if all.iter().any(|f| f.name == name && f.value != *value) {
+            for f in Rc::make_mut(all).iter_mut().filter(|f| f.name == name) {
+                f.value.clone_from(value);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -581,6 +611,22 @@ mod tests {
             on: false,
             read_only: false,
         }
+    }
+
+    #[test]
+    fn every_box_of_a_field_takes_the_typed_value_at_once() {
+        let named = |page, index, name: &str| FormField {
+            page,
+            name: name.into(),
+            ..field(index, 0.0, 0.0)
+        };
+        let mut fields = std::collections::HashMap::new();
+        fields.insert(0, Rc::new(vec![named(0, 0, "a"), named(0, 1, "b")]));
+        fields.insert(1, Rc::new(vec![named(1, 0, "a")]));
+        mirror_value(&mut fields, 0, 0, &FieldValue::Text("Mint".into()));
+        assert_eq!(fields[&0][0].value, "Mint");
+        assert_eq!(fields[&0][1].value, "");
+        assert_eq!(fields[&1][0].value, "Mint");
     }
 
     #[test]
