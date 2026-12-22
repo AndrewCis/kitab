@@ -894,6 +894,15 @@ fn write_text(
     }
     let written = match save_text(disk.as_deref(), source, new) {
         None => None,
+        Some(_)
+            if disk
+                .as_deref()
+                .is_some_and(|d| std::str::from_utf8(d).is_err()) =>
+        {
+            return Err(
+                crate::i18n::tr("the file isn't UTF-8 text, so saving would damage it").into(),
+            );
+        }
         Some(out) => {
             let tmp = path.with_extension("kitab-saving");
             if let Err(e) =
@@ -2670,6 +2679,23 @@ mod tests {
         assert!(matches!(
             write_text(&path, "mine\n", "more\n", false),
             Ok(Some(_))
+        ));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn saving_keeps_a_file_that_is_not_utf8() {
+        let path = std::env::temp_dir().join(format!("kitab-latin1-{}.txt", std::process::id()));
+        let latin1: &[u8] = b"caf\xe9\n";
+        std::fs::write(&path, latin1).unwrap();
+        let source = String::from_utf8_lossy(latin1);
+        for overwrite in [false, true] {
+            assert!(write_text(&path, &source, "more\n", overwrite).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), latin1);
+        }
+        assert!(matches!(
+            write_text(&path, &source, &source, false),
+            Ok(Some((None, _)))
         ));
         let _ = std::fs::remove_file(&path);
     }

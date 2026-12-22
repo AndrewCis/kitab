@@ -66,6 +66,7 @@
   "Don't save": "不保存",
   "Keep editing": "继续编辑",
   "Overwrite": "覆盖",
+  "the file isn't UTF-8 text, so saving would damage it": "该文件不是 UTF-8 文本，保存会损坏它",
   "This file changed on disk. Save over it?": "此文件在磁盘上已被更改。要覆盖保存吗？",
   "{name} was changed by another program. Saving replaces that version.": "{name} 已被其他程序修改。保存将替换该版本。",
   "Saved": "已保存",
