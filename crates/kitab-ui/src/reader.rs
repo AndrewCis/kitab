@@ -286,11 +286,8 @@ pub struct Reader {
     save_scheduled: bool,
     /// The tab has closed: its document is handed back and never reopened.
     pub(crate) closing: bool,
-    /// This tab has put its file at the top of Recent. A tab restored from
-    /// the last session hasn't until the user turns to it, and a reload
-    /// from disk never does again, so Clear reading history stays cleared
-    /// (GitHub #94).
-    counted: bool,
+    /// When this tab puts its file at the top of Recent (`Counting`).
+    counting: Counting,
     /// The page colour the cached pages were drawn in.
     drawn_look: tint::Look,
     /// Deep zoom's sharp tiles over pages too large to draw whole.
@@ -704,7 +701,7 @@ impl Reader {
             last_page: 0,
             save_scheduled: false,
             closing: false,
-            counted: !counts,
+            counting: Counting::new(counts),
             drawn_look: tint::Look::default(),
             tiles: Default::default(),
             spread: Spread::Single,
@@ -816,8 +813,7 @@ impl Reader {
     /// The user turned to this tab: a tab restored from the last session
     /// counts as opened now (it moves to the top of Recent).
     pub(crate) fn count_open(&mut self) {
-        if !self.counted {
-            self.counted = true;
+        if self.counting.turned_to() {
             self.library.mark_opened(&self.path);
         }
     }
@@ -1005,7 +1001,7 @@ impl Reader {
         }
         let engine = self.engine.clone();
         let library = self.library.clone();
-        let mark = !self.counted;
+        let mark = self.counting.on_open();
         let style = Self::book_style(cx);
         self.opened_style = style;
         let path = self.path.clone();
@@ -1036,7 +1032,7 @@ impl Reader {
                 }
                 this.restore = saved;
                 if result.is_ok() {
-                    this.counted |= mark;
+                    this.counting.counted |= mark;
                     // Kept in memory only, for tools that reopen the file
                     // (extract, merge); never saved or logged (AGENTS.md rule 13).
                     this.unlock = tried;
@@ -1228,7 +1224,7 @@ impl Reader {
     /// Read and parse a Markdown (or AsciiDoc) file off the UI thread.
     fn open_markdown(&mut self, cx: &mut Context<Self>) {
         let (library, path) = (self.library.clone(), self.path.clone());
-        let mark = !self.counted;
+        let mark = self.counting.on_open();
         let syntax = kitab_md::Syntax::from_path(&path);
         cx.spawn(async move |this, cx| {
             let loaded = cx
@@ -1272,7 +1268,7 @@ impl Reader {
             let _ = this.update(cx, |this, cx| match loaded {
                 Ok((doc, info, saved, source, mtime)) => {
                     this.restore = saved;
-                    this.counted |= mark;
+                    this.counting.counted |= mark;
                     let dir = this
                         .path
                         .parent()
@@ -4987,6 +4983,36 @@ fn type_page(text: &mut String, typed: &str, labels: bool) {
     }
 }
 
+/// Whether a tab has put its file at the top of Recent. A tab restored from
+/// the last session (`quiet`) doesn't by loading, only when the user turns
+/// to it; no tab does again on a reload from disk, so Clear reading history
+/// stays cleared (GitHub #94).
+#[derive(Clone, Copy)]
+struct Counting {
+    quiet: bool,
+    counted: bool,
+}
+
+impl Counting {
+    fn new(counts: bool) -> Self {
+        Self {
+            quiet: !counts,
+            counted: false,
+        }
+    }
+
+    /// Whether loading the file now should count.
+    fn on_open(self) -> bool {
+        !self.quiet && !self.counted
+    }
+
+    /// The user turned to the tab: true if it counts now.
+    fn turned_to(&mut self) -> bool {
+        self.quiet = false;
+        !std::mem::replace(&mut self.counted, true)
+    }
+}
+
 /// A typed page label ("iv", "A-3") as a page index: the first page whose
 /// label is the same, ignoring case.
 fn parse_label(text: &str, labels: Option<&[String]>) -> Option<usize> {
@@ -5279,7 +5305,17 @@ mod first_zoom_tests {
 
 #[cfg(test)]
 mod page_field_tests {
-    use super::{parse_page, type_page};
+    use super::{Counting, parse_page, type_page};
+
+    #[test]
+    fn a_restored_tab_counts_once_it_is_turned_to() {
+        let mut restored = Counting::new(false);
+        assert!(!restored.on_open(), "loading it leaves Recent alone");
+        assert!(restored.turned_to());
+        assert!(!restored.turned_to(), "once");
+        assert!(!restored.on_open(), "nor does a reload");
+        assert!(Counting::new(true).on_open());
+    }
 
     #[test]
     fn a_page_label_is_typed_whole() {
