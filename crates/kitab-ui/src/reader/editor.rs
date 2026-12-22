@@ -820,7 +820,7 @@ impl Reader {
     }
 
     /// Unsaved Markdown edits, form fields filled in, or the PDF's own
-    /// annotations taken out: they live only in the open document until
+    /// annotations taken out or given new text: they live only in the open document until
     /// Save, so closing asks first. (New marks are kept in the library as
     /// they're drawn, so closing doesn't lose them.)
     pub fn has_unsaved_edits(&self) -> bool {
@@ -830,7 +830,8 @@ impl Reader {
             .is_some_and(|e| e.buf.dirty)
             || self.unsaved_fields() > 0
             || self.form.typing.is_some()
-            || (self.is_pdf() && !self.markup.deleted.is_empty())
+            || (self.is_pdf()
+                && (!self.markup.deleted.is_empty() || !self.markup.retexted.is_empty()))
             // Private reading keeps new marks only on screen: Save writes
             // them into the PDF, so closing asks.
             || (self.is_pdf()
