@@ -1746,6 +1746,8 @@ fn drag_area(d: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
         if e.click_count >= 2 {
             window.zoom_window();
         } else {
+            // A test's window can't be moved, and panics when asked.
+            #[cfg(not(test))]
             window.start_window_move();
         }
     })
