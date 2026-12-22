@@ -1287,11 +1287,12 @@ impl Reader {
         // takes focus back on it): focus the field again once it's drawn.
         let again = field.clone();
         cx.on_next_frame(window, move |_, window, cx| again.read(cx).focus(window));
-        let sub = cx.subscribe(
+        let sub = cx.subscribe_in(
             &field,
-            |r, _, ev: &crate::text_field::FieldEvent, cx| match ev {
-                crate::text_field::FieldEvent::Submit => r.finish_writing(cx),
-                crate::text_field::FieldEvent::Cancel => r.cancel_writing(cx),
+            window,
+            |r, _, ev: &crate::text_field::FieldEvent, window, cx| match ev {
+                crate::text_field::FieldEvent::Submit => r.close_writer(true, window, cx),
+                crate::text_field::FieldEvent::Cancel => r.close_writer(false, window, cx),
                 crate::text_field::FieldEvent::Changed => cx.notify(),
             },
         );
@@ -1316,9 +1317,16 @@ impl Reader {
         cx.notify();
     }
 
-    fn cancel_writing(&mut self, cx: &mut Context<Self>) {
-        self.markup.writing = None;
-        cx.notify();
+    /// Keep or drop what is being written, and give the page the keyboard
+    /// back: its field is gone, and Ctrl+S and Ctrl+Z are the page's keys.
+    fn close_writer(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if keep {
+            self.finish_writing(cx);
+        } else {
+            self.markup.writing = None;
+            cx.notify();
+        }
+        window.focus(&self.focus);
     }
 
     /// Keep what was written (Ctrl+Enter or Done). Empty text keeps nothing,
@@ -1597,11 +1605,16 @@ impl Reader {
                                 .gap(px(6.0))
                                 .child(
                                     button("writer-cancel", crate::i18n::tr("Cancel"), false)
-                                        .on_click(cx.listener(|r, _, _, cx| r.cancel_writing(cx))),
+                                        .on_click(cx.listener(|r, _, window, cx| {
+                                            r.close_writer(false, window, cx)
+                                        })),
                                 )
                                 .child(
-                                    button("writer-done", crate::i18n::tr("Done"), true)
-                                        .on_click(cx.listener(|r, _, _, cx| r.finish_writing(cx))),
+                                    button("writer-done", crate::i18n::tr("Done"), true).on_click(
+                                        cx.listener(|r, _, window, cx| {
+                                            r.close_writer(true, window, cx)
+                                        }),
+                                    ),
                                 ),
                         ),
                     gpui::ElementId::NamedInteger(
