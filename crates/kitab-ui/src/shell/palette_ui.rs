@@ -45,6 +45,9 @@ pub(super) struct Palette {
     scroll: ScrollHandle,
     /// Per opening, so its entrance plays each time.
     serial: u64,
+    /// A command ran: the page has its focus back already, and whatever
+    /// the command opened keeps it when the palette goes.
+    ran: bool,
     _sub: Subscription,
 }
 
@@ -58,6 +61,9 @@ impl Workspace {
             if self.modal_exit == Some(("palette", p.serial)) {
                 self.modal_exit = None;
                 p.field.read(cx).focus(window);
+                if let Some(p) = self.palette.as_mut() {
+                    p.ran = false;
+                }
                 cx.notify();
                 return;
             }
@@ -91,6 +97,7 @@ impl Workspace {
             selected: 0,
             scroll: ScrollHandle::new(),
             serial: OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            ran: false,
             _sub: sub,
         });
         cx.notify();
@@ -101,8 +108,10 @@ impl Workspace {
             return;
         }
         self.exit_modal("palette", window, cx, |ws, window, cx| {
-            if ws.palette.take().is_some() {
-                ws.refocus(window, cx);
+            if let Some(p) = ws.palette.take() {
+                if !p.ran {
+                    ws.refocus(window, cx);
+                }
                 cx.notify();
             }
         });
@@ -225,8 +234,13 @@ impl Workspace {
             }
         };
         let action = (COMMANDS[ix].action)();
+        // Focus goes back now, not when the palette has faded out, so the
+        // action reaches the page (GitHub #154).
+        if let Some(p) = self.palette.as_mut() {
+            p.ran = true;
+        }
+        self.refocus(window, cx);
         self.close_palette(window, cx);
-        // After the page has its focus back, so the action reaches it.
         cx.defer_in(window, move |_, window, cx| {
             window.dispatch_action(action, cx);
         });
