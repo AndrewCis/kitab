@@ -81,14 +81,20 @@ const COLUMN_EDGE: f32 = 2.0;
 const COLUMN_REACH: f32 = 6.0;
 /// Lines of one column differ in height by at most this share.
 const COLUMN_HEIGHTS: f32 = 0.3;
-/// The boundary nearest to (`x`, `y`) in page points: the line under the
-/// pointer (the nearest one across when several are level, as the cells of a
-/// table row are, unless the pointer is in another column), else the line
-/// nearest by distance down plus distance across to its column; then the
-/// gap between characters closest horizontally.
-pub(super) fn boundary_at(chars: &[TextChar], x: f32, y: f32) -> usize {
+#[cfg(test)]
+fn boundary_at(chars: &[TextChar], x: f32, y: f32) -> usize {
+    hit_at(chars, x, y).1
+}
+
+/// The character nearest to (`x`, `y`) in page points, and the boundary
+/// beside it: the line under the pointer (the nearest one across when several
+/// are level, as the cells of a table row are, unless the pointer is in
+/// another column), else the line nearest by distance down plus distance
+/// across to its column; then the gap between characters closest
+/// horizontally.
+fn hit_at(chars: &[TextChar], x: f32, y: f32) -> (usize, usize) {
     if chars.is_empty() {
-        return 0;
+        return (0, 0);
     }
     let off = |v: f32, lo: f32, hi: f32| {
         if v < lo {
@@ -204,7 +210,7 @@ pub(super) fn boundary_at(chars: &[TextChar], x: f32, y: f32) -> usize {
         }
     }
     let Some((_, start, end)) = best else {
-        return 0;
+        return (0, 0);
     };
     // Along the line: across the page, or down it for text set vertically
     // (a rotated label or heading).
@@ -244,12 +250,33 @@ pub(super) fn boundary_at(chars: &[TextChar], x: f32, y: f32) -> usize {
     let (lo, len) = along(&line[near]);
     let far_half = pos >= lo + len / 2.0;
     let after = far_half != runs_backward(line, near, &along);
-    let mut k = start + near + usize::from(after);
+    let near = start + near;
+    let mut k = near + usize::from(after);
     // Never between a letter and its marks (accents, vowel signs, harakat).
     while k > start && k < end && is_mark(chars[k].ch) {
         k += 1;
     }
-    k
+    (near, k)
+}
+
+/// The character a double or triple click takes its word or line from,
+/// given the character under the pointer (`near`) and the boundary beside it:
+/// the right half of a last letter puts the boundary past it, on a space or
+/// the next line.
+fn unit_index(chars: &[TextChar], (near, boundary): (usize, usize)) -> usize {
+    let Some(c) = chars.get(near) else {
+        return boundary;
+    };
+    if is_word(c.ch) || chars.get(boundary).is_none_or(|b| b.line != c.line) {
+        near
+    } else {
+        boundary
+    }
+}
+
+/// A character of a word (letters, digits and joiners).
+fn is_word(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '\'' | '’' | '-' | '_')
 }
 
 /// Whether character `i` of a line is laid out backwards along it (right to
@@ -290,7 +317,7 @@ fn is_mark(ch: char) -> bool {
 
 /// The word around boundary `i` (letters, digits and joiners).
 pub(super) fn word_at(chars: &[TextChar], i: usize) -> (usize, usize) {
-    let is_word = |c: &TextChar| c.ch.is_alphanumeric() || matches!(c.ch, '\'' | '’' | '-' | '_');
+    let is_word = |c: &TextChar| is_word(c.ch);
     let i = i.min(chars.len().saturating_sub(1));
     if chars.get(i).is_none_or(|c| !is_word(c)) {
         return (i, (i + 1).min(chars.len()));
@@ -397,6 +424,12 @@ impl Reader {
 
     /// The page and boundary under window point `p`, if the page's characters are in.
     pub(super) fn end_at(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) -> Option<End> {
+        self.spot_under(p, false, cx)
+    }
+
+    /// As [`Self::end_at`]; with `unit`, where to take a word or line from
+    /// instead (see [`unit_index`]).
+    fn spot_under(&mut self, p: Point<Pixels>, unit: bool, cx: &mut Context<Self>) -> Option<End> {
         let top = self.list.logical_scroll_top().item_ix;
         let last = self.page_count().saturating_sub(1);
         // The visible page whose sheet is nearest vertically.
@@ -435,7 +468,9 @@ impl Reader {
             self.rotation,
             self.px_per_pt(ix),
         );
-        Some((page, boundary_at(&chars, x, y)))
+        let hit = hit_at(&chars, x, y);
+        let i = if unit { unit_index(&chars, hit) } else { hit.1 };
+        Some((page, i))
     }
 
     /// Left button down on page `ix`: start a selection (or a word or line).
@@ -455,7 +490,8 @@ impl Reader {
             self.select.dragging = false;
             return;
         }
-        let Some(end) = self.end_at(e.position, cx) else {
+        let by_unit = e.click_count >= 2 && !e.modifiers.shift;
+        let Some(end) = self.spot_under(e.position, by_unit, cx) else {
             self.clear_selection(cx);
             return;
         };
@@ -503,7 +539,8 @@ impl Reader {
         } else if p.y > vb.bottom() - px(24.0) {
             self.list.scroll_by(px(24.0));
         }
-        let Some(end) = self.end_at(p, cx) else {
+        let by_unit = self.select.unit.is_some();
+        let Some(end) = self.spot_under(p, by_unit, cx) else {
             return;
         };
         let (anchor, head) = match self.select.unit {
@@ -847,6 +884,18 @@ mod tests {
         assert_eq!(grow_by_unit(first, ((0, 0), (0, 2))), ((0, 5), (0, 0)));
         // Across pages too.
         assert_eq!(grow_by_unit(first, ((2, 4), (2, 9))), ((0, 3), (2, 9)));
+    }
+
+    #[test]
+    fn the_right_half_of_a_last_letter_takes_its_own_word() {
+        let c = sample();
+        let word = |x, y| word_at(&c, unit_index(&c, hit_at(&c, x, y)));
+        // "d" ends line 0: its right half put the boundary on line 1.
+        assert_eq!(word(48.0, 5.0), (3, 5));
+        // "b" is before a space: its right half took the space.
+        assert_eq!(word(18.0, 5.0), (0, 2));
+        // And the line, on a triple click.
+        assert_eq!(line_at(&c, unit_index(&c, hit_at(&c, 48.0, 5.0))), (0, 5));
     }
 
     #[test]
