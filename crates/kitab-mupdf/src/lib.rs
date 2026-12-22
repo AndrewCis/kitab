@@ -44,6 +44,8 @@ mod djvu;
 mod doc;
 pub mod export;
 mod source;
+#[cfg(test)]
+mod test_pdf;
 pub use source::{open_first_page, reads_itself, register as register_handlers, zip_reads_itself};
 mod abort;
 pub mod epub;

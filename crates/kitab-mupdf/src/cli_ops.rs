@@ -100,6 +100,13 @@ pub(crate) fn arrange_in(doc: &mut mupdf::pdf::PdfDocument, order: &[u32]) -> Re
     }
     let mut kept: Vec<u32> = order.to_vec();
     kept.sort_unstable();
+    // A moved page hangs under another part of the page tree, so it takes
+    // along what it had from its old parents.
+    if kept != order {
+        for &p in order {
+            pin_inherited(doc, p)?;
+        }
+    }
     if kept.len() < total as usize {
         doc.select_pages(PageSelection::Pages(
             kept.iter().map(|p| *p as usize).collect(),
@@ -119,6 +126,37 @@ pub(crate) fn arrange_in(doc: &mut mupdf::pdf::PdfDocument, order: &[u32]) -> Re
         }
     }
     Ok(())
+}
+
+/// Write onto page `index` itself its size, crop, turn and resources,
+/// those its parents in the page tree give it too.
+fn pin_inherited(doc: &mupdf::pdf::PdfDocument, index: u32) -> Result<(), String> {
+    let err = |e: mupdf::Error| e.to_string();
+    let i = i32::try_from(index).map_err(|e| e.to_string())?;
+    let mut page = doc.find_page(i).map_err(err)?;
+    let get = |key: &str| page.get_dict_inheritable(key).map_err(err);
+    let media = get("MediaBox")?;
+    // A crop or turn it doesn't have is written as the default, or the new
+    // parent's would apply.
+    let crop = match get("CropBox")? {
+        Some(c) => Some(c),
+        None => get("MediaBox")?,
+    };
+    let rotate = match get("Rotate")? {
+        Some(r) => r,
+        None => mupdf::pdf::PdfObject::new_int(0).map_err(err)?,
+    };
+    let resources = get("Resources")?;
+    for (key, value) in [
+        ("MediaBox", media),
+        ("CropBox", crop),
+        ("Resources", resources),
+    ] {
+        if let Some(value) = value {
+            page.dict_put(key, value).map_err(err)?;
+        }
+    }
+    page.dict_put("Rotate", rotate).map_err(err)
 }
 
 /// Save a rendered page (BGRA on white, as [`crate::Engine::render`] gives
@@ -205,6 +243,58 @@ mod tests {
                 text[at..at + 15].to_string()
             })
             .collect()
+    }
+
+    /// Two sections, each passing its pages a size, a turn and resources.
+    #[test]
+    fn a_page_moved_between_sections_looks_the_same() {
+        use crate::test_pdf::{build, stream};
+        let ink = stream("", "/R gs 0 0 40 20 re f");
+        let pdf = build(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Pages /Parent 2 0 R /Kids [5 0 R] /Count 1 /MediaBox [0 0 200 100] \
+             /Rotate 90 /Resources << /ExtGState << /R << /ca 1 >> >> >> >>",
+            "<< /Type /Pages /Parent 2 0 R /Kids [6 0 R] /Count 1 /MediaBox [0 0 300 400] \
+             /CropBox [0 0 150 160] /Resources << /ExtGState << /R << /ca 0.5 >> >> >> >>",
+            "<< /Type /Page /Parent 3 0 R /Contents 7 0 R >>",
+            "<< /Type /Page /Parent 4 0 R /Contents 7 0 R >>",
+            &ink,
+        ]);
+        let src = temp("sections.pdf");
+        std::fs::write(&src, pdf).expect("writes");
+        let looks = |path: &Path| -> Vec<(i32, i32, Vec<u8>)> {
+            let doc = mupdf::pdf::PdfDocument::open(path.to_str().expect("utf-8")).expect("opens");
+            (0..doc.page_count().expect("count"))
+                .map(|i| {
+                    let pix = doc
+                        .load_page(i)
+                        .expect("page")
+                        .to_pixmap(
+                            &mupdf::Matrix::IDENTITY,
+                            &mupdf::Colorspace::device_rgb(),
+                            false,
+                            true,
+                        )
+                        .expect("draws");
+                    (
+                        pix.width() as i32,
+                        pix.height() as i32,
+                        pix.samples().to_vec(),
+                    )
+                })
+                .collect()
+        };
+        let before = looks(&src);
+        let out = temp("sections-moved.pdf");
+        for order in [[1, 0], [0, 1]] {
+            arrange_pages(&src, None, &order, &out).expect("arranges");
+            let after = looks(&out);
+            for (at, &from) in order.iter().enumerate() {
+                assert_eq!(after[at], before[from as usize], "page {from} at {at}");
+            }
+        }
+        let _ = std::fs::remove_file(out);
     }
 
     #[test]
