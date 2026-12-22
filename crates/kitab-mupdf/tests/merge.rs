@@ -330,6 +330,23 @@ fn long_chains_of_links_and_replies_merge() {
     assert_eq!(annots(&doc, 0).len(), 1 + REPLIES);
 }
 
+/// An action that names itself twice over must not be followed for ever.
+#[test]
+fn a_looping_action_chain_merges() {
+    let looping = write_pdf(
+        "loop.pdf",
+        &[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>".to_string(),
+            "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A 5 0 R >>".to_string(),
+            "<< /S /URI /URI (https://example.com/) /Next [5 0 R 5 0 R] >>".to_string(),
+        ],
+    );
+    let doc = merged(&[&looping, &looping], "loop-out.pdf");
+    assert_eq!(subtypes(&doc, 1), ["Link"]);
+}
+
 #[test]
 fn merge_keeps_the_annotations_fixture_looking_the_same() {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -18,8 +18,9 @@ const MAX_DEPTH: usize = 32;
 
 /// What of one source's form is coming.
 pub(super) struct Forms {
-    /// Object numbers of the fields and widgets to leave out.
-    pub(super) dropped: HashSet<i32>,
+    /// Object numbers of the fields and widgets that are coming. A widget not
+    /// among them is left out, so its /Parent chain is never followed.
+    pub(super) kept: HashSet<i32>,
     /// Top-level fields to list in the copy.
     fields: Vec<PdfObject>,
     /// The calculation order.
@@ -320,7 +321,7 @@ pub(super) fn plan_forms(
         .and_then(|v| v.as_bool().ok())
         .unwrap_or(false);
     Ok(Forms {
-        dropped,
+        kept: nodes.iter().filter_map(num).collect(),
         fields,
         order,
         fonts,

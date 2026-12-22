@@ -147,8 +147,19 @@ impl Source<'_> {
 
     /// Fix the jumps in an action and the ones after it. False when the action
     /// only led to a page that isn't copied.
-    fn fix_action(&mut self, action: &mut PdfObject, depth: usize) -> Result<bool, Error> {
-        if !action.is_dict()? {
+    fn fix_action(&mut self, action: &mut PdfObject) -> Result<bool, Error> {
+        self.fix_chain(action, &mut HashSet::new(), 0)
+    }
+
+    fn fix_chain(
+        &mut self,
+        action: &mut PdfObject,
+        seen: &mut HashSet<i32>,
+        depth: usize,
+    ) -> Result<bool, Error> {
+        // An action met again was seen to already; following it again could
+        // go on for ever.
+        if !action.is_dict()? || num(action).is_some_and(|n| !seen.insert(n)) {
             return Ok(true);
         }
         if name_is(action, "S", "GoTo") {
@@ -165,11 +176,11 @@ impl Source<'_> {
             && if next.is_array()? {
                 let mut all = true;
                 for mut one in items(&next) {
-                    all &= self.fix_action(&mut one, depth + 1)?;
+                    all &= self.fix_chain(&mut one, seen, depth + 1)?;
                 }
                 all
             } else {
-                self.fix_action(&mut next, depth + 1)?
+                self.fix_chain(&mut next, seen, depth + 1)?
             };
         if !keep {
             action.dict_delete("Next")?;
@@ -188,7 +199,7 @@ impl Source<'_> {
             return Ok(false);
         }
         if name_is(annot, "Subtype", "Widget")
-            && !forms.is_some_and(|f| num(annot).is_some_and(|n| !f.dropped.contains(&n)))
+            && !forms.is_some_and(|f| num(annot).is_some_and(|n| f.kept.contains(&n)))
         {
             return Ok(false);
         }
@@ -200,13 +211,13 @@ impl Source<'_> {
         let jumped = get(annot, "Dest").is_some() || get(annot, "A").is_some();
         self.fix_dest(annot, "Dest")?;
         if let Some(mut action) = get(annot, "A")
-            && !self.fix_action(&mut action, 0)?
+            && !self.fix_action(&mut action)?
         {
             annot.dict_delete("A")?;
         }
         if let Some(extra) = get(annot, "AA") {
             for (_, mut action) in entries(&extra) {
-                if !self.fix_action(&mut action, 0)? {
+                if !self.fix_action(&mut action)? {
                     annot.dict_delete("AA")?;
                     break;
                 }
@@ -415,7 +426,7 @@ fn write_outline(
     for mut entry in entries {
         source.fix_dest(&mut entry.from, "Dest")?;
         if let Some(mut action) = get(&entry.from, "A")
-            && !source.fix_action(&mut action, 0)?
+            && !source.fix_action(&mut action)?
         {
             entry.from.dict_delete("A")?;
         }
@@ -510,9 +521,10 @@ fn add_layers(dst: &PdfDocument, map: &mut PdfGraftMap, src: &PdfDocument) -> Re
     let Some(props) = get(&src.catalog()?, "OCProperties") else {
         return Ok(());
     };
-    let Some(layers) = get(&props, "OCGs") else {
+    let layers = get(&props, "OCGs").map(|a| items(&a)).unwrap_or_default();
+    if layers.is_empty() {
         return Ok(());
-    };
+    }
     let config = get(&props, "D");
     let listed = |key: &str| -> HashSet<i32> {
         config
@@ -531,7 +543,7 @@ fn add_layers(dst: &PdfDocument, map: &mut PdfGraftMap, src: &PdfDocument) -> Re
     let mut out_layers = array_in(dst, &mut out, "OCGs")?;
     let mut out_config = dict_in(dst, &mut out, "D")?;
     let out_off_by_default = name_is(&out_config, "BaseState", "OFF");
-    for layer in items(&layers) {
+    for layer in layers {
         let Some(n) = num(&layer) else {
             continue;
         };
