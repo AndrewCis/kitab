@@ -22,11 +22,20 @@ pub const HIGHLIGHTER_COLOURS: [(&str, (u8, u8, u8)); 5] = [
     ("Orange", (0xFF, 0xAE, 0x4D)),
 ];
 
-/// Stroke widths in points: pen and shapes, then highlighter.
-pub const PEN_WIDTHS: [f32; 3] = [1.0, 2.0, 4.0];
-pub const HIGHLIGHTER_WIDTHS: [f32; 3] = [8.0, 12.0, 18.0];
+/// Stroke widths in points: pen and shapes, then highlighter. The two
+/// broadest are for comics and big pages.
+pub const PEN_WIDTHS: [f32; 5] = [1.0, 2.0, 4.0, 8.0, 12.0];
+pub const HIGHLIGHTER_WIDTHS: [f32; 5] = [8.0, 12.0, 18.0, 28.0, 40.0];
 /// The highlighter's opacity.
 pub const HIGHLIGHTER_OPACITY: f32 = 0.38;
+/// How solid the pen, lines and shapes are: solid, then see-through. Kept
+/// clear of the highlighter's, which is how its ink is told from the pen's.
+pub const INK_OPACITIES: [f32; 3] = [1.0, 0.6, 0.25];
+
+/// Ink drawn with the highlighter (not the pen made see-through).
+pub fn is_highlighter_opacity(opacity: f32) -> bool {
+    (opacity - HIGHLIGHTER_OPACITY).abs() < 0.03
+}
 
 /// The colour picker's grid: 12 hues in 6 shades (dark to light, even steps
 /// in OKLCH so each row reads as one lightness), then a row of greys from
@@ -82,6 +91,29 @@ pub fn hex_of((r, g, b): (u8, u8, u8)) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn see_through_ink_is_never_taken_for_the_highlighter() {
+        assert!(is_highlighter_opacity(HIGHLIGHTER_OPACITY));
+        // Marks saved before see-through ink: solid pen, the highlighter.
+        assert!(!is_highlighter_opacity(1.0));
+        for o in INK_OPACITIES {
+            assert!(!is_highlighter_opacity(o), "{o}");
+            assert!(o > 0.0 && o <= 1.0, "{o}");
+        }
+        assert_eq!(INK_OPACITIES[0], 1.0, "solid comes first, as before");
+    }
+
+    #[test]
+    fn widths_grow_and_the_old_ones_stay() {
+        // Marks already drawn kept these; a picked one restyles to the same.
+        assert_eq!(PEN_WIDTHS[..3], [1.0, 2.0, 4.0]);
+        assert_eq!(HIGHLIGHTER_WIDTHS[..3], [8.0, 12.0, 18.0]);
+        assert_eq!(PEN_WIDTHS.len(), HIGHLIGHTER_WIDTHS.len());
+        for w in [PEN_WIDTHS, HIGHLIGHTER_WIDTHS] {
+            assert!(w.windows(2).all(|p| p[0] < p[1]), "{w:?}");
+        }
+    }
 
     #[test]
     fn hex_codes_parse_in_long_and_short_form() {

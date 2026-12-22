@@ -114,7 +114,9 @@ pub(super) struct Writing {
 }
 
 /// Text sizes for the Text tool by width setting, in points.
-const TEXT_SIZES: [f32; 3] = [12.0, 16.0, 22.0];
+const TEXT_SIZES: [f32; 5] = [12.0, 16.0, 22.0, 30.0, 40.0];
+/// The bar's thicknesses (pen, highlighter and text sizes have as many).
+const SIZES: usize = ink::PEN_WIDTHS.len();
 const TEXT_LINE: f32 = 1.3;
 
 /// One step of undo history.
@@ -151,6 +153,8 @@ pub(super) struct MarkupState {
     pub pen_colour: usize,
     pub highlighter_colour: usize,
     pub size: usize,
+    /// How see-through the pen, lines and shapes are (`ink::INK_OPACITIES`).
+    pub see_through: usize,
     /// Bold, italic and alignment for the next text box (and the picked
     /// one, with Select).
     pub text_style: kitab_core::TextStyle,
@@ -244,6 +248,14 @@ fn snap_45(from: PointPt, to: PointPt) -> PointPt {
     PointPt {
         x: from.x + len * angle.cos(),
         y: from.y + len * angle.sin(),
+    }
+}
+
+/// A pen or highlighter stroke with Shift held: one straight line from
+/// where it started to `to`, level, upright or at 45°.
+fn straighten(stroke: &mut Vec<PointPt>, to: PointPt) {
+    if let Some(&first) = stroke.first() {
+        *stroke = vec![first, snap_45(first, to)];
     }
 }
 
@@ -707,12 +719,14 @@ impl Reader {
         out
     }
 
-    /// Select is on with a mark picked: a colour or a thickness chosen in
-    /// the bar changes that mark (one undo step), as well as what comes next.
+    /// Select is on with a mark picked: a colour, a thickness or how
+    /// see-through it is, chosen in the bar, changes that mark (one undo
+    /// step), as well as what comes next.
     pub(super) fn restyle_selected(
         &mut self,
         colour: Option<(u8, u8, u8)>,
         size: Option<usize>,
+        see_through: Option<usize>,
         cx: &mut Context<Self>,
     ) {
         if self.markup.tool != Some(Tool::Select) {
@@ -735,7 +749,7 @@ impl Reader {
             new.color = rgb(c);
         }
         if let Some(i) = size {
-            let i = i % 3;
+            let i = i % SIZES;
             match &mut new.shape {
                 MarkShape::Text { size, .. } => *size = TEXT_SIZES[i],
                 // Text markup has no stroke to thicken.
@@ -744,11 +758,23 @@ impl Reader {
                 | MarkShape::Strike { .. }
                 | MarkShape::Note { .. }
                 | MarkShape::Cover { .. } => {}
-                // A see-through ink line is the highlighter's.
-                MarkShape::Ink { .. } if old.opacity < 1.0 => {
+                MarkShape::Ink { .. } if ink::is_highlighter_opacity(old.opacity) => {
                     new.width = ink::HIGHLIGHTER_WIDTHS[i];
                 }
                 _ => new.width = ink::PEN_WIDTHS[i],
+            }
+        }
+        if let Some(k) = see_through {
+            match &new.shape {
+                // The highlighter keeps its own; a cover stays solid.
+                MarkShape::Ink { .. } if ink::is_highlighter_opacity(old.opacity) => {}
+                MarkShape::Ink { .. }
+                | MarkShape::Line { .. }
+                | MarkShape::Rect { .. }
+                | MarkShape::Ellipse { .. } => {
+                    new.opacity = ink::INK_OPACITIES[k % ink::INK_OPACITIES.len()];
+                }
+                _ => {}
             }
         }
         if new == old || !new.is_valid() {
@@ -950,11 +976,17 @@ impl Reader {
         let colour = m.colour(highlighter);
         let (width, opacity) = if highlighter {
             (
-                ink::HIGHLIGHTER_WIDTHS[m.size % 3],
+                ink::HIGHLIGHTER_WIDTHS[m.size % SIZES],
                 ink::HIGHLIGHTER_OPACITY,
             )
+        } else if tool == Tool::Cover {
+            // A cover hides what's under it.
+            (ink::PEN_WIDTHS[m.size % SIZES], 1.0)
         } else {
-            (ink::PEN_WIDTHS[m.size % 3], 1.0)
+            (
+                ink::PEN_WIDTHS[m.size % SIZES],
+                ink::INK_OPACITIES[m.see_through % ink::INK_OPACITIES.len()],
+            )
         };
         let shape = match tool {
             Tool::Pen | Tool::Highlighter => MarkShape::Ink {
@@ -1027,6 +1059,13 @@ impl Reader {
             return;
         };
         match &mut mark.shape {
+            // Shift: a straight stroke from where it started (level, upright
+            // or at 45°), as the Line tool draws.
+            MarkShape::Ink { strokes } if shift => {
+                if let Some(stroke) = strokes.last_mut() {
+                    straighten(stroke, at);
+                }
+            }
             MarkShape::Ink { strokes } => {
                 if let Some(stroke) = strokes.last_mut() {
                     let far = stroke
@@ -1138,7 +1177,7 @@ impl Reader {
             replaces,
             file: None,
             colour: m.colour(false),
-            size: TEXT_SIZES[m.size % 3],
+            size: TEXT_SIZES[m.size % SIZES],
             style,
             _sub: sub,
         });
@@ -1758,6 +1797,51 @@ impl Reader {
         cx.notify();
     }
 
+    /// How see-through the pen, lines and shapes are: a swatch at that
+    /// strength (square, so it isn't taken for a size), a click for the next
+    /// (solid, 60 %, 25 %). The highlighter keeps its own.
+    fn see_through_button(&self, st: &Style, cx: &mut Context<Self>) -> AnyElement {
+        let n = ink::INK_OPACITIES.len();
+        let k = self.markup.see_through % n;
+        let pct = (ink::INK_OPACITIES[k] * 100.0).round() as u32;
+        let pct = pct.to_string();
+        let tip = if k == 0 {
+            crate::i18n::tr("Solid ink. Click for see-through").to_string()
+        } else {
+            crate::i18n::trf(
+                "See-through ink: {percent} %. Click for the next",
+                &[("percent", &pct)],
+            )
+        };
+        div()
+            .id("markup-see-through")
+            .w(px(26.0))
+            .h(px(28.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.0))
+            .when(k != 0, |d| d.bg(st.selected_bg()))
+            .hover(|d| d.bg(st.hover_bg()))
+            .tip(tip)
+            .child(
+                div()
+                    .size(px(14.0))
+                    .rounded(px(3.0))
+                    .border_1()
+                    .border_color(st.c(|c| c.text))
+                    .bg(st.c(|c| c.text).opacity(ink::INK_OPACITIES[k])),
+            )
+            .on_click(cx.listener(move |r, _, _, cx| {
+                let next = (r.markup.see_through + 1) % n;
+                r.markup.see_through = next;
+                r.restyle_selected(None, None, Some(next), cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     /// The markup bar: tools, colours, sizes, undo, redo, save.
     pub(super) fn markup_bar(
         &self,
@@ -1823,11 +1907,14 @@ impl Reader {
                     .child(sep())
                     .children(self.colour_swatches(st, cx))
                     .child(sep())
-                    .children((0..3).map(|i| {
+                    .children((0..SIZES).map(|i| {
                         let dot = 4.0 + 3.0 * i as f32;
+                        // Narrower than an icon button: five of them, and
+                        // the bar still fits beside the page.
                         div()
                             .id(("markup-size", i))
-                            .size(px(28.0))
+                            .w(px(24.0))
+                            .h(px(28.0))
                             .flex_none()
                             .flex()
                             .items_center()
@@ -1840,16 +1927,20 @@ impl Reader {
                                     crate::i18n::tr("Thin"),
                                     crate::i18n::tr("Medium"),
                                     crate::i18n::tr("Thick"),
+                                    crate::i18n::tr("Thicker"),
+                                    crate::i18n::tr("Thickest"),
                                 ][i],
                             )
                             .child(div().size(px(dot)).rounded_full().bg(st.c(|c| c.text)))
                             .on_click(cx.listener(move |r, _, _, cx| {
                                 r.markup.size = i;
-                                r.restyle_selected(None, Some(i), cx);
+                                r.restyle_selected(None, Some(i), None, cx);
                                 cx.notify();
                             }))
                             .into_any_element()
                     }))
+                    .child(sep())
+                    .child(self.see_through_button(st, cx))
                     .child(sep())
                     .child(
                         dock::dock_button("markup-undo", "undo", false, st)
@@ -1992,7 +2083,7 @@ impl Reader {
                         }
                         m.picker = false;
                         let c = r.markup.colour(r.markup.tool == Some(Tool::Highlighter));
-                        r.restyle_selected(Some(c), None, cx);
+                        r.restyle_selected(Some(c), None, None, cx);
                         cx.notify();
                     }))
                     .into_any_element()
@@ -2013,7 +2104,7 @@ impl Reader {
 
     /// Use `c` as the custom colour of the pen (or the highlighter).
     fn use_custom(&mut self, c: (u8, u8, u8), cx: &mut Context<Self>) {
-        self.restyle_selected(Some(c), None, cx);
+        self.restyle_selected(Some(c), None, None, cx);
         let m = &mut self.markup;
         if m.tool == Some(Tool::Highlighter) {
             m.custom_highlighter = Some(c);
@@ -2530,6 +2621,35 @@ mod tests {
 
     fn pt(x: f32, y: f32) -> PointPt {
         PointPt { x, y }
+    }
+
+    #[test]
+    fn shift_makes_a_pen_stroke_one_straight_line() {
+        // A wobbly stroke becomes start to end, snapped level.
+        let mut s = vec![pt(10.0, 10.0), pt(14.0, 12.0), pt(19.0, 9.0)];
+        straighten(&mut s, pt(60.0, 13.0));
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0], pt(10.0, 10.0));
+        assert!((s[1].y - 10.0).abs() < 1e-3, "{:?}", s[1]);
+        // Smoothing (when the stroke ends) leaves it straight.
+        assert_eq!(smooth_stroke(&s, 1.0), s);
+        // Steep goes upright, a diagonal stays at 45°.
+        let mut s = vec![pt(0.0, 0.0)];
+        straighten(&mut s, pt(2.0, 50.0));
+        assert!(s[1].x.abs() < 1e-3, "{:?}", s[1]);
+        straighten(&mut s, pt(30.0, 31.0));
+        assert!((s[1].x - s[1].y).abs() < 1e-3, "{:?}", s[1]);
+        // Nothing to straighten.
+        let mut empty = Vec::new();
+        straighten(&mut empty, pt(5.0, 5.0));
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn sizes_match_across_pen_highlighter_and_text() {
+        assert_eq!(ink::HIGHLIGHTER_WIDTHS.len(), SIZES);
+        assert_eq!(TEXT_SIZES.len(), SIZES);
+        assert_eq!(SIZES, 5, "three sizes, then two broad ones for comics");
     }
 
     #[test]
