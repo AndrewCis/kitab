@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Markdown and AsciiDoc scroll as smoothly as a PDF**: while a page of text scrolled, some lines moved a frame before the others and the text shook by a pixel, most of all on a screen at 125 % or 150 %. All the lines now move together. Home scrolls the same way.
+
 ## [1.50.3] - 2026-12-22
 
 A list of every find result, search all your books from the find bar, a switch for File Explorer's previews, broader pens with see-through ink, and a Mac window that drags without scrolling the page.

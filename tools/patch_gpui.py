@@ -71,6 +71,11 @@ an environment switch to turn it off so it can still be benchmarked:
           entrance with a delay, then without) resumed at a step it no longer
           had, and the index panicked, which took Kitab down (GitHub #77). It
           goes on at its last step instead.
+  Rigid   Text shook while a list scrolled: each line of text is drawn at a
+          whole pixel, rounded on its own, so when the list had moved by part
+          of a pixel some lines stepped a frame before their neighbours. A
+          list now draws its items at whole screen pixels: a Markdown page
+          moves as one piece, as a PDF page (one picture) always did.
 
 Run `python tools/patch_gpui.py` once after cloning (and after a gpui version bump).
 
@@ -680,6 +685,7 @@ struct WindowInvalidatorInner {"""),
     x11_maximize_patch()
     animation_step_patch()
     list_heights_patch()
+    whole_pixel_scroll_patch()
     display_gone_patch()
     mac_pinch_patch()
     print(f"patched gpui copy: {DEST}")
@@ -716,6 +722,58 @@ def list_heights_patch() -> None:
             .collect()
     }
 """),
+    ])
+
+
+def whole_pixel_scroll_patch() -> None:
+    """Lists scroll by whole screen pixels, so text moves as one piece.
+
+    `paint_glyph` floors each glyph to a whole pixel. Lines sit at different
+    fractions of one (at 150 %, every other line of an odd line height is
+    half a pixel off), so a list scrolled by part of a pixel moved some lines
+    a frame before others: they wobbled a pixel against each other all
+    through a glide. Layout already rounds item heights to whole screen
+    pixels, so rounding where the first item goes keeps every line's fraction
+    the same from frame to frame. Only the drawing is rounded: the scroll
+    offset keeps its fraction, so slow scrolling still adds up.
+
+    Positions divided by the scale and multiplied back come out a hair either
+    side of the whole number, which floored to two different pixels. The
+    floors get a 64th of a pixel of room (`kitab_floor`)."""
+    edit("src/elements/list.rs", [
+        ("""                item_origin.y -= layout_response.scroll_top.offset_in_item;
+""",
+         """                item_origin.y -= layout_response.scroll_top.offset_in_item;
+                // Kitab patch: at a whole screen pixel, so every line of text
+                // moves in the same frame.
+                let scale = window.scale_factor();
+                item_origin.y = px((item_origin.y.0 * scale).round() / scale);
+"""),
+    ])
+    edit("src/geometry.rs", [
+        ("""    /// Rounds the `ScaledPixels` value to the nearest whole number.
+""",
+         """    /// Kitab patch: floor, with room for rounding error: a position a hair
+    /// under a whole pixel is that pixel, not the one before.
+    pub(crate) fn kitab_floor(&self) -> Self {
+        Self((self.0 + 1.0 / 64.0).floor())
+    }
+
+    /// Rounds the `ScaledPixels` value to the nearest whole number.
+"""),
+    ])
+    glyph = ("origin: glyph_origin.map(|px| px.floor()) + raster_bounds.origin.map(Into::into),",
+             "origin: point(glyph_origin.x.floor(), glyph_origin.y.kitab_floor())\n"
+             "                    + raster_bounds.origin.map(Into::into),")
+    edit("src/window.rs", [
+        ("""            y: (glyph_origin.y.0.fract() * SUBPIXEL_VARIANTS_Y as f32).floor() as u8,""",
+         """            // Kitab patch: with the room `kitab_floor` gives.
+            y: ((glyph_origin.y.0 + 1.0 / 64.0).rem_euclid(1.0) * SUBPIXEL_VARIANTS_Y as f32)
+                .floor() as u8,"""),
+        glyph,  # text
+        glyph,  # emoji
+        ("origin: bounds.origin.map(|c| c.floor()),",
+         "origin: point(bounds.origin.x.floor(), bounds.origin.y.kitab_floor()),"),
     ])
 
 
