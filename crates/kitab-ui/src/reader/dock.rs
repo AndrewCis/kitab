@@ -226,7 +226,8 @@ impl Reader {
         }
         let marks = self.unsaved_marks();
         let extras = marks > 0 || self.is_markdown();
-        // A hidden page navigator still shows while a page number is typed (Ctrl+G).
+        // A hidden page navigator (in Settings, or by minimal mode) still
+        // shows while a page number is typed (Ctrl+G).
         let nav = at == DockAt::Bottom
             && !code
             && (self.page_edit.is_some()
@@ -574,27 +575,33 @@ impl Reader {
         st: &Style,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(icon_name) = b.icon else {
-            return div()
-                .when(!upright, |d| d.min_w(px(46.0)))
-                .when(upright, |d| d.py(px(2.0)).text_size(px(10.5)))
-                .flex()
-                .justify_center()
-                .text_color(st.c(|c| c.text))
-                .child(b.text)
-                .into_any_element();
-        };
-        if !b.enabled {
-            return dock_button_off(b.id, icon_name, st).into_any_element();
-        }
         let sidebar = b.id.as_ref() == super::tools::SIDEBAR_BUTTON;
-        let el = dock_button(b.id, icon_name, b.on, st)
-            .tip(b.tip)
-            .when(sidebar, |el| {
-                el.on_hover(
-                    cx.listener(|_, on: &bool, _, cx| cx.emit(ReaderEvent::SidebarHover(*on))),
-                )
-            });
+        let el = match b.icon {
+            Some(name) if !b.enabled => {
+                return dock_button_off(b.id, name, st).into_any_element();
+            }
+            Some(name) => dock_button(b.id, name, b.on, st),
+            // Zoom's percentage: a small text button (Actual size), as in
+            // the title bar.
+            None => {
+                let el = crate::kbd::stop(div().id(b.id), st)
+                    .when(!upright, |d| d.min_w(px(46.0)).h(px(28.0)))
+                    .when(upright, |d| d.w_full().py(px(2.0)).text_size(px(10.5)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(7.0))
+                    .text_color(st.c(|c| c.text))
+                    .child(b.text);
+                if !b.enabled {
+                    return el.opacity(0.4).into_any_element();
+                }
+                el.hover(|d| d.bg(st.c(|c| c.raised)))
+            }
+        };
+        let el = el.tip(b.tip).when(sidebar, |el| {
+            el.on_hover(cx.listener(|_, on: &bool, _, cx| cx.emit(ReaderEvent::SidebarHover(*on))))
+        });
         match b.click {
             Click::SpeechMenu => el
                 .on_click(cx.listener(|_, e: &gpui::ClickEvent, _, cx| {
