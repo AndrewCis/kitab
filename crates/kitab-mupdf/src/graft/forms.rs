@@ -4,9 +4,11 @@
 //! the calculation order.
 //!
 //! Left out, as every field was before: signed signature fields (a signature
-//! can't stay valid in a new file, and its picture would claim it was), and a
-//! field whose name the file being written already has (fields of one name
-//! share one value, so one file's answer would replace the other's).
+//! can't stay valid in a new file, and its picture would claim it was).
+//!
+//! Fields of one name share one value, so a top-level field whose name the
+//! file being written already has is renamed (`name`, then `name_2`): both
+//! files' answers stay.
 
 use super::{array_in, dict_in, entries, get, items, name_is, num};
 use mupdf::Error;
@@ -160,6 +162,23 @@ fn clash(a: &str, b: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
+/// Give the top-level field `root` a name nothing in `taken` has or holds.
+/// False when it has no name to change.
+fn rename(src: &PdfDocument, root: &mut PdfObject, taken: &[String]) -> Result<bool, Error> {
+    let Some(old) = text(root, "T") else {
+        return Ok(false);
+    };
+    // Every name already taken rules out one number at most.
+    let free = (2..taken.len() + 3)
+        .map(|i| format!("{old}_{i}"))
+        .find(|new| !taken.iter().any(|b| clash(new, b)));
+    let Some(new) = free else {
+        return Ok(false);
+    };
+    root.dict_put("T", src.new_string(&new)?)?;
+    Ok(true)
+}
+
 /// Whether two default fonts are the same built-in font, so one name serves.
 fn same_font(a: &PdfObject, b: &PdfObject) -> bool {
     let plain = |f: &PdfObject| {
@@ -251,7 +270,9 @@ pub(super) fn plan_forms(
         let coming = walk.field(&mut root, "", false, false, 0)?;
         seen = walk.seen;
         dropped.extend(walk.left);
-        if walk.names.iter().any(|a| taken.iter().any(|b| clash(a, b))) {
+        if walk.names.iter().any(|a| taken.iter().any(|b| clash(a, b)))
+            && !rename(src, &mut root, &taken)?
+        {
             dropped.extend(walk.kept.iter().filter_map(num));
             continue;
         }

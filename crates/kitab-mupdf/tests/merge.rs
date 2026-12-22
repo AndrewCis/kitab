@@ -638,21 +638,24 @@ fn merge_keeps_filled_in_forms() {
 fn fields_of_one_name_never_share_a_value() {
     let a = form("same-a.pdf", "", "Ann", "Helvetica");
     let b = form("same-b.pdf", "", "Bob", "Helvetica");
-    let doc = merged(&[&a, &b], "same.pdf");
-    assert_eq!(
-        values(&doc),
-        ["name=Ann", "tick=Yes", "radio=B", "pick=blue"]
-    );
-    assert_eq!(subtypes(&doc, 0), ["Widget"; 4]);
-    // As before this kept any form at all: the second file's fields stay out.
-    assert!(annots(&doc, 2).is_empty() && annots(&doc, 3).is_empty());
+    let doc = merged(&[&a, &b, &a], "same.pdf");
+    let mut expected = Vec::new();
+    for (suffix, answer) in [("", "Ann"), ("_2", "Bob"), ("_3", "Ann")] {
+        expected.push(format!("name{suffix}={answer}"));
+        expected.push(format!("tick{suffix}=Yes"));
+        expected.push(format!("radio{suffix}=B"));
+        expected.push(format!("pick{suffix}=blue"));
+    }
+    assert_eq!(values(&doc), expected);
+    assert_eq!(subtypes(&doc, 2), ["Widget"; 4]);
+    assert_same_look(&doc, 3, &b, 1);
 
     // The same when the pages go into a file that has the form already.
     let out = temp("same-inserted.pdf");
     kitab_mupdf::cli_ops::insert_pages(&a, None, &b, None, None, 2, &out).expect("inserts");
     assert_eq!(
-        values(&open(&out)),
-        ["name=Ann", "tick=Yes", "radio=B", "pick=blue", "sig="]
+        values(&open(&out))[5..],
+        ["name_2=Bob", "tick_2=Yes", "radio_2=B", "pick_2=blue"]
     );
 }
 
