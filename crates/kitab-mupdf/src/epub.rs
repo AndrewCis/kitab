@@ -49,6 +49,17 @@ pub fn parse_viewport(s: &str) -> Option<(f32, f32)> {
 
 /// The `content` of `<meta name="viewport" …>` in an XHTML page.
 fn viewport_meta(xhtml: &str) -> Option<(f32, f32)> {
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    if let Ok(page) = roxmltree::Document::parse_with_options(xhtml, options) {
+        let meta = page
+            .descendants()
+            .find(|n| n.tag_name().name() == "meta" && n.attribute("name") == Some("viewport"))?;
+        return parse_viewport(meta.attribute("content")?);
+    }
+    // Not well-formed XHTML: look for the usual spelling in the text.
     let at = xhtml.find("name=\"viewport\"")?;
     let tag_start = xhtml[..at].rfind('<')?;
     let tag_end = at + xhtml[at..].find('>')?;
@@ -129,6 +140,18 @@ mod tests {
             viewport_meta(
                 r#"<head><meta name="viewport" content="width=600, height=800"/></head>"#
             ),
+            Some((600.0, 800.0))
+        );
+        assert_eq!(
+            viewport_meta(
+                "<!DOCTYPE html><html><head><meta content='width=900, height=500' \
+                 name='viewport'/></head></html>"
+            ),
+            Some((900.0, 500.0))
+        );
+        // Broken XHTML still gives its viewport.
+        assert_eq!(
+            viewport_meta(r#"<br><meta name="viewport" content="width=600, height=800">"#),
             Some((600.0, 800.0))
         );
     }
