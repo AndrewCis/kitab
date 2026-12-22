@@ -681,6 +681,7 @@ struct WindowInvalidatorInner {"""),
     animation_step_patch()
     list_heights_patch()
     display_gone_patch()
+    mac_pinch_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
     mupdf_sys_arm64()
@@ -739,6 +740,57 @@ def display_gone_patch() -> None:
             }
         };
         let new_monitor = unsafe { MonitorFromWindow(handle, MONITOR_DEFAULTTONULL) };"""),
+    ])
+
+
+def mac_pinch_patch() -> None:
+    """macOS: a trackpad pinch zooms, as it does on Windows.
+
+    GPUI's view never asked AppKit for magnify events, so a pinch did
+    nothing. It now takes them and hands each one on as Windows' pinch is
+    (`kitab_send_scroll`): a scroll with Ctrl held, 200 x ln(scale) pixels
+    down the page, which the reader turns into zoom about the pointer."""
+    edit("src/platform/mac/window.rs", [
+        ("""                decl.add_method(
+                    sel!(swipeWithEvent:),
+                    handle_view_event as extern "C" fn(&Object, Sel, id),
+                );""",
+         """                decl.add_method(
+                    sel!(swipeWithEvent:),
+                    handle_view_event as extern "C" fn(&Object, Sel, id),
+                );
+                // Kitab patch: a trackpad pinch (see events.rs).
+                decl.add_method(
+                    sel!(magnifyWithEvent:),
+                    handle_view_event as extern "C" fn(&Object, Sel, id),
+                );"""),
+    ])
+    edit("src/platform/mac/events.rs", [
+        ("""                NSEventType::NSScrollWheel => window_height.map(|window_height| {""",
+         """                // Kitab patch: a trackpad pinch, as Windows hands one on: a
+                // scroll with Ctrl held, 200 x ln(scale) pixels.
+                NSEventType::NSEventTypeMagnify => window_height.map(|window_height| {
+                    let phase = match native_event.phase() {
+                        NSEventPhase::NSEventPhaseMayBegin | NSEventPhase::NSEventPhaseBegan => {
+                            TouchPhase::Started
+                        }
+                        NSEventPhase::NSEventPhaseEnded => TouchPhase::Ended,
+                        _ => TouchPhase::Moved,
+                    };
+                    let scale = (1.0 + native_event.magnification() as f32).max(0.05);
+                    let mut modifiers = read_modifiers(native_event);
+                    modifiers.control = true;
+                    Self::ScrollWheel(ScrollWheelEvent {
+                        position: point(
+                            px(native_event.locationInWindow().x as f32),
+                            window_height - px(native_event.locationInWindow().y as f32),
+                        ),
+                        delta: ScrollDelta::Pixels(point(px(0.0), px(scale.ln() * 200.0))),
+                        touch_phase: phase,
+                        modifiers,
+                    })
+                }),
+                NSEventType::NSScrollWheel => window_height.map(|window_height| {"""),
     ])
 
 
