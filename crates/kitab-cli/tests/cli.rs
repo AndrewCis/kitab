@@ -814,6 +814,11 @@ fn text_and_markdown() {
         let text = std::fs::read_to_string(&md).expect("md");
         assert!(text.contains("doc_images/"), "relative links: {text}");
     }
+    // An empty picture folder that was there before is left there.
+    let kept = dir.join("kept");
+    std::fs::create_dir_all(&kept).expect("dir");
+    ok_json(&["markdown", &src, "--pages", "3", "--images", &s(&kept)]);
+    assert!(kept.is_dir());
     let v = ok_json(&["markdown", &src, "--pages", "3", "--no-images"]);
     assert!(
         v["markdown"]

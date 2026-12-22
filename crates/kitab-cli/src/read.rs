@@ -299,6 +299,8 @@ pub fn markdown(cx: &mut Cx) -> Result<()> {
         }
         (None, None) => None,
     };
+    // A folder that was there already stays, pictures or not.
+    let made_dir = images_dir.as_ref().is_some_and(|d| !d.exists());
     let images = match &images_dir {
         Some(dir) => {
             cx.check_out_dir(dir)?;
@@ -320,13 +322,14 @@ pub fn markdown(cx: &mut Cx) -> Result<()> {
         Ok(done) => done,
         Err(e) => {
             // Don't leave the empty picture folder made for it.
-            if let Some(dir) = &images_dir {
+            if let Some(dir) = images_dir.as_ref().filter(|_| made_dir) {
                 let _ = std::fs::remove_dir(dir);
             }
             return Err(CliError::engine(e));
         }
     };
     if let Some(dir) = &images_dir
+        && made_dir
         && done.images == 0
     {
         let _ = std::fs::remove_dir(dir);
