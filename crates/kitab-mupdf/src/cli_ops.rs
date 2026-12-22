@@ -8,6 +8,7 @@
 use crate::tools::{open_pdf, same_file, save_pdf};
 use kitab_core::Bitmap;
 use mupdf::pdf::{InsertPdfOptions, InsertPosition, PageSelection};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Write `src` with pages of `from` put in before page `before` (0-based;
@@ -94,7 +95,7 @@ pub(crate) fn arrange_in(doc: &mut mupdf::pdf::PdfDocument, order: &[u32]) -> Re
         return Err("no pages chosen".into());
     }
     let total = doc.page_count().map_err(|e| e.to_string())?.max(0) as u32;
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     if order.iter().any(|p| *p >= total || !seen.insert(*p)) {
         return Err("a page the document doesn't have, or one chosen twice".into());
     }
@@ -108,10 +109,7 @@ pub(crate) fn arrange_in(doc: &mut mupdf::pdf::PdfDocument, order: &[u32]) -> Re
         }
     }
     if kept.len() < total as usize {
-        doc.select_pages(PageSelection::Pages(
-            kept.iter().map(|p| *p as usize).collect(),
-        ))
-        .map_err(|e| format!("could not select those pages: {e}"))?;
+        keep_pages(doc, &kept)?;
     }
     // `kept` is now the document's order; move each page to its place.
     for (i, want) in order.iter().enumerate() {
@@ -123,6 +121,89 @@ pub(crate) fn arrange_in(doc: &mut mupdf::pdf::PdfDocument, order: &[u32]) -> Re
                 .map_err(|e| format!("could not move a page: {e}"))?;
             let p = kept.remove(j);
             kept.insert(i, p);
+        }
+    }
+    Ok(())
+}
+
+/// Drop every page but `kept` (0-based, ascending), and with them the form
+/// fields shown only on the dropped ones: their names and values would stay
+/// in the file otherwise. Fields shown nowhere at all are left alone.
+pub(crate) fn keep_pages(doc: &mut mupdf::pdf::PdfDocument, kept: &[u32]) -> Result<(), String> {
+    let err = |e: mupdf::Error| e.to_string();
+    let total = doc.page_count().map_err(err)?.max(0) as u32;
+    let kept_set: HashSet<u32> = kept.iter().copied().collect();
+    let (mut gone, mut stay) = (HashSet::new(), HashSet::new());
+    for p in 0..total {
+        let into = if kept_set.contains(&p) {
+            &mut stay
+        } else {
+            &mut gone
+        };
+        let page = doc.find_page(i32::try_from(p).map_err(|e| e.to_string())?);
+        let Some(annots) = page.map_err(err)?.get_dict("Annots").map_err(err)? else {
+            continue;
+        };
+        for i in 0..annots.len().map_err(err)? {
+            if let Some(a) = annots.get_array(i as i32).map_err(err)?
+                && a.is_indirect().map_err(err)?
+            {
+                into.insert(a.as_indirect().map_err(err)?);
+            }
+        }
+    }
+    gone.retain(|a| !stay.contains(a));
+    doc.select_pages(PageSelection::Pages(
+        kept.iter().map(|p| *p as usize).collect(),
+    ))
+    .map_err(|e| format!("could not select those pages: {e}"))?;
+    let root = doc.trailer().map_err(err)?.get_dict("Root").map_err(err)?;
+    let Some(form) = root.and_then(|r| r.get_dict("AcroForm").ok().flatten()) else {
+        return Ok(());
+    };
+    if let Some(mut fields) = form.get_dict("Fields").map_err(err)? {
+        prune_fields(&mut fields, &mut gone, &mut HashSet::new(), 0)?;
+    }
+    // The calculation order names fields too.
+    if let Some(mut order) = form.get_dict("CO").map_err(err)? {
+        prune_fields(&mut order, &mut gone, &mut HashSet::new(), 0)?;
+    }
+    Ok(())
+}
+
+/// Take out of `list` (fields, or a field's kids) the boxes in `gone`, and
+/// the fields whose kids all went, which join `gone`.
+fn prune_fields(
+    list: &mut mupdf::pdf::PdfObject,
+    gone: &mut HashSet<i32>,
+    seen: &mut HashSet<i32>,
+    depth: u32,
+) -> Result<(), String> {
+    let err = |e: mupdf::Error| e.to_string();
+    for i in (0..list.len().map_err(err)?).rev() {
+        let i = i as i32;
+        let Some(field) = list.get_array(i).map_err(err)? else {
+            continue;
+        };
+        let number = if field.is_indirect().map_err(err)? {
+            Some(field.as_indirect().map_err(err)?)
+        } else {
+            None
+        };
+        let mut out = number.is_some_and(|n| gone.contains(&n));
+        // A hostile file could link fields in a circle.
+        if !out
+            && depth < 32
+            && number.is_none_or(|n| seen.insert(n))
+            && let Some(mut kids) = field.get_dict("Kids").map_err(err)?
+            && kids.len().map_err(err)? > 0
+        {
+            prune_fields(&mut kids, gone, seen, depth + 1)?;
+            out = kids.len().map_err(err)? == 0;
+        }
+        if out {
+            gone.extend(number);
+            list.array_delete(i).map_err(err)?;
         }
     }
     Ok(())
@@ -243,6 +324,64 @@ mod tests {
                 text[at..at + 15].to_string()
             })
             .collect()
+    }
+
+    /// The saved file's form fields, by name with how many boxes each has
+    /// left, and whether `text` is anywhere in its objects.
+    fn form_of(path: &Path, text: &str) -> (Vec<(String, usize)>, bool) {
+        let doc = mupdf::pdf::PdfDocument::open(path.to_str().expect("utf-8")).expect("opens");
+        let fields = doc
+            .trailer()
+            .expect("trailer")
+            .get_dict("Root")
+            .expect("root")
+            .expect("root")
+            .get_dict("AcroForm")
+            .expect("form")
+            .expect("form")
+            .get_dict("Fields")
+            .expect("fields")
+            .expect("fields");
+        let names = (0..fields.len().expect("len"))
+            .map(|i| {
+                let f = fields.get_array(i as i32).expect("field").expect("field");
+                let kids = f.get_dict("Kids").expect("kids");
+                (
+                    f.get_dict("T")
+                        .expect("T")
+                        .map(|t| t.as_string().expect("name"))
+                        .unwrap_or_default(),
+                    kids.map_or(0, |k| k.len().expect("len")),
+                )
+            })
+            .collect();
+        let found = (1..doc.xref_len().expect("xref")).any(|n| {
+            doc.xref_object(n as i32).ok().flatten().is_some_and(|o| {
+                format!("{:?}", o.resolve().ok().flatten().map(|o| o.to_string())).contains(text)
+            })
+        });
+        (names, found)
+    }
+
+    #[test]
+    fn a_removed_pages_fields_leave_the_file() {
+        let src = fixture("11-form-two-pages.pdf");
+        let out = temp("fields.pdf");
+        let all = |n: usize| {
+            [("address", n), ("notes", 0), ("locked", 0)].map(|(a, b)| (a.to_string(), b))
+        };
+        assert_eq!(form_of(&src, "Fixed"), (all(2).to_vec(), true));
+        // The second page holds only a box of "address".
+        arrange_pages(&src, None, &[0], &out).expect("keeps page 1");
+        assert_eq!(form_of(&out, "Fixed"), (all(1).to_vec(), true));
+        // The first holds the rest: they go, values and all, and "address"
+        // stays for its box on page 2.
+        crate::pages::delete_pages(&src, None, &[0], &out).expect("deletes page 1");
+        assert_eq!(
+            form_of(&out, "Fixed"),
+            (vec![("address".to_string(), 1)], false)
+        );
+        let _ = std::fs::remove_file(out);
     }
 
     /// Two sections, each passing its pages a size, a turn and resources.

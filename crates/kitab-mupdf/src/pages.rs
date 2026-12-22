@@ -6,7 +6,7 @@
 
 use crate::tools::{open_pdf, same_file, save_pdf};
 use mupdf::TextPageFlags;
-use mupdf::pdf::{PageSelection, PdfDocument, PdfObject, PdfWriteOptions};
+use mupdf::pdf::{PdfDocument, PdfObject, PdfWriteOptions};
 use mupdf::text_page::TextBlockType;
 use std::path::{Path, PathBuf};
 
@@ -44,16 +44,12 @@ pub fn delete_pages(
     let mut doc = open_pdf(src, password)?;
     let total = count(&doc)?;
     check(pages, total)?;
-    let keep: Vec<usize> = (0..total)
-        .filter(|p| !pages.contains(p))
-        .map(|p| p as usize)
-        .collect();
+    let keep: Vec<u32> = (0..total).filter(|p| !pages.contains(p)).collect();
     if keep.is_empty() {
         return Err("that would delete every page".into());
     }
     let left = keep.len() as u32;
-    doc.select_pages(PageSelection::Pages(keep))
-        .map_err(|e| e.to_string())?;
+    crate::cli_ops::keep_pages(&mut doc, &keep)?;
     save_pdf(&doc, out)?;
     Ok(left)
 }
