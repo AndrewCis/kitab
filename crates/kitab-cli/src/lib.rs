@@ -191,17 +191,28 @@ pub fn is_command(first: &OsStr) -> bool {
     named && !Path::new(s).is_file()
 }
 
-/// Run the command line `args` (without the program name). Returns the exit
-/// code.
-pub fn run(args: Vec<OsString>) -> i32 {
-    // `kitab --json info x.pdf`: global switches may come before the command.
-    let lead = args
-        .iter()
+/// How many global switches open the command line
+/// (`kitab --json info x.pdf`).
+fn leading_switches(args: &[OsString]) -> usize {
+    args.iter()
         .take_while(|a| {
             a.to_str()
                 .is_some_and(|s| matches!(s, "--json" | "-q" | "--quiet" | "--force"))
         })
-        .count();
+        .count()
+}
+
+/// Whether `args` (without the program name) are a command for [`run`]: the
+/// first that isn't a global switch passes [`is_command`].
+pub fn is_command_line(args: &[OsString]) -> bool {
+    args.get(leading_switches(args))
+        .is_some_and(|a| is_command(a))
+}
+
+/// Run the command line `args` (without the program name). Returns the exit
+/// code.
+pub fn run(args: Vec<OsString>) -> i32 {
+    let lead = leading_switches(&args);
     let Some(first) = args.get(lead) else {
         if lead == 0 {
             return launch::open_app(&args);
@@ -380,6 +391,20 @@ mod tests {
                 assert!(line.chars().count() <= 100, "too long: {line}");
             }
         }
+    }
+
+    #[test]
+    fn global_switches_may_come_before_the_command() {
+        let is =
+            |args: &[&str]| is_command_line(&args.iter().map(OsString::from).collect::<Vec<_>>());
+        assert!(is(&["info", "a.pdf"]));
+        assert!(is(&["--json", "-q", "info", "a.pdf"]));
+        // Opening files, the app's own flags, and switches alone.
+        assert!(!is(&["a.pdf"]));
+        assert!(!is(&["--json", "a.pdf"]));
+        assert!(!is(&["--print", "info"]));
+        assert!(!is(&["--json"]));
+        assert!(!is(&[]));
     }
 
     #[test]

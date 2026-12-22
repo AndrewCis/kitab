@@ -20,14 +20,14 @@ fn main() {
     // run it and stop, before anything else. macOS and Linux only: there the
     // app's binary is the `kitab` on PATH. On Windows the windowed kitab.exe
     // can't print to a terminal, so the console bin\kitab.exe runs commands.
-    // `is_command` only compares a string, so opening a file stays as fast
-    // (AGENTS.md rule 1).
+    // `is_command_line` only compares strings, so opening a file stays as
+    // fast (AGENTS.md rule 1).
     #[cfg(not(windows))]
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| kitab_cli::is_command(&a))
     {
-        std::process::exit(kitab_cli::run(std::env::args_os().skip(1).collect()));
+        let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if kitab_cli::is_command_line(&args) {
+            std::process::exit(kitab_cli::run(args));
+        }
     }
     // Uninstalling: take Kitab's file types, thumbnails and right-click
     // tools off this account (the Windows uninstaller and Scoop run this),
