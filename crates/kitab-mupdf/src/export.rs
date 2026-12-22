@@ -686,9 +686,18 @@ fn continues(prev: &Chunk, next: &Chunk) -> bool {
             .ends_with(['.', '!', '?', ':', ';', '"', '\u{201d}', ')'])
 }
 
-/// `![](prefix + name)`, in angle brackets when the link has spaces.
+/// `![](prefix + name)`, in angle brackets when the link has spaces. The
+/// characters that would end or cut the address are percent-encoded.
 fn picture_link(prefix: &str, name: &str) -> String {
-    let link = format!("{prefix}{name}");
+    let mut link = String::new();
+    for c in prefix.chars().chain(name.chars()) {
+        match c {
+            '%' | '#' | '?' | '(' | ')' | '<' | '>' => {
+                link.push_str(&format!("%{:02X}", u32::from(c)));
+            }
+            _ => link.push(c),
+        }
+    }
     if link.contains(' ') {
         format!("![](<{link}>)")
     } else {
@@ -1705,6 +1714,15 @@ mod tests {
 
     /// A one-page PDF drawing `content`, with Helvetica as /F1 and
     /// Helvetica-Bold as /F2, saved in the temp folder.
+    #[test]
+    fn picture_links_encode_what_would_cut_them() {
+        assert_eq!(picture_link("pics/", "p1.png"), "![](pics/p1.png)");
+        assert_eq!(
+            picture_link("C# (50%)?_images/", "p1.png"),
+            "![](<C%23 %2850%25%29%3F_images/p1.png>)"
+        );
+    }
+
     fn text_pdf(name: &str, content: &str) -> PathBuf {
         use mupdf::pdf::PdfDocument;
         let mut doc = PdfDocument::new();
