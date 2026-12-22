@@ -196,6 +196,20 @@ pub fn keys_of(effective: &[Bound], action: &str) -> Vec<Bound> {
         .collect()
 }
 
+/// The keys to show beside an action: keymap.json's last for it when it
+/// gave one, else the first default still its own. `None` when another
+/// action has taken them all (GitHub #219).
+pub fn badge(effective: &[Bound], user: &[UserBinding], action: &str) -> Option<String> {
+    let mine = keys_of(effective, action);
+    let theirs = user
+        .iter()
+        .rev()
+        .filter(|u| u.action.as_deref().is_some_and(|a| full_name(a) == action))
+        .map(|u| norm(&u.keys))
+        .find(|k| mine.iter().any(|b| b.keys == *k));
+    theirs.or_else(|| mine.first().map(|b| b.keys.clone()))
+}
+
 /// Whether keymap.json changed an action's keys.
 pub fn is_changed(defaults: &[Bound], effective: &[Bound], action: &str) -> bool {
     let mut now: Vec<_> = keys_of(effective, action)
@@ -336,6 +350,32 @@ mod tests {
             b("n", READER, "NextPage"),
             b("right", READER, "PageRight"),
         ]
+    }
+
+    /// GitHub #219: N given to Previous page is no longer shown for Next.
+    #[test]
+    fn a_key_taken_by_another_command_isnt_shown() {
+        let d = vec![
+            Bound {
+                keys: "n".into(),
+                context: Some("Reader".into()),
+                action: "kitab::NextPage".into(),
+            },
+            Bound {
+                keys: "p".into(),
+                context: Some("Reader".into()),
+                action: "kitab::PrevPage".into(),
+            },
+        ];
+        let user = vec![UserBinding {
+            keys: "n".into(),
+            action: Some("PrevPage".into()),
+            context: Some("Reader".into()),
+        }];
+        let now = effective(&d, &user);
+        assert_eq!(badge(&now, &user, "kitab::NextPage"), None);
+        assert_eq!(badge(&now, &user, "kitab::PrevPage").as_deref(), Some("n"));
+        assert_eq!(badge(&d, &[], "kitab::NextPage").as_deref(), Some("n"));
     }
 
     #[test]

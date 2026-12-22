@@ -33,12 +33,6 @@ pub struct UserBinding {
     pub context: Option<String>,
 }
 
-/// The actions keymap.json bound, so the palette shows their keys rather
-/// than the defaults'.
-#[derive(Default)]
-pub struct UserBound(pub HashSet<String>);
-impl gpui::Global for UserBound {}
-
 /// Remove `//` comments outside strings.
 fn strip_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -125,7 +119,6 @@ pub fn full_name(name: &str) -> String {
 /// couldn't be bound, for a toast; the rest still applies.
 pub fn apply(cx: &mut App, user: &[UserBinding]) -> Vec<String> {
     let mut errors = Vec::new();
-    let mut bound = HashSet::new();
     let mut bindings = Vec::new();
     for b in user {
         let predicate = match b.context.as_deref() {
@@ -141,10 +134,7 @@ pub fn apply(cx: &mut App, user: &[UserBinding]) -> Vec<String> {
         let action: Box<dyn Action> = match &b.action {
             None => Box::new(NoAction),
             Some(name) => match cx.build_action(&full_name(name), None) {
-                Ok(a) => {
-                    bound.insert(a.name().to_string());
-                    a
-                }
+                Ok(a) => a,
                 Err(_) => {
                     errors.push(format!("no action called \"{name}\""));
                     continue;
@@ -197,7 +187,6 @@ pub fn apply(cx: &mut App, user: &[UserBinding]) -> Vec<String> {
     cx.clear_key_bindings();
     crate::actions::bind_default_keys(cx);
     cx.bind_keys(bindings);
-    cx.set_global(UserBound(bound));
     errors
 }
 

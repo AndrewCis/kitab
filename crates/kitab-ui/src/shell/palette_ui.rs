@@ -8,6 +8,7 @@
 use super::Workspace;
 use crate::actions::{CloseOverlay, OVERLAY};
 use crate::i18n::tr;
+use crate::keys_edit;
 use crate::palette::{COMMANDS, matches, score};
 use crate::shortcuts;
 use crate::style::Style;
@@ -258,8 +259,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let p = self.palette.as_ref()?;
-        let bindings = cx.key_bindings();
-        let bindings = bindings.borrow();
+        let user = self.keymap_user.as_deref().unwrap_or_default();
+        let bound = keys_edit::effective(&keys_edit::DEFAULTS, user);
         let mut list = div()
             .id("palette-list")
             .flex()
@@ -336,18 +337,9 @@ impl Workspace {
             };
             let _ = (group, label);
             let c = &COMMANDS[ix];
-            let action = (c.action)();
-            // keymap.json's binding when it set one (it comes last); else the
-            // first default, the main one (Ctrl+W before Ctrl+F4).
-            let user = cx
-                .try_global::<crate::keymap::UserBound>()
-                .is_some_and(|u| u.0.contains(action.name()));
-            let mut all = bindings.bindings_for_action(&*action);
-            let pick = if user { all.next_back() } else { all.next() };
-            let keys = pick.map(|b| {
-                b.keystrokes()
-                    .iter()
-                    .map(|k| shortcuts::pretty(&k.inner().unparse()))
+            let keys = keys_edit::badge(&bound, user, (c.action)().name()).map(|k| {
+                k.split(' ')
+                    .map(shortcuts::pretty)
                     .collect::<Vec<_>>()
                     .join(" ")
             });
