@@ -826,25 +826,72 @@ async fn run_save(
     rev: u64,
     cx: &mut AsyncWindowContext,
 ) -> bool {
-    let Ok(Some((path, source))) = this.read_with(cx, |r, _| {
-        r.md.as_ref().map(|m| (r.path.clone(), m.source.clone()))
-    }) else {
-        return false;
-    };
-    let result = cx
-        .background_spawn(async move { write_text(&path, &source, &text) })
-        .await;
-    this.update(cx, |r, cx| r.save_done(rev, result, cx))
-        .unwrap_or(false)
+    let mut overwrite = false;
+    loop {
+        let Ok(Some((path, source))) = this.read_with(cx, |r, _| {
+            r.md.as_ref().map(|m| (r.path.clone(), m.source.clone()))
+        }) else {
+            return false;
+        };
+        let new = text.clone();
+        let outcome = cx
+            .background_spawn(async move { write_text(&path, &source, &new, overwrite) })
+            .await;
+        let result = match outcome {
+            Ok(Some(written)) => Ok(written),
+            Err(e) => Err(e),
+            Ok(None) => {
+                let Ok(answer) = this.update_in(cx, |r, window, cx| {
+                    let name = r.title().to_string();
+                    window.prompt(
+                        gpui::PromptLevel::Warning,
+                        crate::i18n::tr("This file changed on disk. Save over it?"),
+                        Some(&crate::i18n::trf(
+                            "{name} was changed by another program. Saving replaces that version.",
+                            &[("name", &name)],
+                        )),
+                        &[
+                            crate::i18n::tr("Overwrite"),
+                            crate::i18n::tr("Keep editing"),
+                        ],
+                        cx,
+                    )
+                }) else {
+                    return false;
+                };
+                if answer.await.ok() != Some(0) {
+                    return false;
+                }
+                overwrite = true;
+                continue;
+            }
+        };
+        return this
+            .update(cx, |r, cx| r.save_done(rev, result, cx))
+            .unwrap_or(false);
+    }
 }
 
 /// The file's new text (`None`: it already held it) and its time.
 type Written = (Option<String>, Option<SystemTime>);
 
-/// Write `new` over the file at `path` (see [`save_text`]).
-fn write_text(path: &Path, source: &str, new: &str) -> Result<Written, String> {
+/// Write `new` over the file at `path` (see [`save_text`]). `Ok(None)`: it
+/// isn't what was loaded or last saved, and `overwrite` wasn't given.
+fn write_text(
+    path: &Path,
+    source: &str,
+    new: &str,
+    overwrite: bool,
+) -> Result<Option<Written>, String> {
     // An unreadable or missing file is written as before.
     let disk = std::fs::read(path).ok();
+    if !overwrite
+        && disk
+            .as_deref()
+            .is_some_and(|d| String::from_utf8_lossy(d) != source)
+    {
+        return Ok(None);
+    }
     let written = match save_text(disk.as_deref(), source, new) {
         None => None,
         Some(out) => {
@@ -859,7 +906,7 @@ fn write_text(path: &Path, source: &str, new: &str) -> Result<Written, String> {
         }
     };
     let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    Ok((written, mtime))
+    Ok(Some((written, mtime)))
 }
 
 /// What Enter puts in with the caret `col` bytes into `line`: a new line
@@ -1022,7 +1069,8 @@ impl Reader {
         self.reparse(source, cx);
     }
 
-    /// Ctrl+S: write the file off the UI thread (temp file, then rename).
+    /// Ctrl+S: write the file off the UI thread (temp file, then rename),
+    /// asking first when it changed on disk.
     /// True when the file holds all of the editor's text.
     pub fn save_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         let Some(edit) = self.md.as_mut().and_then(|m| m.edit.as_mut()) else {
@@ -2606,6 +2654,25 @@ impl EntityInputHandler for Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_does_not_replace_a_newer_file_unasked() {
+        let path = std::env::temp_dir().join(format!("kitab-newer-{}.md", std::process::id()));
+        std::fs::write(&path, "newer\n").unwrap();
+        assert_eq!(write_text(&path, "old\n", "mine\n", false), Ok(None));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "newer\n");
+        assert!(matches!(
+            write_text(&path, "old\n", "mine\n", true),
+            Ok(Some(_))
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine\n");
+        // Its own save is not a change.
+        assert!(matches!(
+            write_text(&path, "mine\n", "more\n", false),
+            Ok(Some(_))
+        ));
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn enter_continues_a_list_only_past_its_marker() {
