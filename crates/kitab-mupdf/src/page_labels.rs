@@ -72,8 +72,8 @@ fn range(start: u32, dict: &PdfObject) -> Range {
         .get_dict("P")
         .ok()
         .flatten()
-        .and_then(|p| p.as_bytes().ok())
-        .map(|b| text_string(&b))
+        // MuPDF knows all three text encodings, PDFDocEncoding included.
+        .and_then(|p| p.as_string().ok())
         .unwrap_or_default();
     let first = dict
         .get_dict("St")
@@ -168,34 +168,6 @@ fn letters(n: u32) -> String {
     std::iter::repeat_n(letter, times).collect()
 }
 
-/// A PDF text string: UTF-16 (with a byte-order mark), UTF-8 (with its
-/// mark), or PDFDocEncoding, read as Latin-1 (the same for the letters
-/// prefixes use).
-fn text_string(b: &[u8]) -> String {
-    if let Some(rest) = b.strip_prefix(&[0xFE, 0xFF]) {
-        let units: Vec<u16> = rest
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| u16::from_be_bytes(*c))
-            .collect();
-        return String::from_utf16_lossy(&units);
-    }
-    if let Some(rest) = b.strip_prefix(&[0xFF, 0xFE]) {
-        let units: Vec<u16> = rest
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| u16::from_le_bytes(*c))
-            .collect();
-        return String::from_utf16_lossy(&units);
-    }
-    if let Some(rest) = b.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return String::from_utf8_lossy(rest).into_owned();
-    }
-    b.iter().map(|&c| c as char).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +206,20 @@ mod tests {
         assert_eq!(letters(53), "aaa");
         let l = labels(vec![r(0, None, "Cover", 1), r(1, Some(b'D'), "", 10)], 3).unwrap();
         assert_eq!(l, ["Cover", "10", "11"]);
-        assert_eq!(text_string(&[0xFE, 0xFF, 0, b'A', 0, b'-']), "A-");
+    }
+
+    #[test]
+    fn prefixes_in_every_text_encoding() {
+        let pdf = mupdf::pdf::PdfDocument::new();
+        let prefix = |hex: &str| {
+            let dict = pdf
+                .new_object_from_str(&format!("<< /P <{hex}> >>"))
+                .unwrap();
+            range(0, &dict).prefix
+        };
+        // PDFDocEncoding: 0x84 is an em dash, not Latin-1's control code.
+        assert_eq!(prefix("418442"), "A\u{2014}B");
+        assert_eq!(prefix("FEFF0041002D"), "A-");
+        assert_eq!(prefix("EFBBBFE28094"), "\u{2014}");
     }
 }
