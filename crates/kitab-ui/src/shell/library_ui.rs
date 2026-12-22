@@ -179,10 +179,11 @@ impl Workspace {
     }
 
     fn clear_search(&mut self, cx: &mut Context<Self>) {
-        self.lib.search = cx.new(|cx| TextField::new("", false, "Search your library", cx));
+        // The same field: a new one would have nothing listening to it.
+        self.lib.search.update(cx, |f, cx| f.set_text("", cx));
+        self.lib.serial += 1;
         self.lib.query.clear();
         self.lib.hits = None;
-        self.lib._sub = None;
         cx.notify();
     }
 
