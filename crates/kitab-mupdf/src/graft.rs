@@ -296,6 +296,88 @@ pub(crate) fn add_pages(
             copy.dict_put("Annots", list)?;
         }
     }
+    // A damaged layer list is left behind, as it always was.
+    let _ = add_layers(dst, &mut map, src);
+    Ok(())
+}
+
+/// The dictionary's array under `key`, made empty if it has none.
+fn array_in(dst: &PdfDocument, dict: &mut PdfObject, key: &str) -> Result<PdfObject, Error> {
+    if let Some(array) = get(dict, key).filter(|a| a.is_array().unwrap_or(false)) {
+        return Ok(array);
+    }
+    dict.dict_put(key, dst.new_array()?)?;
+    // Read it back: cloning would give a copy, not the one in `dict`.
+    get(dict, key).ok_or(Error::UnexpectedNullPtr)
+}
+
+/// The same for a dictionary.
+fn dict_in(dst: &PdfDocument, dict: &mut PdfObject, key: &str) -> Result<PdfObject, Error> {
+    if let Some(inner) = get(dict, key).filter(|d| d.is_dict().unwrap_or(false)) {
+        return Ok(inner);
+    }
+    dict.dict_put(key, dst.new_dict()?)?;
+    // Read it back: cloning would give a copy, not the one in `dict`.
+    get(dict, key).ok_or(Error::UnexpectedNullPtr)
+}
+
+/// Add the source's layers to the copy's, each one on or off as it was. They
+/// stay separate layers, so two files' settings never meet.
+fn add_layers(dst: &PdfDocument, map: &mut PdfGraftMap, src: &PdfDocument) -> Result<(), Error> {
+    let Some(props) = get(&src.catalog()?, "OCProperties") else {
+        return Ok(());
+    };
+    let Some(layers) = get(&props, "OCGs") else {
+        return Ok(());
+    };
+    let config = get(&props, "D");
+    let listed = |key: &str| -> HashSet<i32> {
+        config
+            .as_ref()
+            .and_then(|d| get(d, key))
+            .map(|a| items(&a).iter().filter_map(num).collect())
+            .unwrap_or_default()
+    };
+    let (on, off) = (listed("ON"), listed("OFF"));
+    let off_by_default = config
+        .as_ref()
+        .is_some_and(|d| name_is(d, "BaseState", "OFF"));
+
+    let mut catalog = dst.catalog()?;
+    let mut out = dict_in(dst, &mut catalog, "OCProperties")?;
+    let mut out_layers = array_in(dst, &mut out, "OCGs")?;
+    let mut out_config = dict_in(dst, &mut out, "D")?;
+    let out_off_by_default = name_is(&out_config, "BaseState", "OFF");
+    for layer in items(&layers) {
+        let Some(n) = num(&layer) else {
+            continue;
+        };
+        let hidden = if off_by_default {
+            !on.contains(&n)
+        } else {
+            off.contains(&n)
+        };
+        let copy = map.graft_object(&layer)?;
+        out_layers.array_push(copy.clone())?;
+        if hidden {
+            array_in(dst, &mut out_config, "OFF")?.array_push(copy)?;
+        } else if out_off_by_default {
+            array_in(dst, &mut out_config, "ON")?.array_push(copy)?;
+        }
+    }
+    let Some(config) = config else {
+        return Ok(());
+    };
+    // How the layers are listed, and which are locked, exclusive or automatic.
+    for key in ["Order", "Locked", "RBGroups", "AS"] {
+        let Some(from) = get(&config, key).filter(|a| a.is_array().unwrap_or(false)) else {
+            continue;
+        };
+        let mut to = array_in(dst, &mut out_config, key)?;
+        for item in items(&from) {
+            to.array_push(map.graft_object(&item)?)?;
+        }
+    }
     Ok(())
 }
 

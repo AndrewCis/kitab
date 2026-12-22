@@ -3,6 +3,9 @@
 //! Merging and inserting keep what the pages carry. The PDFs are built here,
 //! object by object, saved by Kitab, then reopened and read back.
 
+// Tests may unwrap (AGENTS.md rule 9).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use mupdf::pdf::{PdfDocument, PdfObject};
 use mupdf::{Colorspace, Matrix};
 use std::path::{Path, PathBuf};
@@ -338,4 +341,77 @@ fn merge_keeps_the_annotations_fixture_looking_the_same() {
         assert_eq!(subtypes(&doc, page), subtypes(&source, page));
         assert_same_look(&doc, page, &fixture, page);
     }
+}
+
+/// A page with a blue box, covered by a red one on a layer that is off and a
+/// green one on a layer that is on. `by_default_off` says it the other way.
+fn layered(file: &str, by_default_off: bool) -> PathBuf {
+    let config = if by_default_off {
+        "/BaseState /OFF /ON [6 0 R]"
+    } else {
+        "/OFF [5 0 R]"
+    };
+    write_pdf(
+        file,
+        &[
+            format!("<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R] /D << {config} /Order [5 0 R 6 0 R] /Locked [6 0 R] >> >> >>"),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Properties << /Red 5 0 R /Green 6 0 R >> >> >>".to_string(),
+            stream("", "0 0 1 rg 20 60 140 70 re f /OC /Red BDC 1 0 0 rg 20 60 70 70 re f EMC /OC /Green BDC 0 1 0 rg 90 60 70 70 re f EMC"),
+            "<< /Type /OCG /Name (Alternate) >>".to_string(),
+            "<< /Type /OCG /Name (Stamp) >>".to_string(),
+        ],
+    )
+}
+
+/// The names of the layers that are off by default.
+fn hidden_layers(doc: &PdfDocument) -> Vec<String> {
+    let props = get(&doc.catalog().expect("catalog"), "OCProperties").expect("layers");
+    let config = get(&props, "D").expect("config");
+    assert_ne!(name_of(&config, "BaseState"), "OFF");
+    let Some(off) = get(&config, "OFF") else {
+        return Vec::new();
+    };
+    (0..off.len().expect("len") as i32)
+        .map(|i| {
+            get(&at(&off, i), "Name")
+                .expect("name")
+                .as_string()
+                .expect("text")
+        })
+        .collect()
+}
+
+#[test]
+fn merge_keeps_hidden_layers_hidden() {
+    let a = layered("layers-a.pdf", false);
+    let b = layered("layers-b.pdf", true);
+    let tail = plain("layers-tail.pdf", "tail");
+    for (inputs, out) in [
+        ([a.as_path(), tail.as_path(), b.as_path()], "layers.pdf"),
+        ([b.as_path(), tail.as_path(), a.as_path()], "layers-rev.pdf"),
+    ] {
+        let doc = merged(&inputs, out);
+        assert_eq!(hidden_layers(&doc), ["Alternate", "Alternate"]);
+        for (page, source) in inputs.iter().enumerate() {
+            assert_same_look(&doc, page as i32, source, 0);
+        }
+        let props = get(&doc.catalog().expect("catalog"), "OCProperties").expect("layers");
+        assert_eq!(get(&props, "OCGs").expect("layers").len().expect("len"), 4);
+        let config = get(&props, "D").expect("config");
+        for (key, len) in [("Order", 4), ("Locked", 2)] {
+            assert_eq!(get(&config, key).expect(key).len().expect("len"), len);
+        }
+    }
+}
+
+#[test]
+fn inserting_layered_pages_keeps_both_files_settings() {
+    let base = layered("insert-base.pdf", true);
+    let from = layered("insert-from.pdf", false);
+    let out = temp("insert-layers.pdf");
+    kitab_mupdf::cli_ops::insert_pages(&base, None, &from, None, None, 1, &out).expect("inserts");
+    let doc = open(&out);
+    assert_same_look(&doc, 0, &base, 0);
+    assert_same_look(&doc, 1, &from, 0);
 }
