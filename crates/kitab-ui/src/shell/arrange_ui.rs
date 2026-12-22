@@ -3,7 +3,7 @@
 //! Arrange pages (Page tools): the PDF's pages as a grid of thumbnails, to
 //! delete, move and turn by sight. Drag a page to move it (the picked pages
 //! move together); click to pick one, Ctrl+click for one more, Shift+click
-//! for a run; then turn or delete what's picked. Ctrl+Z undoes, Ctrl+A
+//! for a run (Ctrl+Shift+click to add one); then turn or delete what's picked. Ctrl+Z undoes, Ctrl+A
 //! picks every page. Save writes a new PDF; the open one stays as it is.
 //!
 //! Dragging: the hand closes, the page itself follows the pointer, the pages
@@ -382,7 +382,7 @@ impl Workspace {
         {
             let (lo, hi) = (a.min(b), a.max(b));
             let run: Vec<u32> = s.slots[lo..=hi].iter().map(|sl| sl.page).collect();
-            s.picked.extend(run);
+            pick_run(&mut s.picked, run, m.secondary());
         } else if m.secondary() {
             if !s.picked.remove(&page) {
                 s.picked.insert(page);
@@ -986,9 +986,18 @@ impl Workspace {
     }
 }
 
+/// Shift+click: the run is what's picked, as in a file list, or joins what
+/// was with Ctrl held too (GitHub #198).
+fn pick_run(picked: &mut HashSet<u32>, run: Vec<u32>, add: bool) {
+    if !add {
+        picked.clear();
+    }
+    picked.extend(run);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Slot, move_block};
+    use super::{Slot, move_block, pick_run};
     use std::collections::HashSet;
 
     fn slots(pages: &[u32]) -> Vec<Slot> {
@@ -997,6 +1006,15 @@ mod tests {
 
     fn pages(slots: &[Slot]) -> Vec<u32> {
         slots.iter().map(|s| s.page).collect()
+    }
+
+    #[test]
+    fn a_run_replaces_the_pick_unless_added() {
+        let mut picked = HashSet::from([1, 2, 3, 9]);
+        pick_run(&mut picked, vec![1, 2], false);
+        assert_eq!(picked, HashSet::from([1, 2]));
+        pick_run(&mut picked, vec![5, 6], true);
+        assert_eq!(picked, HashSet::from([1, 2, 5, 6]));
     }
 
     #[test]
