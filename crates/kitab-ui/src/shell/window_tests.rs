@@ -208,7 +208,12 @@ fn ctrl_g_shows_the_page_field_in_minimal_mode(cx: &mut TestAppContext) {
         });
         let r = reader(&ws, cx);
         assert!(cx.debug_bounds("page-field").is_none(), "hidden at first");
-        cx.simulate_keystrokes("ctrl-g");
+        // Cmd+G on a Mac.
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-g"
+        } else {
+            "ctrl-g"
+        });
         settle(cx);
         assert!(
             cx.debug_bounds("page-field").is_some(),
