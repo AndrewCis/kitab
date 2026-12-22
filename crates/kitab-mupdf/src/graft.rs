@@ -240,14 +240,14 @@ struct Page {
 }
 
 /// Copy pages `pages` (0-based, in this order) of `src` into `dst` before its
-/// page `at`, with the source's Contents entries after `dst`'s when `outline`
-/// is set. `src` is changed in memory and must not be saved afterwards.
+/// page `at`. `merging` says `dst` is a new file being built: pages go at its
+/// end and the source's Contents entries after its own. `src` is changed in memory and must not be saved afterwards.
 pub(crate) fn add_pages(
     dst: &mut PdfDocument,
     src: &PdfDocument,
     pages: &[usize],
     at: usize,
-    outline: bool,
+    merging: bool,
 ) -> Result<(), Error> {
     let total = src.page_count()?.max(0) as usize;
     if let Some(bad) = pages.iter().find(|p| **p >= total) {
@@ -330,7 +330,11 @@ pub(crate) fn add_pages(
                 dst.add_object(&grafted)?
             }
         };
-        dst.insert_page((at + k) as i32, &copy)?;
+        if merging {
+            append_page(dst, &copy)?;
+        } else {
+            dst.insert_page((at + k) as i32, &copy)?;
+        }
         copies.push(copy);
     }
 
@@ -350,10 +354,25 @@ pub(crate) fn add_pages(
     }
     // A damaged layer list or outline is left behind, as it always was.
     let _ = add_layers(dst, &mut map, src);
-    if outline {
+    if merging {
         let _ = add_outline(dst, &mut map, &mut source, src);
     }
     Ok(())
+}
+
+/// Add `page` to the end of a new file's flat page tree. MuPDF's own append
+/// finds the last page first, which made a long merge slower with every page.
+fn append_page(dst: &PdfDocument, page: &PdfObject) -> Result<(), Error> {
+    let mut tree = get(&dst.catalog()?, "Pages").ok_or(Error::UnexpectedNullPtr)?;
+    let mut kids = array_in(dst, &mut tree, "Kids")?;
+    kids.array_push(page.clone())?;
+    // Cloning a reference gives another reference to the same object.
+    page.clone().dict_put(
+        "Parent",
+        get(&dst.catalog()?, "Pages").ok_or(Error::UnexpectedNullPtr)?,
+    )?;
+    let count = dst.new_int(kids.len()? as i32)?;
+    tree.dict_put("Count", count)
 }
 
 /// One Contents entry read from a source.
