@@ -2596,19 +2596,16 @@ def touch_patch() -> None:
         };
         let handled = match info.id {
             KITAB_GID_PAN => {
-                // While a pen is active, drop stray pan gestures so writing
-                // does not scroll the page.
-                if KITAB_PEN_STATE.with(|p| p.get().is_some()) {
+                // Kept up to date while a pen writes too: a palm still down when
+                // the pen lifts then goes on from where it is, without a jump.
+                let last = KITAB_GESTURE.with(|g| g.replace((x, y, 0)));
+                let writing = KITAB_PEN_STATE.with(|p| p.get().is_some());
+                if begin || writing {
                     Some(0)
                 } else {
-                    let last = KITAB_GESTURE.with(|g| g.replace((x, y, 0)));
-                    if begin {
-                        Some(0)
-                    } else {
-                        // The page follows the finger.
-                        let by = ((x - last.0) as f32, (y - last.1) as f32);
-                        self.kitab_send_scroll(handle, (x, y), by, false, phase)
-                    }
+                    // The page follows the finger.
+                    let by = ((x - last.0) as f32, (y - last.1) as f32);
+                    self.kitab_send_scroll(handle, (x, y), by, false, phase)
                 }
             }
             KITAB_GID_ZOOM => {

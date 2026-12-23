@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **The shelf chips on Home keep their gap**: on a shelf with a sort button they touched each other.
 - **The JSON editor flags malformed numbers and string escapes** (GitHub #203). Go to the error now points to the problem before formatting.
+- **Pens and pen tablets write on Windows** (GitHub #225): a pen draws, selects and clicks, where it only scrolled the page.
 
 ## [1.61.0] - 2026-12-23
 
