@@ -899,11 +899,14 @@ fn djvu_links_go_to_pages_and_web_addresses() {
     // 129 px at 129 dpi is 72 pt.
     let near = |a: f32, b: f32| (a - b).abs() < 0.5;
     let r = links[0].rect;
-    assert_eq!(links[0].target, LinkTarget::Page {
-        page: 2,
-        x: None,
-        y: None
-    });
+    assert_eq!(
+        links[0].target,
+        LinkTarget::Page {
+            page: 2,
+            x: None,
+            y: None
+        }
+    );
     assert!(
         near(r.x, 72.0) && near(r.w, 144.0) && near(r.h, 72.0),
         "{r:?}"

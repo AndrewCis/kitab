@@ -1458,14 +1458,9 @@ impl Library for StoreLibrary {
             return false;
         };
         let (old, new) = (old.to_path_buf(), new.to_path_buf());
-        self.call(move |s| {
-            s.store
-                .as_ref()?
-                .same_document(&old, &identity, &new)
-                .ok()
-        })
-        .flatten()
-        .unwrap_or(false)
+        self.call(move |s| s.store.as_ref()?.same_document(&old, &identity, &new).ok())
+            .flatten()
+            .unwrap_or(false)
     }
 
     fn last_session(&self) -> Vec<SessionTab> {

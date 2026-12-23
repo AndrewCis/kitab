@@ -31,7 +31,8 @@ impl Reader {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(doc), LinkTarget::Page { page: to, y, .. }) = (self.doc, link.target.clone()) else {
+        let (Some(doc), LinkTarget::Page { page: to, y, .. }) = (self.doc, link.target.clone())
+        else {
             self.follow(&link.target, cx);
             return;
         };

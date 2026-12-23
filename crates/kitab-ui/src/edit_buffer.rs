@@ -5,10 +5,10 @@
 //! offsets on character boundaries; the IME speaks UTF-16, so conversions live
 //! here too.
 
-use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::ops::Range;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 /// A file's text with the editor's own line endings (LF).
 pub fn to_lf(text: &str) -> String {
@@ -458,7 +458,10 @@ impl EditBuffer {
         } else {
             let r = self.line_range(line as usize);
             let s = &self.text[r.clone()];
-            r.start + s.grapheme_indices(true).nth(col).map_or(s.len(), |(i, _)| i)
+            r.start
+                + s.grapheme_indices(true)
+                    .nth(col)
+                    .map_or(s.len(), |(i, _)| i)
         };
         let goal = self.goal_col;
         self.set_head(to, select);

@@ -13,7 +13,7 @@
 use super::geom::{point_to_view, rect_to_view, view_to_point};
 use super::*;
 use gpui::{PathBuilder, PathStyle, canvas};
-use kitab_core::{Mark, MarkShape, PointPt, RectPt, Rgb8, rect_between};
+use kitab_core::{Mark, MarkShape, PointPt, RectPt, Rgb8, TextChar, rect_between};
 use kitab_theme::markup as ink;
 use lyon_tessellation::{LineCap, LineJoin, StrokeOptions};
 
@@ -119,10 +119,70 @@ const TEXT_SIZES: [f32; 5] = [12.0, 16.0, 22.0, 30.0, 40.0];
 const SIZES: usize = ink::PEN_WIDTHS.len();
 const TEXT_LINE: f32 = 1.3;
 
+/// The most pages one highlight, underline or strike marks: each is a mark
+/// to keep, draw and save.
+const MAX_MARK_PAGES: u32 = 500;
+
+/// `range` of a page's characters as a mark: one box per line.
+fn text_mark(
+    kind: &str,
+    colour: Rgb8,
+    page: u32,
+    chars: &[TextChar],
+    range: std::ops::Range<usize>,
+) -> Option<Mark> {
+    let mut lines: Vec<(u32, RectPt)> = Vec::new();
+    for c in chars
+        .iter()
+        .take(range.end.min(chars.len()))
+        .skip(range.start)
+    {
+        if c.ch.is_whitespace() && lines.last().is_none_or(|(l, _)| *l != c.line) {
+            continue;
+        }
+        match lines.last_mut() {
+            Some((l, r)) if *l == c.line => {
+                let (x1, y1) = (
+                    (r.x + r.w).max(c.rect.x + c.rect.w),
+                    (r.y + r.h).max(c.rect.y + c.rect.h),
+                );
+                r.x = r.x.min(c.rect.x);
+                r.y = r.y.min(c.rect.y);
+                r.w = x1 - r.x;
+                r.h = y1 - r.y;
+            }
+            _ => lines.push((c.line, c.rect)),
+        }
+    }
+    let rects: Vec<RectPt> = lines
+        .into_iter()
+        .map(|(_, r)| r)
+        .filter(|r| r.w > 0.0)
+        .collect();
+    if rects.is_empty() {
+        return None;
+    }
+    let (shape, opacity) = match kind {
+        "underline" => (MarkShape::Underline { rects }, 1.0),
+        "strike" => (MarkShape::Strike { rects }, 1.0),
+        _ => (MarkShape::Highlight { rects }, ink::HIGHLIGHTER_OPACITY),
+    };
+    let mark = Mark {
+        page,
+        shape,
+        color: colour,
+        width: 1.5,
+        opacity,
+    };
+    mark.is_valid().then_some(mark)
+}
+
 /// One step of undo history.
 #[derive(Debug, Clone)]
 pub(super) enum Edit {
     Added(Mark),
+    /// One selection marked across several pages.
+    AddedPages(Vec<Mark>),
     Removed(Mark),
     /// Moved or restyled: the mark before, and after.
     Moved(Mark, Mark),
@@ -178,6 +238,8 @@ pub(super) struct MarkupState {
     pub redo: Vec<Edit>,
     pub loaded: bool,
     pub saving: bool,
+    /// How many times the unsaved changes were thrown away.
+    discards: u32,
     /// The last save's outcome, shown in the bar.
     pub note: Option<SharedString>,
     /// Colours chosen in the picker, for the pen (and shapes) and the
@@ -550,6 +612,14 @@ impl Reader {
                     self.unplace(local, cx);
                 }
                 self.markup.redo.push(Edit::Added(mark));
+            }
+            Edit::AddedPages(marks) => {
+                for mark in &marks {
+                    if let Some(local) = self.find_placed(mark) {
+                        self.unplace(local, cx);
+                    }
+                }
+                self.markup.redo.push(Edit::AddedPages(marks));
             }
             Edit::Removed(mark) => {
                 self.place(mark.clone(), cx);
@@ -927,6 +997,7 @@ impl Reader {
             self.unplace(l, cx);
         }
         self.markup.deleted.clear();
+        self.markup.discards += 1;
         self.work_serial += 1;
         self.markup.retexted.clear();
         self.markup.undo.clear();
@@ -981,6 +1052,12 @@ impl Reader {
             Edit::Added(mark) => {
                 self.place(mark.clone(), cx);
                 self.markup.undo.push(Edit::Added(mark));
+            }
+            Edit::AddedPages(marks) => {
+                for mark in &marks {
+                    self.place(mark.clone(), cx);
+                }
+                self.markup.undo.push(Edit::AddedPages(marks));
             }
             Edit::Removed(mark) => {
                 if let Some(local) = self.find_placed(&mark) {
@@ -1417,65 +1494,87 @@ impl Reader {
         self.start_writing(page, point, true, None, String::new(), window, cx);
     }
 
+    /// The pages with a mark on them, in order.
+    #[cfg(test)]
+    pub(crate) fn marked_pages(&self) -> Vec<u32> {
+        let mut pages: Vec<u32> = self.markup.marks.iter().map(|p| p.mark.page).collect();
+        pages.sort_unstable();
+        pages
+    }
+
     /// Highlight, underline or strike the selected text: one box per line.
+    /// Pages never looked at are read first, off the UI thread (GitHub
+    /// #117); the whole selection is one undo step.
     pub fn mark_selection(&mut self, kind: &str, cx: &mut Context<Self>) {
         let Some(((p0, i0), (p1, i1))) = self.select.range() else {
             return;
         };
         let highlighter = kind == "highlight";
         let colour = rgb(self.markup.colour(highlighter));
-        for page in p0..=p1 {
-            let Some(chars) = self.layers.chars.get(&page).cloned() else {
-                continue;
-            };
+        let kind = kind.to_string();
+        let last = p1.min(p0.saturating_add(MAX_MARK_PAGES - 1));
+        let cut = last < p1;
+        let mark_on = move |page: u32, chars: &[TextChar]| {
             let a = if page == p0 { i0 } else { 0 };
             let b = if page == p1 { i1 } else { chars.len() };
-            let mut lines: Vec<(u32, RectPt)> = Vec::new();
-            for c in chars.iter().take(b.min(chars.len())).skip(a) {
-                if c.ch.is_whitespace() && lines.last().is_none_or(|(l, _)| *l != c.line) {
-                    continue;
-                }
-                match lines.last_mut() {
-                    Some((l, r)) if *l == c.line => {
-                        let (x1, y1) = (
-                            (r.x + r.w).max(c.rect.x + c.rect.w),
-                            (r.y + r.h).max(c.rect.y + c.rect.h),
-                        );
-                        r.x = r.x.min(c.rect.x);
-                        r.y = r.y.min(c.rect.y);
-                        r.w = x1 - r.x;
-                        r.h = y1 - r.y;
-                    }
-                    _ => lines.push((c.line, c.rect)),
-                }
-            }
-            let rects: Vec<RectPt> = lines
-                .into_iter()
-                .map(|(_, r)| r)
-                .filter(|r| r.w > 0.0)
-                .collect();
-            if rects.is_empty() {
-                continue;
-            }
-            let (shape, opacity) = match kind {
-                "underline" => (MarkShape::Underline { rects }, 1.0),
-                "strike" => (MarkShape::Strike { rects }, 1.0),
-                _ => (MarkShape::Highlight { rects }, ink::HIGHLIGHTER_OPACITY),
-            };
-            let mark = Mark {
-                page,
-                shape,
-                color: colour,
-                width: 1.5,
-                opacity,
-            };
-            if mark.is_valid() {
-                self.place(mark.clone(), cx);
-                self.markup.undo.push(Edit::Added(mark));
-            }
-        }
-        self.markup.redo.clear();
+            text_mark(&kind, colour, page, chars, a..b)
+        };
         self.clear_selection(cx);
+        let cached: Option<Vec<_>> = (p0..=last)
+            .map(|page| Some((page, self.layers.chars.get(&page)?.clone())))
+            .collect();
+        if let Some(pages) = cached {
+            let marks = pages.iter().filter_map(|(p, c)| mark_on(*p, c)).collect();
+            self.keep_marks(marks, cut, cx);
+            return;
+        }
+        let Some(doc) = self.doc else { return };
+        let engine = self.engine.clone();
+        let discards = self.markup.discards;
+        cx.spawn(async move |this, cx| {
+            let marks = cx
+                .background_spawn(async move {
+                    // One page's characters at a time, so a long selection
+                    // doesn't hold them all.
+                    (p0..=last)
+                        .filter_map(|page| mark_on(page, &engine.page_chars(doc, page)))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |r, cx| {
+                // Not onto another file, or after Discard.
+                if r.doc == Some(doc) && r.markup.discards == discards {
+                    r.keep_marks(marks, cut, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Put a selection's marks on their pages, as one undo step. `cut`: the
+    /// selection ran past [`MAX_MARK_PAGES`], which the bar says.
+    fn keep_marks(&mut self, mut marks: Vec<Mark>, cut: bool, cx: &mut Context<Self>) {
+        for mark in &marks {
+            self.place(mark.clone(), cx);
+        }
+        match marks.len() {
+            0 => self.markup.redo.clear(),
+            1 => self.markup.record(Edit::Added(marks.remove(0))),
+            _ => self.markup.record(Edit::AddedPages(marks)),
+        }
+        if cut {
+            if !self.markup.open {
+                self.toggle_markup(cx);
+            }
+            self.markup.note = Some(
+                crate::i18n::trf(
+                    "Only the first {n} selected pages were marked",
+                    &[("n", &MAX_MARK_PAGES.to_string())],
+                )
+                .into(),
+            );
+        }
+        cx.notify();
     }
 
     /// Notes on page `ix`: pins with their text as a tooltip; a click edits.

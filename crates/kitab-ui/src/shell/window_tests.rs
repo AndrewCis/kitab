@@ -8,8 +8,8 @@ use super::*;
 use crate::settings::Settings;
 use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, size};
 use kitab_core::{
-    Bitmap, DocInfo, FindHit, FindOptions, Format, Link, Locator, OpenError, Permissions, ReadingState,
-    RenderRequest, SizePt, TextChar,
+    Bitmap, DocInfo, FindHit, FindOptions, Format, Link, Locator, OpenError, Permissions,
+    ReadingState, RenderRequest, SizePt, TextChar,
 };
 
 const PAGES: u32 = 12;
@@ -22,7 +22,13 @@ struct Blank;
 fn page_sizes(path: &std::path::Path) -> Vec<SizePt> {
     let mut sizes = vec![SizePt { w: 595.0, h: 842.0 }; PAGES as usize];
     if path.ends_with("wide.pdf") {
-        sizes[1] = SizePt { w: 2400.0, h: 600.0 };
+        sizes[1] = SizePt {
+            w: 2400.0,
+            h: 600.0,
+        };
+    }
+    if path.ends_with("long.pdf") {
+        sizes.resize(600, sizes[0]);
     }
     sizes
 }
@@ -47,7 +53,7 @@ impl DocEngine for Blank {
             format: Format::Pdf,
             title: None,
             author: None,
-            page_count: PAGES,
+            page_count: page_sizes(path).len() as u32,
             page_sizes: page_sizes(path),
             outline: Vec::new(),
             permissions: Permissions {
@@ -85,8 +91,18 @@ impl DocEngine for Blank {
     fn find_page(&self, _: crate::DocHandle, _: u32, _: &str, _: FindOptions) -> Vec<FindHit> {
         Vec::new()
     }
+    /// Every page holds one letter.
     fn page_chars(&self, _: crate::DocHandle, _: u32) -> Vec<TextChar> {
-        Vec::new()
+        vec![TextChar {
+            ch: 'a',
+            rect: kitab_core::RectPt {
+                x: 50.0,
+                y: 50.0,
+                w: 10.0,
+                h: 12.0,
+            },
+            line: 0,
+        }]
     }
     fn page_text(&self, _: crate::DocHandle, _: u32) -> Option<String> {
         None
@@ -206,9 +222,8 @@ fn window_over<'a>(
         crate::actions::bind_default_keys(cx);
     });
     let files = file.map(in_crate).into_iter().collect();
-    let (ws, cx) = cx.add_window_view(|window, cx| {
-        Workspace::new(Arc::new(Blank), library, files, window, cx)
-    });
+    let (ws, cx) = cx
+        .add_window_view(|window, cx| Workspace::new(Arc::new(Blank), library, files, window, cx));
     cx.simulate_resize(size(px(1180.0), px(860.0)));
     settle(cx);
     (ws, cx)
@@ -683,9 +698,7 @@ fn a_link_across_a_wide_page_pans_to_it(cx: &mut TestAppContext) {
     });
     settle(cx);
     let across = |x: f32, cx: &mut VisualTestContext| {
-        r.update(cx, |r, cx| {
-            r.jump_to_spot(1, Some(x), Some(50.0), cx)
-        });
+        r.update(cx, |r, cx| r.jump_to_spot(1, Some(x), Some(50.0), cx));
         settle(cx);
         let Locator::Fixed { x, .. } = r
             .read_with(cx, |r, _| r.reading_state())
@@ -704,4 +717,28 @@ fn a_link_across_a_wide_page_pans_to_it(cx: &mut TestAppContext) {
     let back = r.read_with(cx, |r, _| r.reading_state()).expect("open");
     let Locator::Fixed { x, .. } = back.locator;
     assert!((x - left).abs() < 1.0, "{x} was {left}");
+}
+
+/// GitHub #117: Select all, then highlight, marks pages never looked at, up
+/// to a limit, and one undo takes them all back.
+#[gpui::test]
+fn highlighting_a_select_all_reaches_every_page(cx: &mut TestAppContext) {
+    for (file, pages) in [("Cargo.toml.pdf", PAGES as usize), ("long.pdf", 500)] {
+        let (ws, cx) = window_on(cx, Some(file), |_| {});
+        let r = reader(&ws, cx);
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-a h"
+        } else {
+            "ctrl-a h"
+        });
+        settle(cx);
+        let marked = |cx: &mut VisualTestContext| r.read_with(cx, |r, _| r.marked_pages());
+        assert_eq!(marked(cx), (0..pages as u32).collect::<Vec<_>>());
+        r.update(cx, |r, cx| r.markup_undo(cx));
+        settle(cx);
+        assert_eq!(marked(cx), Vec::<u32>::new());
+        r.update(cx, |r, cx| r.markup_redo(cx));
+        settle(cx);
+        assert_eq!(marked(cx).len(), pages);
+    }
 }
