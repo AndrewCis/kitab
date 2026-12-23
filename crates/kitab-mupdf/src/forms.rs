@@ -173,7 +173,12 @@ fn selected(obj: &PdfObject) -> Vec<String> {
         return Vec::new();
     };
     if !v.is_array().unwrap_or(false) {
-        return v.as_string().ok().filter(|s| !s.is_empty()).into_iter().collect();
+        return v
+            .as_string()
+            .ok()
+            .filter(|s| !s.is_empty())
+            .into_iter()
+            .collect();
     }
     let n = v.len().unwrap_or(0).min(kitab_core::MAX_CHOICES);
     (0..n)
@@ -430,7 +435,10 @@ pub(crate) fn apply(
         let boxes = widgets_of(&field_of(&obj));
         let mut changed = vec![edit.page];
         if boxes.len() > 1 {
-            changed.extend(pages_listing(pdf, boxes.into_iter().map(|(n, _)| n).collect()));
+            changed.extend(pages_listing(
+                pdf,
+                boxes.into_iter().map(|(n, _)| n).collect(),
+            ));
             changed.sort_unstable();
             changed.dedup();
         }
@@ -1012,10 +1020,17 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("ALPHA", "Breakfast"), ("BETA", "Lunch")]
         );
-        let again = saved("meal", &bytes, &[edit(&f, FieldValue::Choice("BETA".into()))]);
+        let again = saved(
+            "meal",
+            &bytes,
+            &[edit(&f, FieldValue::Choice("BETA".into()))],
+        );
         assert_eq!(find(&again, 0, "meal").value, "BETA");
         let drawn = look(&again, 0, 0);
-        assert!(drawn.contains("(Lunch)") && !drawn.contains("BETA"), "{drawn}");
+        assert!(
+            drawn.contains("(Lunch)") && !drawn.contains("BETA"),
+            "{drawn}"
+        );
     }
 
     #[test]
@@ -1028,9 +1043,17 @@ mod tests {
         assert!(matches!(f.kind, FieldKind::Choice { multi: true, .. }));
         assert_eq!(f.selected, ["Apple", "Pear"]);
         let all: Vec<String> = ["Apple", "Pear", "Plum"].map(String::from).into();
-        let again = saved("fruit", &bytes, &[edit(&f, FieldValue::Choices(all.clone()))]);
+        let again = saved(
+            "fruit",
+            &bytes,
+            &[edit(&f, FieldValue::Choices(all.clone()))],
+        );
         assert_eq!(find(&again, 0, "fruit").selected, all);
-        let none = saved("fruit-none", &bytes, &[edit(&f, FieldValue::Choices(Vec::new()))]);
+        let none = saved(
+            "fruit-none",
+            &bytes,
+            &[edit(&f, FieldValue::Choices(Vec::new()))],
+        );
         assert!(find(&none, 0, "fruit").selected.is_empty());
         let one = saved(
             "fruit-one",

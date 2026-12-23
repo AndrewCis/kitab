@@ -528,9 +528,7 @@ pub(crate) fn unlink_pages(
                     .and_then(|d| source.target(&d))
                     .is_some_and(|(p, _)| gone.contains(&p))
         } else {
-            source
-                .target(&open)
-                .is_some_and(|(p, _)| gone.contains(&p))
+            source.target(&open).is_some_and(|(p, _)| gone.contains(&p))
         };
         if leads {
             catalog.dict_delete("OpenAction")?;

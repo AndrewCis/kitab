@@ -1746,6 +1746,14 @@ impl Reader {
         if marks.is_empty() {
             return None;
         }
+        let chars = self.layers.chars.get(&page);
+        let marks: Vec<_> = marks
+            .into_iter()
+            .map(|m| {
+                let turns = line_turns(&m.shape, chars.map_or(&[], |c| c.as_slice()));
+                (m, turns)
+            })
+            .collect();
         let (size, rotation) = (self.raw_page_size(ix), self.rotation);
         let strokes = self.markup.strokes.clone();
         Some(
@@ -1755,8 +1763,8 @@ impl Reader {
                     if strokes.borrow().len() > STROKES_KEPT {
                         strokes.borrow_mut().clear();
                     }
-                    for m in &marks {
-                        paint_mark(m, bounds, size, rotation, ppt, &strokes, window, cx);
+                    for (m, turns) in &marks {
+                        paint_mark(m, turns, bounds, size, rotation, ppt, &strokes, window, cx);
                     }
                 },
             )
@@ -2611,10 +2619,67 @@ fn smooth_stroke(points: &[PointPt], step: f32) -> Vec<PointPt> {
     out
 }
 
+/// For an underline or strike, how the text in each of its boxes reads, in
+/// quarter turns clockwise: 1 downwards, 3 upwards, else across. Told from
+/// the way its letters follow one another, so one letter reads across.
+fn line_turns(shape: &MarkShape, chars: &[TextChar]) -> Vec<u8> {
+    let (MarkShape::Underline { rects } | MarkShape::Strike { rects }) = shape else {
+        return Vec::new();
+    };
+    rects
+        .iter()
+        .map(|r| {
+            let inside = |c: &TextChar| {
+                let (x, y) = (c.rect.x + c.rect.w / 2.0, c.rect.y + c.rect.h / 2.0);
+                x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
+            };
+            let (dx, dy) = chars
+                .windows(2)
+                .filter(|p| p[0].line == p[1].line && inside(&p[0]) && inside(&p[1]))
+                .fold((0.0, 0.0), |(dx, dy), p| {
+                    (
+                        dx + p[1].rect.x - p[0].rect.x,
+                        dy + p[1].rect.y - p[0].rect.y,
+                    )
+                });
+            match f32::abs(dy) > f32::abs(dx) {
+                true if dy > 0.0 => 1,
+                true => 3,
+                false => 0,
+            }
+        })
+        .collect()
+}
+
+/// The ends of the line drawn under (`under`) or through text in `r`.
+fn line_on(r: RectPt, turn: u8, under: bool) -> [PointPt; 2] {
+    let pt = |x, y| PointPt { x, y };
+    match turn {
+        // Reading downwards, the letters' feet are on the left.
+        1 | 3 => {
+            let x = match (under, turn) {
+                (false, _) => r.x + r.w / 2.0,
+                (true, 1) => r.x + 1.0,
+                (true, _) => r.x + r.w - 1.0,
+            };
+            [pt(x, r.y), pt(x, r.y + r.h)]
+        }
+        _ => {
+            let y = if under {
+                r.y + r.h - 1.0
+            } else {
+                r.y + r.h / 2.0
+            };
+            [pt(r.x, y), pt(r.x + r.w, y)]
+        }
+    }
+}
+
 /// Paint one mark onto the page sheet whose bounds are `bounds`.
 #[allow(clippy::too_many_arguments)]
 fn paint_mark(
     m: &Mark,
+    turns: &[u8],
     bounds: Bounds<Pixels>,
     page: SizePt,
     rotation: u16,
@@ -2771,30 +2836,14 @@ fn paint_mark(
             stroke(&pts, true, false, window);
         }
         MarkShape::Highlight { rects } => rects.iter().for_each(|r| quad(*r, window)),
-        MarkShape::Underline { rects } => rects.iter().for_each(|r| {
-            let y = r.y + r.h - 1.0;
-            stroke(
-                &[
-                    to_px(PointPt { x: r.x, y }),
-                    to_px(PointPt { x: r.x + r.w, y }),
-                ],
-                false,
-                false,
-                window,
-            )
-        }),
-        MarkShape::Strike { rects } => rects.iter().for_each(|r| {
-            let y = r.y + r.h / 2.0;
-            stroke(
-                &[
-                    to_px(PointPt { x: r.x, y }),
-                    to_px(PointPt { x: r.x + r.w, y }),
-                ],
-                false,
-                false,
-                window,
-            )
-        }),
+        MarkShape::Underline { rects } | MarkShape::Strike { rects } => {
+            let under = matches!(m.shape, MarkShape::Underline { .. });
+            for (i, r) in rects.iter().enumerate() {
+                let turn = turns.get(i).copied().unwrap_or(0);
+                let ends = line_on(*r, turn, under).map(to_px);
+                stroke(&ends, false, false, window);
+            }
+        }
         MarkShape::Text {
             rect,
             text,
@@ -2865,6 +2914,32 @@ fn paint_mark(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_underline_follows_text_that_reads_downwards() {
+        let letter = |y| TextChar {
+            ch: 'a',
+            rect: RectPt {
+                x: 10.0,
+                y,
+                w: 20.0,
+                h: 12.0,
+            },
+            line: 0,
+        };
+        let rect = RectPt {
+            x: 10.0,
+            y: 0.0,
+            w: 20.0,
+            h: 36.0,
+        };
+        let shape = MarkShape::Underline { rects: vec![rect] };
+        let chars = [letter(0.0), letter(12.0), letter(24.0)];
+        assert_eq!(line_turns(&shape, &chars), [1]);
+        assert_eq!(line_turns(&shape, &[]), [0]);
+        let [a, b] = line_on(rect, 1, true);
+        assert_eq!((a.x, a.y, b.x, b.y), (11.0, 0.0, 11.0, 36.0));
+    }
 
     fn pt(x: f32, y: f32) -> PointPt {
         PointPt { x, y }
