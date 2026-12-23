@@ -19,6 +19,8 @@ use gpui::{Action, App, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredic
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::actions::WORKSPACE;
+
 /// Bigger than any keymap a person writes.
 pub const MAX_BYTES: u64 = 256 * 1024;
 
@@ -152,12 +154,48 @@ fn typed_in_fields(user: &[UserBinding]) -> Vec<&str> {
         .collect()
 }
 
+/// Keys the user took away from part of the window (`null` for the page)
+/// and gave to an action for all of it, as Settings' Swap writes: that
+/// action, bound for the part too. There the `null` would stop the window's
+/// binding from being reached (GitHub #201).
+fn reaching_past_nulls(user: &[UserBinding]) -> Vec<UserBinding> {
+    let wide = |b: &&UserBinding| matches!(b.context.as_deref(), None | Some(WORKSPACE));
+    let plain = typed_in_fields(user);
+    user.iter()
+        .filter(|null| null.action.is_none() && !wide(null))
+        .filter(|null| {
+            // A field keeps its plain keys.
+            !(null.context.as_deref().is_some_and(|c| TYPING.contains(&c))
+                && plain.contains(&null.keys.as_str()))
+        })
+        // The part's last word on these keys is the null.
+        .filter(|null| {
+            user.iter()
+                .rfind(|u| u.keys == null.keys && u.context == null.context)
+                .is_some_and(|u| u.action.is_none())
+        })
+        .filter_map(|null| {
+            let action = user
+                .iter()
+                .filter(wide)
+                .rfind(|u| u.keys == null.keys)?
+                .action
+                .clone()?;
+            Some(UserBinding {
+                action: Some(action),
+                ..null.clone()
+            })
+        })
+        .collect()
+}
+
 /// Bind the defaults and then `user` (later bindings win). Returns what
 /// couldn't be bound, for a toast; the rest still applies.
 pub fn apply(cx: &mut App, user: &[UserBinding]) -> Vec<String> {
     let mut errors = Vec::new();
     let mut bindings = Vec::new();
-    for b in user {
+    let reaching = reaching_past_nulls(user);
+    for b in user.iter().chain(&reaching) {
         let predicate = match b.context.as_deref() {
             None => None,
             Some(c) => match KeyBindingContextPredicate::parse(c) {
@@ -312,6 +350,21 @@ mod tests {
         )
         .expect("parses");
         assert_eq!(typed_in_fields(&user), ["x", "f7", "g"]);
+    }
+
+    #[test]
+    fn a_null_with_no_wider_action_stays_a_null() {
+        let user = parse(
+            r#"[
+              { "context": "Reader", "bindings": { "n": null, "ctrl-g": null, "ctrl-k": null } },
+              { "context": "Workspace", "bindings": { "ctrl-g": "OpenSettings", "ctrl-k": null } }
+            ]"#,
+        )
+        .expect("parses");
+        let bound = reaching_past_nulls(&user);
+        assert_eq!(bound.len(), 1);
+        assert_eq!(bound[0].keys, "ctrl-g");
+        assert_eq!(bound[0].context.as_deref(), Some("Reader"));
     }
 
     #[test]

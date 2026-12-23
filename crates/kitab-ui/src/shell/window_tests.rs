@@ -548,3 +548,27 @@ fn a_renamed_file_keeps_its_pin(cx: &mut TestAppContext) {
         assert_eq!(ws.pinned_n, 1);
     });
 }
+
+/// GitHub #201: Ctrl+G swapped to Settings opens it over a document too.
+#[gpui::test]
+fn a_key_swapped_to_settings_works_on_the_page(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, true, |_| {});
+    // What the Shortcuts page writes for that swap.
+    let user = crate::keymap::parse(
+        r#"[
+          { "context": "Reader", "bindings": { "secondary-g": null } },
+          { "context": "Workspace", "bindings": { "secondary-g": "OpenSettings" } }
+        ]"#,
+    )
+    .expect("parses");
+    cx.update(|_, cx| {
+        assert!(crate::keymap::apply(cx, &user).is_empty());
+    });
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-g"
+    } else {
+        "ctrl-g"
+    });
+    settle(cx);
+    assert!(ws.read_with(cx, |ws, _| ws.settings.is_some()));
+}
