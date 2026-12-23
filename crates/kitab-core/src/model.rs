@@ -300,6 +300,9 @@ pub struct FindOptions {
 pub struct FindHit {
     pub page: u32,
     pub quads: Vec<RectPt>,
+    /// Boxes on the following page, for a hit a book's page break split
+    /// (GitHub #174). Empty otherwise.
+    pub over: Vec<RectPt>,
     /// The line the hit is on, for the results list.
     pub context: String,
 }

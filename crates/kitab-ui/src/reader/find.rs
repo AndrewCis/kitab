@@ -151,6 +151,9 @@ pub(super) struct FindState {
     /// Each hit's line of text (its block, in Markdown), keyed and ordered
     /// as `hits`: the results list's snippets (GitHub #99).
     pub lines: BTreeMap<u32, Vec<String>>,
+    /// By page: where its last hit goes on, on the page after (a book's
+    /// phrase split by a page break).
+    pub over: BTreeMap<u32, Vec<RectPt>>,
     pub total: usize,
     pub current: Option<(u32, usize)>,
     /// Pages searched so far for this query.
@@ -178,6 +181,7 @@ impl FindState {
             },
             hits: BTreeMap::new(),
             lines: BTreeMap::new(),
+            over: BTreeMap::new(),
             total: 0,
             current: None,
             scanned: 0,
@@ -283,6 +287,7 @@ impl Reader {
         self.find.generation += 1;
         self.find.hits.clear();
         self.find.lines.clear();
+        self.find.over.clear();
         self.find.total = 0;
         self.find.current = None;
         self.find.done = true;
@@ -333,6 +338,7 @@ impl Reader {
         f.generation += 1;
         f.hits.clear();
         f.lines.clear();
+        f.over.clear();
         f.total = 0;
         f.current = None;
         f.scanned = 0;
@@ -473,6 +479,9 @@ impl Reader {
                             }
                             r.find.total += hits.len();
                             first.get_or_insert((page, 0));
+                            if let Some(h) = hits.iter().find(|h| !h.over.is_empty()) {
+                                r.find.over.insert(page, h.over.clone());
+                            }
                             let (quads, lines) =
                                 hits.into_iter().map(|h| (h.quads, h.context)).unzip();
                             r.find.hits.insert(page, quads);
@@ -591,18 +600,16 @@ impl Reader {
         if !self.find.open || self.find.closing {
             return Vec::new();
         }
-        let Some(hits) = self.find.hits.get(&(ix as u32)) else {
-            return Vec::new();
-        };
+        let page = ix as u32;
         let size = self.raw_page_size(ix);
         // Every highlight on the page painted by one element: a common word
         // lights up hundreds of places, and an element each made every frame
         // lay all of them out (scrolling cost about 40 % more).
         let mut rects = Vec::new();
-        for (h, quads) in hits.iter().enumerate() {
-            let current = self.find.current == Some((ix as u32, h));
+        let mut mark = |key: (u32, usize), quads: &[RectPt]| {
             // Drawn over the page image, so always see-through: a theme's
             // highlight can be opaque (Light, Paper), which hid the words.
+            let current = self.find.current == Some(key);
             let mut color = if current {
                 st.c(|c| c.accent)
             } else {
@@ -614,6 +621,16 @@ impl Reader {
                 // A little air around the glyphs, as a marker would leave.
                 rects.push((r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0, color));
             }
+        };
+        for (h, quads) in self.find.hits.get(&page).into_iter().flatten().enumerate() {
+            mark((page, h), quads);
+        }
+        // The rest of a hit that began on the page before.
+        if let Some(before) = page.checked_sub(1)
+            && let Some(quads) = self.find.over.get(&before)
+            && let Some(last) = self.find.hits.get(&before).map(|h| h.len())
+        {
+            mark((before, last.saturating_sub(1)), quads);
         }
         if rects.is_empty() {
             return Vec::new();

@@ -1090,3 +1090,43 @@ fn latin_letters_the_book_face_lacks_are_drawn() {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
+
+/// GitHub #174: a phrase a page break splits is found once, at any size.
+#[test]
+fn a_phrase_split_between_two_pages_is_found() {
+    let words: String = (1..=750).map(|n| format!("shell{n:03} ")).collect();
+    let second: String = "<p>anchor drift</p>".into();
+    let path = epub_of(
+        "page-phrase",
+        &[
+            ("a.xhtml", &format!("<p>{words}ending</p>")),
+            ("b.xhtml", &second),
+        ],
+    );
+    let (id, info) = engine().open(&path, None).unwrap();
+    assert!(info.page_count > 2);
+    let first = engine().page_plain_text(id, 0).unwrap();
+    let next = engine().page_plain_text(id, 1).unwrap();
+    let phrase = format!(
+        "{} {}",
+        first.split_whitespace().last().unwrap(),
+        next.split_whitespace().next().unwrap()
+    );
+    let mut hits = Vec::new();
+    engine()
+        .find(id, &phrase, CASELESS, |hit| {
+            hits.push(hit);
+            true
+        })
+        .unwrap();
+    assert_eq!(hits.len(), 1, "{phrase}");
+    assert_eq!(hits[0].page, 0);
+    assert!(!hits[0].quads.is_empty() && !hits[0].over.is_empty());
+    // A new chapter is a real break.
+    let across = engine()
+        .find(id, "ending anchor", CASELESS, |_| true)
+        .unwrap();
+    assert_eq!(across, 0);
+    engine().close(id);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

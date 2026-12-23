@@ -855,6 +855,19 @@ fn quad_rect(q: &Quad) -> RectPt {
     }
 }
 
+/// Whether the text after `page` carries straight on from it: a book's next
+/// page in the same chapter. A PDF's pages have headers and footers between.
+pub(crate) fn runs_on(doc: &OpenDoc, page: u32) -> bool {
+    let next = page + 1;
+    if !doc.reflowable || next >= doc.page_count {
+        return false;
+    }
+    match &doc.pdf {
+        Handle::Other(d) => !chapter_starts(d).contains(&next),
+        Handle::Pdf(_) => false,
+    }
+}
+
 /// The page's text in reading order, with a box per character. Runs on a worker.
 pub(crate) fn page_text(doc: &OpenDoc, page: u32) -> Result<PageText, String> {
     if let Some(crate::source::Source::Djvu(d)) = doc.source.as_deref() {

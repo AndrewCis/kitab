@@ -715,18 +715,36 @@ impl Engine {
         let query = query.to_string();
         self.with_doc(doc, move |d| {
             let text = doc::page_text(d, page)?;
-            Ok(find::find_in_page(&text, &query, options)
+            let context = |hit: &find::PageHit| {
+                text.lines
+                    .get(hit.line)
+                    .map(|l| l.replace(kitab_core::SOFT_HYPHEN, "-"))
+                    .unwrap_or_default()
+            };
+            let mut hits: Vec<FindHit> = find::find_in_page(&text, &query, options)
                 .into_iter()
                 .map(|hit| FindHit {
                     page,
+                    context: context(&hit),
                     quads: hit.rects,
-                    context: text
-                        .lines
-                        .get(hit.line)
-                        .map(|l| l.replace(kitab_core::SOFT_HYPHEN, "-"))
-                        .unwrap_or_default(),
+                    over: Vec::new(),
                 })
-                .collect())
+                .collect();
+            // A book's page breaks are the layout's: a phrase goes on over
+            // them (GitHub #174).
+            if find::may_run_on(&text, &query, options)
+                && doc::runs_on(d, page)
+                && let Ok(next) = doc::page_text(d, page + 1)
+                && let Some((hit, over)) = find::find_across(&text, &next, &query, options)
+            {
+                hits.push(FindHit {
+                    page,
+                    context: context(&hit),
+                    quads: hit.rects,
+                    over,
+                });
+            }
+            Ok(hits)
         })
     }
 
