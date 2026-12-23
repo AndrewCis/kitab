@@ -7,12 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.61.0] - 2026-12-23
+
+Kitab can remember a locked PDF's password, shows the files inside a PDF, and is more careful with what it saves.
+
+Closes GitHub #114, #130, #153, #177, #193, #197, #198, #208, #222 and #223.
+
 ### Added
 - **Remember password** (GitHub #222), a tick under a locked PDF's password, off by default. The password is kept by your system (Windows Credential Manager, the macOS Keychain or the Linux keyring), never in Kitab's own files, and the PDF then opens without asking. Settings › Advanced › Saved passwords removes them all.
 - **Attachments** (GitHub #223): a PDF with files inside gets a paperclip tab in the sidebar that lists them with their size, and saves one or all of them.
 
 ### Changed
 - **Shift+click in Arrange pages picks only the run** (GitHub #198), as in a list of files.
+- **Kitab asks before saving over a file that changed on disk** (GitHub #114) while you were editing it: Overwrite or Keep editing.
+- **A text file that isn't UTF-8 is no longer saved over.** Its special characters were lost before; now Kitab says why it can't save.
+- **Merging copies of the same form keeps everyone's answers**: a field whose name is already taken gets a number.
+- **A series on Recent shows once** (GitHub #197), without a second card for the chapter it opens.
 
 ### Fixed
 - **More locked PDFs ask for their password** (GitHub #222) instead of being called damaged: those whose encryption has a name or key length of its own, and those that need repair, which refused the right password.
@@ -20,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An EPUB keeps its own look and finds its last pages** while another book is open with other text settings: its chapters could take on the other book's spacing.
 - **Page labels stay with their pages** (GitHub #193) when pages are moved, kept or deleted.
 - **Start with the last file works after quitting from Home** (GitHub #208).
+- **A link that is a year opens its page** (GitHub #130) instead of a footnote.
+- **Searching "strasse" also finds "Straße"** (GitHub #153).
+- **Home forgets a title or author removed from the file** (GitHub #177) once you open it again.
 
 ## [1.60.0] - 2026-12-23
 
