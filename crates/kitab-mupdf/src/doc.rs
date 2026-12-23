@@ -882,10 +882,16 @@ pub(crate) fn page_text(doc: &OpenDoc, page: u32) -> Result<PageText, String> {
         .to_text_page(TextPageFlags::empty())
         .map_err(|e| e.to_string())?;
     let mut text = PageText::default();
+    let mut joiner = crate::lines::Joiner::default();
     for block in stext.blocks() {
         for line in block.lines() {
-            let index = text.lines.len();
             let mut line_text = String::new();
+            if joiner.continues(&line)
+                && let Some(before) = text.lines.pop()
+            {
+                line_text = before;
+            }
+            let index = text.lines.len();
             for ch in line.chars() {
                 let Some(c) = ch.char() else { continue };
                 line_text.push(c);

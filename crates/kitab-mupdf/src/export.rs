@@ -17,6 +17,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mupdf::text_page::TextBlockType;
+
+use crate::lines::Joiner;
 use mupdf::{Colorspace, Document, Image, ImageFormat, Pixmap, TextCharFlags, TextPageFlags};
 
 /// What `to_markdown` writes.
@@ -100,16 +102,33 @@ pub fn to_text(
         let page = doc
             .load_page(page_no(index)?)
             .map_err(|e| unreadable(index, e))?;
-        let text = page
+        let stext = page
             .to_text_page(TextPageFlags::empty())
-            .and_then(|t| t.to_text())
             .map_err(|e| unreadable(index, e))?;
-        // MuPDF's text ends blocks with spaces and pages with a form feed;
-        // neither is wanted in a .txt.
-        let lines: Vec<&str> = text
-            .split('\n')
-            .map(|l| l.trim_end_matches(|c: char| c.is_whitespace() || c == '\u{c}'))
-            .collect();
+        // A line each, and a blank one after each block.
+        let mut lines: Vec<String> = Vec::new();
+        let mut joiner = Joiner::default();
+        for block in stext.blocks() {
+            if block.r#type() != TextBlockType::Text {
+                continue;
+            }
+            for line in block.lines() {
+                let text: String = line.chars().filter_map(|c| c.char()).collect();
+                if joiner.continues(&line) {
+                    // Past a block's blank line, where MuPDF made two.
+                    while lines.last().is_some_and(String::is_empty) {
+                        lines.pop();
+                    }
+                    if let Some(before) = lines.last_mut() {
+                        before.push_str(&text);
+                        continue;
+                    }
+                }
+                lines.push(text);
+            }
+            lines.push(String::new());
+        }
+        let lines: Vec<&str> = lines.iter().map(|l| l.trim_end()).collect();
         let page_text = kitab_core::join_soft_breaks(&lines.join("\n"));
         let page_text = page_text.trim_matches('\n');
         if !page_text.is_empty() {
@@ -228,6 +247,31 @@ struct Word {
 }
 
 impl Line {
+    /// Put `next`, which goes on where this line stopped, on the end of it.
+    fn append(&mut self, next: Line, spaced: bool) {
+        if spaced && let Some((text, _)) = self.spans.last_mut() {
+            text.push(' ');
+        }
+        let at = self.text().chars().count();
+        self.spans.extend(next.spans);
+        for mut w in next.words {
+            w.start += at;
+            w.end += at;
+            match self.words.last_mut() {
+                Some(last) if last.end == w.start => {
+                    last.end = w.end;
+                    last.x0 = last.x0.min(w.x0);
+                    last.x1 = last.x1.max(w.x1);
+                }
+                _ => self.words.push(w),
+            }
+        }
+        self.x0 = self.x0.min(next.x0);
+        self.x1 = self.x1.max(next.x1);
+        self.y0 = self.y0.min(next.y0);
+        self.y1 = self.y1.max(next.y1);
+    }
+
     fn text(&self) -> String {
         self.spans.iter().map(|(t, _)| t.as_str()).collect()
     }
@@ -284,13 +328,34 @@ fn read_page(
 
     let mut items = Vec::new();
     let mut pictures_here = 0u32;
+    let mut joiner = Joiner::default();
     for block in stext.blocks() {
         match block.r#type() {
             TextBlockType::Text => {
-                let lines: Vec<Line> = block
-                    .lines()
-                    .filter_map(|line| read_line(&line, sizes))
-                    .collect();
+                let mut lines: Vec<Line> = Vec::new();
+                for line in block.lines() {
+                    let joins = joiner.continues(&line);
+                    // `read_line` trims: a joined line's own first space.
+                    let spaced = line
+                        .chars()
+                        .find_map(|c| c.char())
+                        .is_some_and(char::is_whitespace);
+                    let Some(read) = read_line(&line, sizes) else {
+                        continue;
+                    };
+                    // The line before, in this block or the last one.
+                    let before = match lines.last_mut() {
+                        Some(before) => Some(before),
+                        None => match items.last_mut() {
+                            Some(Item::Text(earlier)) => earlier.last_mut(),
+                            _ => None,
+                        },
+                    };
+                    match before {
+                        Some(before) if joins => before.append(read, spaced),
+                        _ => lines.push(read),
+                    }
+                }
                 if !lines.is_empty() {
                     items.push(Item::Text(lines));
                 }
