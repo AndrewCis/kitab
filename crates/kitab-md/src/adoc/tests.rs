@@ -668,3 +668,21 @@ fn syntax_picks_the_parser_by_extension() {
     let d = Syntax::AsciiDoc.parse("= T\n\n*b*");
     assert_eq!(d.title.as_deref(), Some("T"));
 }
+
+/// GitHub #141: a reference to a titled block goes to it, not only one to a
+/// section; so does one to a block nested in another.
+#[test]
+fn references_reach_blocks_as_well_as_sections() {
+    let doc = parse(
+        "= Book\n\n<<example>>\n\n[[example]]\n.Example title\n----\nARRIVAL\n----\n\n\
+         ====\n[#inner]\nNested.\n====\n",
+    );
+    let title = doc
+        .blocks
+        .iter()
+        .rposition(|b| plain_text(b) == "Example title")
+        .unwrap();
+    assert_eq!(doc.anchor("#example"), Some(title));
+    assert_eq!(doc.anchor("#inner"), Some(doc.blocks.len() - 1));
+    assert_eq!(doc.anchor("#nowhere"), None);
+}
