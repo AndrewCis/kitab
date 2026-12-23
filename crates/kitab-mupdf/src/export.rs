@@ -59,8 +59,23 @@ pub fn to_markdown(
     password: Option<&str>,
     opts: &MarkdownOptions,
 ) -> Result<Exported, String> {
+    if is_djvu(src) {
+        return djvu_export(src, opts.pages.as_deref(), |index, text| {
+            // A DjVu has no fonts or pictures to read: its text, kept from
+            // being taken for Markdown.
+            let lines: Vec<String> = text
+                .lines()
+                .map(|l| escape_line_start(&escape_inline(l)))
+                .collect();
+            let marker = match opts.page_markers {
+                true => format!("<!-- page {} -->\n\n", u64::from(index) + 1),
+                false => String::new(),
+            };
+            format!("{marker}{}", lines.join("\n"))
+        });
+    }
     let doc = open(src, password)?;
-    let picked = pick_pages(&doc, opts.pages.as_deref())?;
+    let picked = pick_pages(total_pages(&doc)?, opts.pages.as_deref())?;
     if let Some(out) = &opts.images {
         fs::create_dir_all(&out.dir)
             .map_err(|e| format!("couldn't make the picture folder: {e}"))?;
@@ -95,8 +110,11 @@ pub fn to_text(
     password: Option<&str>,
     pages: Option<&[u32]>,
 ) -> Result<Exported, String> {
+    if is_djvu(src) {
+        return djvu_export(src, pages, |_, text| text.to_string());
+    }
     let doc = open(src, password)?;
-    let picked = pick_pages(&doc, pages)?;
+    let picked = pick_pages(total_pages(&doc)?, pages)?;
     let mut parts = Vec::with_capacity(picked.len());
     for &index in &picked {
         let page = doc
@@ -168,13 +186,51 @@ fn open(src: &Path, password: Option<&str>) -> Result<Document, String> {
     Ok(doc)
 }
 
-/// The 0-based pages to read, checked against the document.
-fn pick_pages(doc: &Document, pages: Option<&[u32]>) -> Result<Vec<u32>, String> {
-    let total = doc
-        .page_count()
+fn is_djvu(src: &Path) -> bool {
+    src.extension()
+        .and_then(|e| e.to_str())
+        .and_then(kitab_core::Format::from_extension)
+        == Some(kitab_core::Format::Djvu)
+}
+
+/// The text layer of a DjVu's pages (MuPDF can't read DjVu), each page made
+/// into its part by `part`; pages without text are left out.
+fn djvu_export(
+    src: &Path,
+    pages: Option<&[u32]>,
+    part: impl Fn(u32, &str) -> String,
+) -> Result<Exported, String> {
+    let source = crate::source::read(src, true)
+        .map_err(|_| "this file couldn't be opened: it's damaged or not a document".to_string())?;
+    let crate::source::Source::Djvu(doc) = source.as_ref() else {
+        return Err("this file couldn't be opened: it's damaged or not a document".into());
+    };
+    let picked = pick_pages(count(doc.page_count()), pages)?;
+    let mut parts = Vec::new();
+    for &index in &picked {
+        let lines = crate::djvu::page_text(doc, index as usize).lines;
+        let text = lines.join("\n");
+        let text = text.trim_matches('\n');
+        if !text.trim().is_empty() {
+            parts.push(part(index, text));
+        }
+    }
+    Ok(Exported {
+        text: one_newline(&parts.join("\n\n")),
+        pages: count(picked.len()),
+        images: 0,
+    })
+}
+
+fn total_pages(doc: &Document) -> Result<u32, String> {
+    doc.page_count()
         .ok()
         .and_then(|n| u32::try_from(n).ok())
-        .ok_or("couldn't count the document's pages")?;
+        .ok_or_else(|| "couldn't count the document's pages".into())
+}
+
+/// The 0-based pages to read, checked against the document.
+fn pick_pages(total: u32, pages: Option<&[u32]>) -> Result<Vec<u32>, String> {
     match pages {
         None => Ok((0..total).collect()),
         Some([]) => Err("no pages were chosen".into()),

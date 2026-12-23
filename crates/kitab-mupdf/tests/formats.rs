@@ -1130,3 +1130,29 @@ fn a_phrase_split_between_two_pages_is_found() {
     engine().close(id);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// GitHub #125: Export as text, `kitab text` and Export as Markdown read a
+/// DjVu's own text layer; MuPDF, which they opened it with, has no DjVu.
+#[test]
+fn a_djvus_text_exports() {
+    use kitab_mupdf::export::{MarkdownOptions, to_markdown, to_text};
+    let djvu = fixtures_dir().join("other/11-scan-cyrillic.djvu");
+    let all = to_text(&djvu, None, None).unwrap();
+    assert_eq!(all.pages, 12);
+    assert!(all.text.contains("углекислота"), "{:.200}", all.text);
+    let one = to_text(&djvu, None, Some(&[5])).unwrap();
+    assert_eq!(one.pages, 1);
+    assert!(!one.text.trim().is_empty() && all.text.contains(one.text.trim()));
+    let opts = MarkdownOptions {
+        pages: Some(vec![5]),
+        page_markers: true,
+        ..Default::default()
+    };
+    let md = to_markdown(&djvu, None, &opts).unwrap();
+    assert!(
+        md.text.starts_with("<!-- page 6 -->\n\n"),
+        "{:.80}",
+        md.text
+    );
+    assert!(to_text(&djvu, None, Some(&[12])).is_err());
+}
