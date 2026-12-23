@@ -53,6 +53,9 @@ pub struct FormField {
     pub value: String,
     /// A checkbox or radio button that is on.
     pub on: bool,
+    /// For a radio button whose group is answered on another page: the
+    /// button that is on, as (page, index).
+    pub on_elsewhere: Option<(u32, u32)>,
     pub read_only: bool,
 }
 

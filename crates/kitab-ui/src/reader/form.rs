@@ -115,38 +115,12 @@ impl Reader {
 
     /// Fill in a field (a click or typing): recorded for undo (Ctrl+Z).
     fn set_field(&mut self, field: &FormField, value: FieldValue, cx: &mut Context<Self>) {
-        let before = match &field.kind {
-            FieldKind::Check | FieldKind::Radio => FieldValue::Checked(field.on),
-            FieldKind::Choice { .. } => FieldValue::Choice(field.value.clone()),
-            _ => FieldValue::Text(field.value.clone()),
-        };
+        let before = undo_of(field, &value, self.form.fields.get(&field.page));
         let after = FieldEdit {
             page: field.page,
             index: field.index,
             value: value.clone(),
         };
-        // A radio turned on: undo turns the one that was on before back on.
-        let before = match (&field.kind, &value) {
-            (FieldKind::Radio, FieldValue::Checked(true)) => self
-                .form
-                .fields
-                .get(&field.page)
-                .and_then(|fs| {
-                    fs.iter()
-                        .find(|f| f.name == field.name && f.on && f.index != field.index)
-                })
-                .map(|was| FieldEdit {
-                    page: was.page,
-                    index: was.index,
-                    value: FieldValue::Checked(true),
-                }),
-            _ => None,
-        }
-        .unwrap_or(FieldEdit {
-            page: field.page,
-            index: field.index,
-            value: before,
-        });
         if before != after {
             self.markup
                 .undo
@@ -558,6 +532,35 @@ impl Reader {
     }
 }
 
+/// The edit that takes `field` back to what it holds, before it gets `value`.
+/// `page` is what's known of the fields on its page.
+fn undo_of(field: &FormField, value: &FieldValue, page: Option<&Rc<Vec<FormField>>>) -> FieldEdit {
+    // A radio turned on: undo turns the one that was on before back on, on
+    // this page or another.
+    if field.kind == FieldKind::Radio && *value == FieldValue::Checked(true) {
+        let here = page.and_then(|all| {
+            all.iter()
+                .find(|f| f.name == field.name && f.on && f.index != field.index)
+        });
+        if let Some((page, index)) = here.map(|f| (f.page, f.index)).or(field.on_elsewhere) {
+            return FieldEdit {
+                page,
+                index,
+                value: FieldValue::Checked(true),
+            };
+        }
+    }
+    FieldEdit {
+        page: field.page,
+        index: field.index,
+        value: match &field.kind {
+            FieldKind::Check | FieldKind::Radio => FieldValue::Checked(field.on),
+            FieldKind::Choice { .. } => FieldValue::Choice(field.value.clone()),
+            _ => FieldValue::Text(field.value.clone()),
+        },
+    }
+}
+
 /// A text or list value typed into widget `index` of `page` shows in every
 /// widget of the same name: they are one field (`FormField::name`).
 fn mirror_value(
@@ -609,8 +612,22 @@ mod tests {
             },
             value: String::new(),
             on: false,
+            on_elsewhere: None,
             read_only: false,
         }
+    }
+
+    #[test]
+    fn undo_turns_the_radio_on_another_page_back_on() {
+        let radio = FormField {
+            page: 1,
+            kind: FieldKind::Radio,
+            on_elsewhere: Some((0, 3)),
+            ..field(2, 0.0, 0.0)
+        };
+        let before = undo_of(&radio, &FieldValue::Checked(true), None);
+        assert_eq!((before.page, before.index), (0, 3));
+        assert_eq!(before.value, FieldValue::Checked(true));
     }
 
     #[test]

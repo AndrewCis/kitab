@@ -143,6 +143,7 @@ fn describe(page_ix: u32, index: u32, w: &PdfWidget) -> Option<FormField> {
         rect: rect_of(w),
         value: w.value().ok().flatten().unwrap_or_default(),
         on,
+        on_elsewhere: None,
         read_only: w.is_readonly().unwrap_or(false) || flags.contains(FieldFlags::READ_ONLY),
     })
 }
@@ -150,11 +151,68 @@ fn describe(page_ix: u32, index: u32, w: &PdfWidget) -> Option<FormField> {
 /// The form fields on one page (0-based), in file order. Runs on a worker.
 pub(crate) fn fields(pdf: &PdfDocument, page_ix: u32) -> Result<Vec<FormField>, String> {
     let p = page(pdf, page_ix)?;
-    Ok(p.widgets()
+    let mut out: Vec<FormField> = p
+        .widgets()
         .take(MAX_WIDGETS)
         .enumerate()
         .filter_map(|(i, w)| describe(page_ix, u32::try_from(i).ok()?, &w))
-        .collect())
+        .collect();
+    on_elsewhere(pdf, &p, &mut out);
+    Ok(out)
+}
+
+/// Note on each radio button whose group has none on here where the one that
+/// is on sits (undo turns it back on, and its page may not have been read).
+fn on_elsewhere(pdf: &PdfDocument, p: &PdfPage, fields: &mut [FormField]) {
+    let radio_on: HashSet<&str> = fields
+        .iter()
+        .filter(|f| f.kind == FieldKind::Radio && f.on)
+        .map(|f| f.name.as_str())
+        .collect();
+    // The object number of the button that is on, by group name.
+    let mut wanted: Vec<(String, i32)> = Vec::new();
+    for (i, w) in p.widgets().take(MAX_WIDGETS).enumerate() {
+        let Some(f) = fields.iter().find(|f| f.index as usize == i) else {
+            continue;
+        };
+        if f.kind != FieldKind::Radio
+            || radio_on.contains(f.name.as_str())
+            || wanted.iter().any(|(name, _)| *name == f.name)
+        {
+            continue;
+        }
+        let on = widgets_of(&field_of(&w.annotation().object()))
+            .into_iter()
+            .find(|(_, o)| {
+                o.get_dict("AS")
+                    .ok()
+                    .flatten()
+                    .and_then(|a| name_of(&a))
+                    .is_some_and(|s| s != "Off")
+            });
+        if let Some((number, _)) = on {
+            wanted.push((f.name.clone(), number));
+        }
+    }
+    if wanted.is_empty() {
+        return;
+    }
+    let mut at: Vec<(&str, (u32, u32))> = Vec::new();
+    for n in pages_listing(pdf, wanted.iter().map(|(_, n)| *n).collect()) {
+        let Ok(other) = page(pdf, n) else { continue };
+        for (i, w) in other.widgets().take(MAX_WIDGETS).enumerate() {
+            let number = w.annotation().object().as_indirect().ok();
+            if let Some((name, _)) = wanted.iter().find(|(_, n)| Some(*n) == number) {
+                at.push((name, (n, i as u32)));
+            }
+        }
+    }
+    for f in fields.iter_mut().filter(|f| f.kind == FieldKind::Radio) {
+        f.on_elsewhere = at
+            .iter()
+            .find(|(name, _)| *name == f.name)
+            .map(|(_, place)| *place);
+    }
 }
 
 /// The object widget `obj` takes its field from: itself, or the first
@@ -785,6 +843,52 @@ mod tests {
             let drawn = look(&pdf, n, 0);
             assert!(drawn.contains("(Mint)"), "page {n}: {drawn}");
         }
+    }
+
+    #[test]
+    fn a_radio_group_says_which_button_is_on_on_another_page() {
+        const PAGES: usize = 3;
+        let parent = 3 + PAGES + 2;
+        let widget = |state: &str, now: &str| {
+            format!(
+                "<< /Type /Annot /Subtype /Widget /Parent {parent} 0 R /Rect [20 200 40 220] \
+                 /AS /{now} /AP << /N << /{state} {0} 0 R /Off {0} 0 R >> >> >>",
+                parent + 1
+            )
+        };
+        let (apple, pear) = (widget("Apple", "Apple"), widget("Pear", "Off"));
+        let field = format!(
+            "<< /T (choice) /FT /Btn /Ff 49152 /V /Apple /Kids [{} 0 R {} 0 R] >>",
+            3 + PAGES,
+            4 + PAGES
+        );
+        let stream = crate::test_pdf::stream("/Type /XObject /BBox [0 0 20 20]", "");
+        let stream = stream.replace("/XObject", "/XObject /Subtype /Form");
+        let bytes = form_pdf(
+            PAGES,
+            &format!("{parent} 0 R"),
+            &[(0, &apple), (2, &pear)],
+            &[&field, &stream],
+        );
+        let pdf = PdfDocument::from_bytes(&bytes).expect("opens");
+        let second = find(&pdf, 2, "choice");
+        assert!(!second.on);
+        assert_eq!(second.on_elsewhere, Some((0, 0)));
+        assert_eq!(find(&pdf, 0, "choice").on_elsewhere, None);
+        // Choose Pear, then put back what was on: what undo does.
+        let (page, index) = second.on_elsewhere.expect("on elsewhere");
+        let edits = [
+            edit(&second, FieldValue::Checked(true)),
+            FieldEdit {
+                page,
+                index,
+                value: FieldValue::Checked(true),
+            },
+        ];
+        let again = saved("split-radio", &bytes, &edits);
+        assert!(find(&again, 0, "choice").on);
+        assert!(!find(&again, 2, "choice").on);
+        assert_eq!(find(&again, 0, "choice").value, "Apple");
     }
 
     #[test]
