@@ -5,6 +5,7 @@
 //! offsets on character boundaries; the IME speaks UTF-16, so conversions live
 //! here too.
 
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -335,7 +336,12 @@ impl EditBuffer {
             let to = if word {
                 self.word_left(self.head)
             } else {
-                self.prev_char(self.head)
+                // One code point, not the whole letter: a mark or vowel
+                // sign can be taken off and typed again.
+                self.text[..self.head]
+                    .char_indices()
+                    .next_back()
+                    .map_or(0, |(i, _)| i)
             };
             self.anchor = to;
         }
@@ -357,42 +363,40 @@ impl EditBuffer {
         }
     }
 
+    /// The letter before `o` as it is seen, its accents and marks with it
+    /// (GitHub #178).
     fn prev_char(&self, o: usize) -> usize {
-        self.text[..o]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i)
+        GraphemeCursor::new(o, self.text.len(), true)
+            .prev_boundary(&self.text, 0)
+            .ok()
+            .flatten()
+            .unwrap_or(0)
     }
 
     fn next_char(&self, o: usize) -> usize {
-        self.text[o..]
-            .chars()
-            .next()
-            .map_or(o, |c| o + c.len_utf8())
+        GraphemeCursor::new(o, self.text.len(), true)
+            .next_boundary(&self.text, 0)
+            .ok()
+            .flatten()
+            .unwrap_or(o)
     }
 
     fn word_left(&self, o: usize) -> usize {
-        let before = &self.text[..o];
-        let trimmed = before.trim_end_matches(|c: char| !c.is_alphanumeric());
-        let word_start = trimmed
-            .char_indices()
+        self.text[..o]
+            .grapheme_indices(true)
             .rev()
-            .find(|(_, c)| !c.is_alphanumeric())
-            .map_or(0, |(i, c)| i + c.len_utf8());
-        word_start.min(o)
+            .skip_while(|(_, g)| !starts(g, char::is_alphanumeric))
+            .take_while(|(_, g)| starts(g, char::is_alphanumeric))
+            .last()
+            .map_or(0, |(i, _)| i)
     }
 
     fn word_right(&self, o: usize) -> usize {
-        let after = &self.text[o..];
-        let skip = after.len()
-            - after
-                .trim_start_matches(|c: char| !c.is_alphanumeric())
-                .len();
-        let rest = &after[skip..];
-        let word = rest
-            .find(|c: char| !c.is_alphanumeric())
-            .unwrap_or(rest.len());
-        o + skip + word
+        self.text[o..]
+            .grapheme_indices(true)
+            .skip_while(|(_, g)| !starts(g, char::is_alphanumeric))
+            .find(|(_, g)| !starts(g, char::is_alphanumeric))
+            .map_or(self.text.len(), |(i, _)| o + i)
     }
 
     fn set_head(&mut self, to: usize, select: bool) {
@@ -427,10 +431,10 @@ impl EditBuffer {
         self.goal_col = None;
     }
 
-    /// Characters from the line start to `offset`.
+    /// Letters, as seen, from the line start to `offset`.
     fn col(&self, offset: usize) -> usize {
         let line = self.line_of(offset);
-        self.text[self.lines[line]..offset].chars().count()
+        self.text[self.lines[line]..offset].graphemes(true).count()
     }
 
     /// The offset `col` characters into line `line` (or its end).
@@ -452,7 +456,9 @@ impl EditBuffer {
         } else if line as usize >= self.line_count() {
             self.text.len()
         } else {
-            self.offset_at(line as usize, col)
+            let r = self.line_range(line as usize);
+            let s = &self.text[r.clone()];
+            r.start + s.grapheme_indices(true).nth(col).map_or(s.len(), |(i, _)| i)
         };
         let goal = self.goal_col;
         self.set_head(to, select);
@@ -510,13 +516,15 @@ impl EditBuffer {
         let o = self.clamp(offset);
         let is_word = |c: char| c.is_alphanumeric() || c == '_';
         let start = self.text[..o]
-            .char_indices()
+            .grapheme_indices(true)
             .rev()
-            .find(|(_, c)| !is_word(*c))
-            .map_or(0, |(i, c)| i + c.len_utf8());
+            .take_while(|(_, g)| starts(g, is_word))
+            .last()
+            .map_or(o, |(i, _)| i);
         let end = self.text[o..]
-            .find(|c: char| !is_word(c))
-            .map_or(self.text.len(), |i| o + i);
+            .grapheme_indices(true)
+            .find(|(_, g)| !starts(g, is_word))
+            .map_or(self.text.len(), |(i, _)| o + i);
         start..end
     }
 
@@ -604,9 +612,59 @@ impl EditBuffer {
     }
 }
 
+/// Whether the letter `g` is of the kind `f` says, by its base character.
+fn starts(g: &str, f: impl Fn(char) -> bool) -> bool {
+    g.chars().next().is_some_and(f)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GitHub #178: the same word selects the same, however it is encoded.
+    #[test]
+    fn a_letter_and_its_accent_move_as_one() {
+        for word in ["Caf\u{e9}ine", "Cafe\u{301}ine"] {
+            let mut b = EditBuffer::new(format!("x {word}"));
+            b.end(true, false);
+            b.left(true, true);
+            assert_eq!(b.selected_text(), word);
+            b.click(2, false);
+            b.right(true, true);
+            assert_eq!(b.selected_text(), word);
+            assert_eq!(b.word_range(4), 2..b.text().len());
+        }
+        let mut b = EditBuffer::new("Ae\u{301}B".into());
+        b.end(true, false);
+        b.left(false, false);
+        b.left(false, true);
+        assert_eq!(b.selected_text(), "e\u{301}");
+        b.click(1, false);
+        b.right(false, true);
+        assert_eq!(b.selected_text(), "e\u{301}");
+        b.click(1, false);
+        b.delete(false);
+        assert_eq!(b.text(), "AB");
+    }
+
+    #[test]
+    fn up_and_down_count_letters_as_seen() {
+        let mut b = EditBuffer::new("e\u{301}e\u{301}x\nabc".into());
+        b.click(b.text().len() - 1, false);
+        b.vertical(-1, false);
+        assert_eq!(b.selection().start, "e\u{301}e\u{301}".len());
+        b.vertical(1, false);
+        assert_eq!(b.selection().start, b.text().len() - 1);
+    }
+
+    /// Backspace still takes one mark at a time, to retype a vowel sign.
+    #[test]
+    fn backspace_takes_the_last_mark_only() {
+        let mut b = EditBuffer::new("\u{995}\u{9bf}".into());
+        b.end(true, false);
+        b.backspace(false);
+        assert_eq!(b.text(), "\u{995}");
+    }
 
     #[test]
     fn saving_keeps_the_files_own_line_endings() {
