@@ -961,3 +961,26 @@ fn a_reopened_book_finds_its_chapter_at_another_width(cx: &mut TestAppContext) {
     resize_book(1180.0, cx);
     assert_eq!(shown(&ws, cx), (12, 26));
 }
+
+/// GitHub #180: GPUI's own prompt (Linux without a native one) must wrap a
+/// long list of files inside its box, not cut it off.
+#[gpui::test]
+fn the_fallback_prompt_wraps_a_long_detail(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx, false, |_| {});
+    let detail = "meeting-notes.md, weekly-plan.md, inventory.md, ".repeat(3);
+    let _answer = cx.update(|window, cx| {
+        cx.set_prompt_builder(gpui::fallback_prompt_renderer);
+        window.prompt(
+            gpui::PromptLevel::Info,
+            "Kitab closed unexpectedly",
+            Some(&detail),
+            &["Restore", "Let them go"],
+            cx,
+        )
+    });
+    settle(cx);
+    let shown = cx.debug_bounds("prompt-detail").expect("the detail shows");
+    // The box is 288 px with 12 px of padding on each side.
+    assert!(shown.size.width <= px(264.0), "{:?}", shown.size);
+    assert!(shown.size.height > px(40.0), "{:?}", shown.size);
+}

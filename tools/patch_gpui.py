@@ -71,6 +71,9 @@ an environment switch to turn it off so it can still be benchmarked:
           entrance with a delay, then without) resumed at a step it no longer
           had, and the index panicked, which took Kitab down (GitHub #77). It
           goes on at its last step instead.
+  Prompt  Linux without a native dialog: a long detail line ran out of GPUI's
+          own prompt and was cut off, so the recovery prompt didn't name all
+          the files (GitHub #180). It wraps now.
   Comics  MuPDF's comic reader (ZIP and TAR) added up a run of digits in an
           int, so timestamp names came out of order (GitHub #135), and counted
           Finder's `__MACOSX/` and `._` files as pages, which drew blank
@@ -693,6 +696,7 @@ struct WindowInvalidatorInner {"""),
     display_gone_patch()
     mac_pinch_patch()
     password_store_patch()
+    prompt_wrap_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
     mupdf_sys_arm64()
@@ -2139,6 +2143,22 @@ def prompt_click_backport() -> None:
                         cx.emit(PromptResponse(ix));
                         cx.stop_propagation(); // Kitab backport (zed#41442)
                     }))"""),
+    ])
+
+
+def prompt_wrap_patch() -> None:
+    """GPUI's own prompt (Linux without a native one) is 288 px wide, and its
+    detail, a flex item with no minimum width of its own, didn't wrap: the
+    recovery prompt's list of files was cut off (GitHub #180)."""
+    edit("src/window/prompts.rs", [
+        ("""                    .child(div().child(detail))""",
+         """                    // Kitab: as wide as the box at most, so it wraps.
+                    .child(
+                        div()
+                            .min_w_0()
+                            .debug_selector(|| "prompt-detail".into())
+                            .child(detail),
+                    )"""),
     ])
 
 
