@@ -336,7 +336,7 @@ impl Reader {
     }
 
     /// Follow a link in a Markdown document.
-    fn md_follow(&mut self, target: &str, cx: &mut Context<Self>) {
+    pub(crate) fn md_follow(&mut self, target: &str, cx: &mut Context<Self>) {
         let Some(md) = self.md.as_ref() else { return };
         if let Some(label) = target.strip_prefix("fn:") {
             let at = md
@@ -364,10 +364,13 @@ impl Reader {
             return;
         }
         // A relative path: open it in Kitab (another tab).
-        let path = target.split('#').next().unwrap_or("");
+        let (path, anchor) = match target.split_once('#') {
+            Some((path, a)) => (path, Some(a.to_string()).filter(|a| !a.is_empty())),
+            None => (target, None),
+        };
         if !path.is_empty() {
             let path = md.dir.join(super::vault::local_name(&md.dir, path));
-            cx.emit(ReaderEvent::OpenPath(super::vault::tidy(&path)));
+            cx.emit(ReaderEvent::OpenPath(super::vault::tidy(&path), anchor));
         }
     }
 

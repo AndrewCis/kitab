@@ -984,3 +984,40 @@ fn the_fallback_prompt_wraps_a_long_detail(cx: &mut TestAppContext) {
     assert!(shown.size.width <= px(264.0), "{:?}", shown.size);
     assert!(shown.size.height > px(40.0), "{:?}", shown.size);
 }
+
+/// GitHub #182: a link to a heading in another file goes to the heading,
+/// whether that file was closed or already had a tab.
+#[gpui::test]
+fn a_link_to_another_files_heading_goes_to_it(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("kitab-182-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let paragraphs: String = (0..35).map(|i| format!("Paragraph {i}.\n\n")).collect();
+    std::fs::write(
+        dir.join("index.md"),
+        "# Index\n\n[go](chapter.md#destination)\n",
+    )
+    .expect("written");
+    std::fs::write(
+        dir.join("chapter.md"),
+        format!("# Chapter\n\n{paragraphs}## Destination\n\nArrival.\n\n{paragraphs}"),
+    )
+    .expect("written");
+    let index = dir.join("index.md");
+    let (ws, cx) = window_on(cx, index.to_str(), |_| {});
+    let follow = |cx: &mut VisualTestContext| {
+        let r = reader(&ws, cx);
+        r.update(cx, |r, cx| r.md_follow("chapter.md#destination", cx));
+        settle(cx);
+        reader(&ws, cx).read_with(cx, |r, _| (r.path.clone(), r.current_page()))
+    };
+    // The heading follows the title and 35 paragraphs.
+    let (path, at) = follow(cx);
+    assert!(path.ends_with("chapter.md"), "{path:?}");
+    assert_eq!(at, 36, "a file that wasn't open");
+    reader(&ws, cx).update(cx, |r, cx| r.jump(3, cx));
+    settle(cx);
+    ws.update_in(cx, |ws, window, cx| ws.open_tab(index.clone(), window, cx));
+    settle(cx);
+    assert_eq!(follow(cx).1, 36, "a tab already open");
+    std::fs::remove_dir_all(&dir).expect("removed");
+}

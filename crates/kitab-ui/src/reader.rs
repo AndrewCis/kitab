@@ -179,7 +179,7 @@ pub enum ReaderEvent {
     Forget,
     Locate,
     /// A link in a Markdown document points at another file: open it in a tab.
-    OpenPath(PathBuf),
+    OpenPath(PathBuf, Option<String>),
     /// Zoom in a book changed the text size (points), for every book.
     BookText(f32),
     /// Presentation mode started or ended (the workspace goes full screen).
@@ -487,6 +487,8 @@ pub struct Reader {
     placing: bool,
     /// A page to show once the document is laid out (a library search hit).
     pending_page: Option<u32>,
+    /// A `#heading` a link to this file asked for, until it has loaded.
+    pending_anchor: Option<String>,
     /// The book style the document was opened in.
     opened_style: kitab_core::BookStyle,
     /// The anchor page's scale (×1000) and rotation at the last relayout:
@@ -813,6 +815,7 @@ impl Reader {
             attachments: Vec::new(),
             placing: false,
             pending_page: None,
+            pending_anchor: None,
             opened_style: kitab_core::BookStyle::DEFAULT,
             layout_sig: None,
             file_annots: None,
@@ -2250,6 +2253,26 @@ impl Reader {
             self.restore = None;
         }
         cx.notify();
+    }
+
+    /// Go to what `#anchor` names in a Markdown document, now or once it has
+    /// loaded. An anchor the document doesn't have leaves the place alone.
+    pub fn show_anchor(&mut self, anchor: String, cx: &mut Context<Self>) {
+        self.pending_anchor = Some(anchor);
+        if self.status == Status::Open && self.viewport.0 > 0.0 {
+            self.go_to_pending_anchor(cx);
+        }
+        cx.notify();
+    }
+
+    fn go_to_pending_anchor(&mut self, cx: &mut Context<Self>) {
+        let at = self
+            .pending_anchor
+            .take()
+            .and_then(|a| self.md.as_ref()?.doc.anchor(&a));
+        if let Some(at) = at {
+            self.jump(at, cx);
+        }
     }
 
     /// Keep the document's text for library search, a little after it
@@ -4011,6 +4034,7 @@ impl Reader {
             if let Some(page) = self.pending_page.take() {
                 self.jump(page as usize, cx);
             }
+            self.go_to_pending_anchor(cx);
         }
         let inset = st.top_inset();
         let gap = self.wanted_page_gap(&st);

@@ -1067,7 +1067,13 @@ impl Workspace {
                         }
                         this.locate(path, window, cx);
                     }
-                    ReaderEvent::OpenPath(path) => this.open_tab(path.clone(), window, cx),
+                    ReaderEvent::OpenPath(path, anchor) => {
+                        this.open_tab(path.clone(), window, cx);
+                        let tab = this.tabs.iter().find(|t| &t.read(cx).path == path);
+                        if let (Some(tab), Some(anchor)) = (tab.cloned(), anchor.clone()) {
+                            tab.update(cx, |r, cx| r.show_anchor(anchor, cx));
+                        }
+                    }
                     ReaderEvent::Presenting(on) => this.set_presenting(*on, window, cx),
                     ReaderEvent::SidebarHover(on) => {
                         this.peek_hover(side_peek::Spot::Button, *on, cx)
