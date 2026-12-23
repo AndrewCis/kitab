@@ -71,6 +71,8 @@ an environment switch to turn it off so it can still be benchmarked:
           entrance with a delay, then without) resumed at a step it no longer
           had, and the index panicked, which took Kitab down (GitHub #77). It
           goes on at its last step instead.
+  Comics  MuPDF's comic reader (ZIP and TAR) added up a run of digits in an
+          int, so timestamp names came out of order (GitHub #135).
   Rigid   Text shook while a list scrolled: each line of text is drawn at a
           whole pixel, rounded on its own, so when the list had moved by part
           of a pixel some lines stepped a frame before their neighbours. A
@@ -698,6 +700,7 @@ struct WindowInvalidatorInner {"""),
     mupdf_combo_labels()
     mupdf_soft_hyphen()
     mupdf_epub_hash_names()
+    mupdf_comic_pages()
 
 
 def password_store_patch() -> None:
@@ -1943,6 +1946,49 @@ def mupdf_epub_hash_names() -> None:
         sys.exit("epub-doc.c: patch anchor not found: epub_resolve_link")
     path.write_text(s.replace(old, new), encoding="utf8", newline="")
     print("patched MuPDF: '#' in an EPUB chapter's name")
+
+
+def mupdf_comic_pages() -> None:
+    """MuPDF's comic reader (ZIP and TAR comics) added up a run of digits in
+    an int, so 13-digit timestamps overflowed and pages came out of order
+    (GitHub #135). Runs are now compared by length, then digit by digit, as
+    Kitab's own reader does (comic.rs, `natural_cmp`)."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "cbz" / "mucbz.c"
+    s = path.read_text(encoding="utf8")
+    for old, new in [
+        ("""			x = *a++ - '0';
+			while (cbz_isdigit(*a))
+				x = x * 10 + *a++ - '0';
+			y = *b++ - '0';
+			while (cbz_isdigit(*b))
+				y = y * 10 + *b++ - '0';
+		}""",
+         """			/* Kitab: without adding them up, which overflows. */
+			const char *na, *nb;
+			int order;
+			while (*a == '0' && cbz_isdigit(a[1]))
+				a++;
+			while (*b == '0' && cbz_isdigit(b[1]))
+				b++;
+			na = a;
+			nb = b;
+			while (cbz_isdigit(*a))
+				a++;
+			while (cbz_isdigit(*b))
+				b++;
+			if (a - na != b - nb)
+				return a - na < b - nb ? -1 : 1;
+			order = memcmp(na, nb, a - na);
+			if (order != 0)
+				return order < 0 ? -1 : 1;
+			continue;
+		}"""),
+    ]:
+        if s.count(old) != 1:
+            sys.exit(f"mucbz.c: patch anchor not found: {old[:60]!r}")
+        s = s.replace(old, new)
+    path.write_text(s, encoding="utf8", newline="")
+    print("patched MuPDF: comic pages")
 
 
 def glyph_offsets_backport() -> None:

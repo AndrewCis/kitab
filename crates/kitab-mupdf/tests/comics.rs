@@ -136,3 +136,22 @@ fn a_turned_picture_shows_upright_beside_a_webp_page() {
         let _ = std::fs::remove_file(mixed);
     }
 }
+
+/// GitHub #135: 13-digit names overflowed MuPDF's sort and swapped places.
+#[test]
+fn timestamp_named_pages_keep_their_order() {
+    let path = zip(
+        "stamps.cbz",
+        &[
+            ("Scan_1767398400000.jpg", &jpeg(6)),
+            ("Scan_1767312000000.jpg", &jpeg(1)),
+            ("Scan_01767312000001.jpg", &jpeg(6)),
+        ],
+    );
+    let (id, info) = engine().open(&path, None).unwrap();
+    let wide: Vec<bool> = info.page_sizes.iter().map(|s| s.w > s.h).collect();
+    engine().close(id);
+    let _ = std::fs::remove_file(path);
+    // By number: …000000 (wide), …000001, …400000 (both tall).
+    assert_eq!(wide, [true, false, false]);
+}
