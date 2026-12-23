@@ -48,6 +48,7 @@ mod source;
 mod test_pdf;
 pub use source::{open_first_page, reads_itself, register as register_handlers, zip_reads_itself};
 mod abort;
+pub mod attachments;
 pub mod epub;
 mod ffi;
 mod find;
