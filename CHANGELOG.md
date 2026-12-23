@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Remember password** (GitHub #222), a tick under a locked PDF's password, off by default. The password is kept by your system (Windows Credential Manager, the macOS Keychain or the Linux keyring), never in Kitab's own files, and the PDF then opens without asking. Settings › Advanced › Saved passwords removes them all.
+- **Attachments** (GitHub #223): a PDF with files inside gets a paperclip tab in the sidebar that lists them with their size, and saves one or all of them.
+
 ### Changed
 - **Shift+click in Arrange pages picks only the run** (GitHub #198), as in a list of files.
 

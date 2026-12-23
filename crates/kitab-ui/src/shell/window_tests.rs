@@ -14,15 +14,26 @@ use kitab_core::{
 
 const PAGES: u32 = 12;
 
-/// An engine whose every file has [`PAGES`] blank pages.
+/// An engine whose every file has [`PAGES`] blank pages. One called
+/// "locked.pdf" needs the password "kitab", and has two attachments.
 struct Blank;
+
+fn is_locked(path: &std::path::Path) -> bool {
+    path.ends_with("locked.pdf")
+}
 
 impl DocEngine for Blank {
     fn open(
         &self,
-        _: &std::path::Path,
-        _: Option<&str>,
+        path: &std::path::Path,
+        password: Option<&str>,
     ) -> Result<(crate::DocHandle, DocInfo), OpenError> {
+        match password {
+            _ if !is_locked(path) => {}
+            None => return Err(OpenError::NeedsPassword),
+            Some("kitab") => {}
+            Some(_) => return Err(OpenError::WrongPassword),
+        }
         let info = DocInfo {
             format: Format::Pdf,
             title: None,
@@ -80,6 +91,34 @@ impl DocEngine for Blank {
     ) -> Result<(), String> {
         Err("blank".into())
     }
+    fn attachments(
+        &self,
+        path: &std::path::Path,
+        _: Option<&str>,
+    ) -> Result<Vec<kitab_core::Attachment>, String> {
+        let file = |name: &str, page, object| kitab_core::Attachment {
+            name: name.into(),
+            description: None,
+            size: Some(2048),
+            page,
+            object,
+        };
+        Ok(if is_locked(path) {
+            vec![file("figures.csv", None, 1), file("photo.jpg", Some(6), 2)]
+        } else {
+            Vec::new()
+        })
+    }
+    fn save_attachment(
+        &self,
+        _: &std::path::Path,
+        password: Option<&str>,
+        file: &kitab_core::Attachment,
+        out: &std::path::Path,
+    ) -> Result<(), String> {
+        assert_eq!(password, Some("kitab"), "opened with its password");
+        std::fs::write(out, &file.name).map_err(|e| e.to_string())
+    }
     fn merge(&self, _: &[(PathBuf, Option<String>)], _: &std::path::Path) -> Result<u32, String> {
         Err("blank".into())
     }
@@ -125,6 +164,16 @@ fn window(
     doc: bool,
     change: impl FnOnce(&mut Style),
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
+    // Any file that's there: its pages come from `Blank`.
+    window_on(cx, doc.then_some("Cargo.toml.pdf"), change)
+}
+
+/// [`window`] with the file called `file` open.
+fn window_on<'a>(
+    cx: &'a mut TestAppContext,
+    file: Option<&str>,
+    change: impl FnOnce(&mut Style),
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let mut settings = Settings::default();
     // Its end state at once.
     settings.animations = false;
@@ -137,18 +186,17 @@ fn window(
         cx.set_global(SettingsSink(Arc::new(|_| {})));
         crate::actions::bind_default_keys(cx);
     });
-    let files = if doc {
-        // Any file that's there: its pages come from `Blank`.
-        vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml.pdf")]
-    } else {
-        Vec::new()
-    };
+    let files = file.map(in_crate).into_iter().collect();
     let (ws, cx) = cx.add_window_view(|window, cx| {
         Workspace::new(Arc::new(Blank), Arc::new(Shelves), files, window, cx)
     });
     cx.simulate_resize(size(px(1180.0), px(860.0)));
     settle(cx);
     (ws, cx)
+}
+
+fn in_crate(file: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(file)
 }
 
 fn settle(cx: &mut VisualTestContext) {
@@ -312,4 +360,139 @@ fn a_refused_collection_name_keeps_the_sheet(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     settle(cx);
     assert_eq!(refused(cx), None, "saved and closed");
+}
+
+fn press(what: &'static str, cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds(what).unwrap_or_else(|| panic!("no {what}"));
+    click(at.center(), cx);
+}
+
+/// What the system's password store holds for the locked file.
+fn stored(cx: &mut VisualTestContext) -> Option<String> {
+    let key = crate::reader::password_key(&in_crate("locked.pdf"));
+    let read = cx.update(|_, cx| cx.read_credentials(&key));
+    let found = cx.executor().block_test(read).expect("the store answers");
+    found.map(|(_, p)| String::from_utf8(p).expect("text"))
+}
+
+fn listed(cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| Style::get(cx).saved_passwords.len())
+}
+
+/// GitHub #222: a password is kept only when "Remember password" is ticked
+/// and it was right; then the file opens without asking.
+#[gpui::test]
+fn a_password_is_remembered_only_when_asked(cx: &mut TestAppContext) {
+    let open = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        reader(ws, cx).read_with(cx, |r, _| r.page_count() > 0)
+    };
+    {
+        let (ws, cx) = window_on(cx, Some("locked.pdf"), |_| {});
+        assert!(!open(&ws, cx));
+        cx.simulate_keystrokes("k i t a b enter");
+        settle(cx);
+        assert!(open(&ws, cx));
+        assert_eq!((stored(cx), listed(cx)), (None, 0), "not ticked");
+    }
+    let key;
+    {
+        let (ws, cx) = window_on(cx, Some("locked.pdf"), |_| {});
+        press("password-remember", cx);
+        cx.simulate_keystrokes("n o enter");
+        settle(cx);
+        let asks = reader(&ws, cx).read_with(cx, |r, _| r.asks_password());
+        assert_eq!(asks, Some(true), "typed after the tick, and wrong");
+        assert_eq!((stored(cx), listed(cx)), (None, 0), "a wrong one");
+        cx.simulate_keystrokes("k i t a b enter");
+        settle(cx);
+        assert!(open(&ws, cx));
+        assert_eq!((stored(cx), listed(cx)), (Some("kitab".into()), 1));
+        key = cx.update(|_, cx| Style::get(cx).saved_passwords.clone());
+    }
+    {
+        let saved = key.clone();
+        let (ws, cx) = window_on(cx, Some("locked.pdf"), move |st| st.saved_passwords = saved);
+        assert!(open(&ws, cx), "without asking");
+        ws.update(cx, |ws, cx| ws.forget_passwords(cx));
+        settle(cx);
+        assert_eq!((stored(cx), listed(cx)), (None, 0), "forgotten");
+    }
+}
+
+/// A remembered password that no longer opens the file is forgotten, and the
+/// prompt asks without calling anyone's typing wrong.
+#[gpui::test]
+fn an_outdated_password_is_forgotten(cx: &mut TestAppContext) {
+    let key = crate::reader::password_key(&in_crate("locked.pdf"));
+    let write = cx.update(|cx| cx.write_credentials(&key, "locked.pdf", b"old"));
+    cx.executor().block_test(write).expect("stored");
+    let (ws, cx) = window_on(cx, Some("locked.pdf"), |st| {
+        st.saved_passwords = Arc::new(vec![key.clone()]);
+    });
+    assert_eq!((stored(cx), listed(cx)), (None, 0));
+    assert_eq!(
+        reader(&ws, cx).read_with(cx, |r, _| r.asks_password()),
+        Some(false)
+    );
+}
+
+/// Private reading keeps nothing, so the prompt has no "Remember password".
+#[gpui::test]
+fn private_reading_offers_no_remembering(cx: &mut TestAppContext) {
+    let (_, cx) = window_on(cx, Some("locked.pdf"), |st| st.private = true);
+    assert!(cx.debug_bounds("password-open").is_some());
+    assert!(cx.debug_bounds("password-remember").is_none());
+}
+
+/// GitHub #223: the Attachments tab shows for a PDF with files inside, and
+/// one pinned to a page leads there.
+#[gpui::test]
+fn attachments_have_a_tab_of_their_own(cx: &mut TestAppContext) {
+    {
+        let (_, cx) = window(cx, true, |st| st.sidebar_open = true);
+        assert!(cx.debug_bounds("pane-paperclip").is_none(), "none inside");
+    }
+    let (ws, cx) = window_on(cx, Some("locked.pdf"), |st| st.sidebar_open = true);
+    cx.simulate_keystrokes("k i t a b enter");
+    settle(cx);
+    press("pane-paperclip", cx);
+    assert!(cx.debug_bounds("attachments-all-0").is_some());
+    assert!(cx.debug_bounds("attachment-save-0").is_some());
+    assert!(
+        cx.debug_bounds("attachment-go-0").is_none(),
+        "not on a page"
+    );
+    press("attachment-go-1", cx);
+    let page = reader(&ws, cx).read_with(cx, |r, _| r.current_page());
+    assert_eq!(page, 6);
+}
+
+/// Save… writes the card's own file where the dialog says, or nothing when
+/// it's cancelled; Save all… never replaces a file.
+#[gpui::test]
+fn attachments_are_saved(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("kitab-attachments-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    let (ws, cx) = window_on(cx, Some("locked.pdf"), |st| st.sidebar_open = true);
+    cx.simulate_keystrokes("k i t a b enter");
+    settle(cx);
+    press("pane-paperclip", cx);
+    press("attachment-save-1", cx);
+    cx.simulate_new_path_selection(|_| None);
+    settle(cx);
+    assert_eq!(std::fs::read_dir(&dir).expect("read").count(), 0);
+    press("attachment-save-1", cx);
+    cx.simulate_new_path_selection(|_| Some(dir.join("mine.jpg")));
+    settle(cx);
+    assert_eq!(read("mine.jpg").as_deref(), Some("photo.jpg"));
+
+    std::fs::write(dir.join("photo.jpg"), "already here").expect("written");
+    let r = reader(&ws, cx);
+    ws.update(cx, |ws, cx| ws.save_attachments_in(dir.clone(), &r, cx));
+    settle(cx);
+    assert_eq!(read("photo.jpg").as_deref(), Some("already here"));
+    assert_eq!(read("photo (2).jpg").as_deref(), Some("photo.jpg"));
+    assert_eq!(read("figures.csv").as_deref(), Some("figures.csv"));
+    std::fs::remove_dir_all(&dir).expect("removed");
 }

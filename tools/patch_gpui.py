@@ -688,11 +688,51 @@ struct WindowInvalidatorInner {"""),
     whole_pixel_scroll_patch()
     display_gone_patch()
     mac_pinch_patch()
+    password_store_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
     mupdf_sys_arm64()
     mupdf_locked_pdfs()
     mupdf_shared_store()
+
+
+def password_store_patch() -> None:
+    """The system's password store (GitHub #222): entries are named after
+    Kitab, not Zed, and tests get a store of their own in memory."""
+    edit("src/platform/windows/util.rs", [
+        ('format!("zed:url={}", url)', 'format!("Kitab Reader: {}", url)'),
+    ])
+    edit("src/platform/linux/platform.rs", [
+        ('KEYRING_LABEL: &str = "zed-github-account"', 'KEYRING_LABEL: &str = "Kitab Reader"'),
+    ])
+    edit("src/platform/test/platform.rs", [
+        ("""    fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
+        Task::ready(Ok(()))""",
+         """    fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
+        let entry = (username.to_string(), password.to_vec());
+        KITAB_CREDENTIALS.with(|c| c.borrow_mut().insert(url.to_string(), entry));
+        Task::ready(Ok(()))"""),
+        ("""    fn read_credentials(&self, _url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
+        Task::ready(Ok(None))""",
+         """    fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
+        Task::ready(Ok(KITAB_CREDENTIALS.with(|c| c.borrow().get(url).cloned())))"""),
+        ("""    fn delete_credentials(&self, _url: &str) -> Task<Result<()>> {
+""",
+         """    fn delete_credentials(&self, url: &str) -> Task<Result<()>> {
+        KITAB_CREDENTIALS.with(|c| c.borrow_mut().remove(url));
+"""),
+        ("""/// TestPlatform implements the Platform trait for use in tests.
+""",
+         """thread_local! {
+    /// Kitab patch: each test's password store.
+    static KITAB_CREDENTIALS: std::cell::RefCell<
+        std::collections::HashMap<String, (String, Vec<u8>)>,
+    > = Default::default();
+}
+
+/// TestPlatform implements the Platform trait for use in tests.
+"""),
+    ])
 
 
 def list_heights_patch() -> None:

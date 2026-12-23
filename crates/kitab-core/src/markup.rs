@@ -180,6 +180,22 @@ pub struct FileAnnot {
     pub color: Option<Rgb8>,
 }
 
+/// A file kept inside a PDF (GitHub #223).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    /// A plain file name, safe on every system: no folders, no control or
+    /// direction-changing characters.
+    pub name: String,
+    /// What the PDF says about it, if anything.
+    pub description: Option<String>,
+    /// Its size in bytes as the PDF states it.
+    pub size: Option<u64>,
+    /// The page it's pinned to (0-based); `None` for the document's own.
+    pub page: Option<u32>,
+    /// The object holding its contents: how saving finds it again.
+    pub object: i32,
+}
+
 /// A change to an annotation already in the PDF, written on save.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnnotEdit {

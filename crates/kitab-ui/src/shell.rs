@@ -42,10 +42,12 @@ mod menu_bar;
 mod next_book;
 mod series;
 pub(crate) use menu_bar::init_native as init_native_menu;
+mod attachments_ui;
 mod info_ui;
 mod page_tools_ui;
 mod palette_ui;
 mod password_ui;
+mod passwords;
 mod print_ui;
 mod recovery_ui;
 mod save_diagram;
@@ -344,6 +346,8 @@ pub enum SidePane {
     Marks,
     Bookmarks,
     Signatures,
+    /// The files inside a PDF (GitHub #223).
+    Attachments,
     /// A comic's series' chapters (GitHub #86).
     Chapters,
 }
@@ -356,6 +360,7 @@ impl SidePane {
             SidePane::Marks => crate::i18n::tr("Marks"),
             SidePane::Bookmarks => crate::i18n::tr("Bookmarks"),
             SidePane::Signatures => crate::i18n::tr("Signatures"),
+            SidePane::Attachments => crate::i18n::tr("Attachments"),
             SidePane::Chapters => crate::i18n::tr("Chapters"),
         }
     }
@@ -1071,7 +1076,12 @@ impl Workspace {
                     ReaderEvent::Note(text) => this.toast(text.clone(), false, None, cx),
                     ReaderEvent::Password => this.open_password(window, cx),
                     ReaderEvent::SignaturePlaced(spot) => this.signature_placed(*spot, cx),
-                    ReaderEvent::Signatures => cx.notify(),
+                    ReaderEvent::Signatures | ReaderEvent::Attachments => cx.notify(),
+                    ReaderEvent::KeepPassword => this.keep_password(reader, cx),
+                    ReaderEvent::ForgetPassword => {
+                        let path = reader.read(cx).path.clone();
+                        this.forget_password(&path, cx);
+                    }
                     ReaderEvent::CloseLookup => {
                         if this.card.is_open() {
                             this.close_lookup(window, cx);
@@ -2419,6 +2429,10 @@ impl Workspace {
             let pane = self.signatures_pane(&reader, st, cx);
             return self.sidebar_frame(tabs_panel, Some(pane), st, cx);
         }
+        if self.side_pane == SidePane::Attachments {
+            let pane = self.attachments_pane(&reader, st, cx);
+            return self.sidebar_frame(tabs_panel, Some(pane), st, cx);
+        }
         // A comic: its series' chapters, looked up once.
         let path = reader.read(cx).path.clone();
         self.look_up_chapters(&path, cx);
@@ -3260,6 +3274,9 @@ impl Workspace {
             .active_reader()
             .and_then(|r| r.read(cx).signatures().map(|s| !s.is_empty()))
             .unwrap_or(false);
+        let attached = self
+            .active_reader()
+            .is_some_and(|r| !r.read(cx).attachments().is_empty());
         let chapters = self.has_chapters(cx);
         div()
             .id("sidebar")
@@ -3314,6 +3331,7 @@ impl Workspace {
                 let pane = self.shown_pane(cx);
                 let pane_tab = |p: SidePane, icon_name: &'static str, tip: &'static str| {
                     icon_button(icon_name, icon_name, pane == p, st)
+                        .debug_selector(move || format!("pane-{icon_name}"))
                         .tip(tip)
                         .on_click(cx.listener(move |ws, _, _, cx| ws.show_pane(p, cx)))
                 };
@@ -3323,6 +3341,14 @@ impl Workspace {
                     panes.push((SidePane::Chapters, "book", crate::i18n::tr("Chapters")));
                 }
                 panes.push((SidePane::Contents, "outline", crate::i18n::tr("Contents")));
+                // Beside Contents, for a PDF with files inside.
+                if attached {
+                    panes.push((
+                        SidePane::Attachments,
+                        "paperclip",
+                        crate::i18n::tr("Attachments"),
+                    ));
+                }
                 panes.push((
                     SidePane::Marks,
                     "highlight",

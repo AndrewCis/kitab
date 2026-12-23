@@ -12,6 +12,10 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/pointer.svg"),
     ),
     (
+        "icons/paperclip.svg",
+        include_bytes!("../../../assets/icons/paperclip.svg"),
+    ),
+    (
         "icons/hand.svg",
         include_bytes!("../../../assets/icons/hand.svg"),
     ),
@@ -505,4 +509,23 @@ impl AssetSource for Assets {
 /// An icon's asset path by name, e.g. `icon("home")`.
 pub fn icon(name: &str) -> SharedString {
     SharedString::from(format!("icons/{name}.svg"))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::ICONS;
+
+    /// One missing from the list draws as a blank, with no error.
+    #[test]
+    fn every_icon_file_is_embedded() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/icons");
+        let missing: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".svg"))
+            .filter(|n| !ICONS.iter().any(|(p, _)| *p == format!("icons/{n}")))
+            .collect();
+        assert!(missing.is_empty(), "not in ICONS: {missing:?}");
+    }
 }

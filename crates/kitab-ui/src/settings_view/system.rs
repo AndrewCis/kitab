@@ -930,6 +930,7 @@ pub(super) fn advanced(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style
             ),
             st,
         ))
+        .child(saved_passwords(ws, st))
         .child(command_line(ws, info, st))
         .child(backup_group(ws, info, st))
         .child(group(
@@ -954,6 +955,40 @@ pub(super) fn advanced(ws: &WeakEntity<Workspace>, info: &SystemInfo, st: &Style
             st,
         ))
         .into_any_element()
+}
+
+/// Advanced › Passwords (GitHub #222): what "Remember password" kept.
+fn saved_passwords(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
+    let n = st.saved_passwords.len();
+    let body = match n {
+        0 => crate::i18n::tr(
+            "None. Tick Remember password when a locked PDF asks for one, and your system's password store keeps it.",
+        )
+        .to_string(),
+        1 => crate::i18n::tr("1 locked PDF opens without asking. Your system's password store keeps its password.")
+            .to_string(),
+        n => crate::i18n::trf(
+            "{n} locked PDFs open without asking. Your system's password store keeps their passwords.",
+            &[("n", &n.to_string())],
+        ),
+    };
+    let control = if n == 0 {
+        div().into_any_element()
+    } else {
+        button(
+            "passwords-forget",
+            "Forget all",
+            false,
+            st,
+            act(ws, |ws, cx| ws.forget_passwords(cx)),
+        )
+    };
+    group(
+        "Passwords",
+        None,
+        icon_row(Some("lock"), "Saved passwords", &body, control, st),
+        st,
+    )
 }
 
 /// Advanced › Backup (GitHub #40): Kitab's data in one file, and back.

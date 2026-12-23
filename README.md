@@ -171,7 +171,7 @@ SumatraPDF starts sooner and is lighter: it draws with GDI, while Kitab first se
 
 | Format | Notes |
 | --- | --- |
-| PDF | Password-protected files too. Links, contents, text selection, annotations already in the file |
+| PDF | Password-protected files too, with the password remembered by your system if you want. Links, contents, text selection, annotations already in the file |
 | EPUB | Flowing and fixed-layout, right-to-left books, every script your system has fonts for |
 | MOBI, FB2, TXT | Flow like EPUB, in your typeface and text size. Type into a TXT to edit it |
 | CBZ, CBR, CB7 | Comics, page by page, whatever archive they're really in (WebP pages too). A plain ZIP, RAR or 7z of pictures opens the same way from inside Kitab |
@@ -238,6 +238,7 @@ Kitab is a document reader, so it leaves image files to your image viewer.
 **PDF tools, on your machine**
 - Print (Ctrl+P) through the system's own print dialog: all pages, this page or a range, fit to paper or actual size
 - Sign PDFs with a certificate file (.pfx, .p12), and see signatures checked when a PDF opens
+- See the files attached inside a PDF, and save one or all of them
 - Page tools: delete, move or turn pages, compress (pictures scaled down to Balanced or Smallest, or Same quality), add page numbers or a watermark
 - Save pages as a new PDF, merge PDFs, save a page as PDF, image or text
 - Export any document (PDF, EPUB, MOBI, FB2, XPS) as Markdown, with its pictures beside it, or as plain text

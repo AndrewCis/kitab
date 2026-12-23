@@ -201,6 +201,26 @@ pub trait DocEngine: Send + Sync + 'static {
     }
     /// Verify every signature in the PDF at `src` against the trusted
     /// certificates. Empty when it has none.
+    /// The files kept inside the PDF at `src` (GitHub #223).
+    fn attachments(
+        &self,
+        src: &Path,
+        password: Option<&str>,
+    ) -> Result<Vec<kitab_core::Attachment>, String> {
+        let _ = (src, password);
+        Ok(Vec::new())
+    }
+    /// Write one of [`Self::attachments`] to `out`.
+    fn save_attachment(
+        &self,
+        src: &Path,
+        password: Option<&str>,
+        file: &kitab_core::Attachment,
+        out: &Path,
+    ) -> Result<(), String> {
+        let _ = (src, password, file, out);
+        Err("attachments aren't available".into())
+    }
     fn signatures(
         &self,
         src: &Path,

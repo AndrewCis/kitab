@@ -99,6 +99,8 @@ pub struct Style {
     pub lookup_sites: std::sync::Arc<Vec<String>>,
     /// Settings › Right-click menu: the page menu's items turned off.
     pub page_menu_hidden: std::sync::Arc<Vec<String>>,
+    /// The locked PDFs whose password is in the system's password store.
+    pub saved_passwords: std::sync::Arc<Vec<String>>,
     pub lookup_in_kitab: bool,
     pub lookup_lang: String,
     /// Markdown text size in percent (Settings › Reading).
@@ -287,6 +289,7 @@ impl Style {
             lookup: s.lookup,
             lookup_sites: std::sync::Arc::new(s.lookup_sites.clone()),
             page_menu_hidden: std::sync::Arc::new(s.page_menu_hidden.clone()),
+            saved_passwords: std::sync::Arc::new(s.saved_passwords.clone()),
             lookup_in_kitab: s.lookup_in_kitab,
             lookup_lang: s.lookup_lang.clone(),
             md_text: s.md_text,
@@ -429,6 +432,7 @@ impl Style {
             lookup: self.lookup,
             lookup_sites: (*self.lookup_sites).clone(),
             page_menu_hidden: (*self.page_menu_hidden).clone(),
+            saved_passwords: (*self.saved_passwords).clone(),
             lookup_in_kitab: self.lookup_in_kitab,
             lookup_lang: self.lookup_lang.clone(),
             md_text: self.md_text,

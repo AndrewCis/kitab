@@ -219,6 +219,24 @@ impl DocEngine for MupdfEngine {
         kitab_mupdf::tools::extract_pages(src, password, pages, out)
     }
 
+    fn attachments(
+        &self,
+        src: &Path,
+        password: Option<&str>,
+    ) -> Result<Vec<kitab_core::Attachment>, String> {
+        kitab_mupdf::attachments::list(src, password)
+    }
+
+    fn save_attachment(
+        &self,
+        src: &Path,
+        password: Option<&str>,
+        file: &kitab_core::Attachment,
+        out: &Path,
+    ) -> Result<(), String> {
+        kitab_mupdf::attachments::save(src, password, file, out)
+    }
+
     fn signatures(
         &self,
         src: &Path,

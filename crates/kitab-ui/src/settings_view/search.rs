@@ -310,6 +310,11 @@ const INDEX: &[(Section, &str, &str)] = &[
     ),
     (
         Section::Advanced,
+        "Saved passwords",
+        "password remember locked keychain credential keyring forget privacy",
+    ),
+    (
+        Section::Advanced,
         "Optimize the database",
         "library database vacuum",
     ),

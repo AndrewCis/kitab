@@ -1004,6 +1004,9 @@ pub struct Settings {
     /// The page menu's items turned off (`menu_prefs::ENTRIES` ids). Empty:
     /// everything shows, and so does any item a later release adds.
     pub page_menu_hidden: Vec<String>,
+    /// The locked PDFs whose password the system's password store keeps, as
+    /// `passwords::key`s. Never the passwords.
+    pub saved_passwords: Vec<String>,
     /// Wikipedia and Wiktionary show in a card inside Kitab (Kitab asks the
     /// wiki itself) instead of the browser. Off until turned on.
     pub lookup_in_kitab: bool,
@@ -1201,6 +1204,7 @@ impl Default for Settings {
             lookup: true,
             lookup_sites: crate::lookup::default_sites(),
             page_menu_hidden: Vec::new(),
+            saved_passwords: Vec::new(),
             lookup_in_kitab: false,
             lookup_lang: String::new(),
             md_text: 100,
@@ -1328,6 +1332,7 @@ struct File {
     lookup: bool,
     lookup_sites: Vec<String>,
     page_menu_hidden: Vec<String>,
+    saved_passwords: Vec<String>,
     lookup_in_kitab: bool,
     lookup_lang: String,
     /// Percent.
@@ -1506,6 +1511,7 @@ impl From<Settings> for File {
             lookup: s.lookup,
             lookup_sites: s.lookup_sites,
             page_menu_hidden: s.page_menu_hidden,
+            saved_passwords: s.saved_passwords,
             lookup_in_kitab: s.lookup_in_kitab,
             lookup_lang: s.lookup_lang,
             md_text_size: s.md_text,
@@ -1629,6 +1635,7 @@ impl Settings {
                 .into_iter()
                 .filter(|id| crate::lookup::Site::from_id(id).is_some())
                 .collect(),
+            saved_passwords: f.saved_passwords,
             page_menu_hidden: f
                 .page_menu_hidden
                 .into_iter()
@@ -1825,6 +1832,7 @@ mod tests {
             lookup: false,
             lookup_sites: vec!["bing".into(), "deepl".into()],
             page_menu_hidden: vec!["merge".into(), "tools".into()],
+            saved_passwords: vec!["a1".into()],
             lookup_in_kitab: true,
             lookup_lang: "ja".into(),
             md_text: 175,

@@ -7,6 +7,7 @@
 //! before they reach a file system.
 
 use crate::tools::open_pdf;
+use kitab_core::Attachment;
 use mupdf::pdf::{PdfDocument, PdfObject};
 use std::collections::HashSet;
 use std::path::Path;
@@ -18,22 +19,6 @@ const MAX_DEPTH: usize = 32;
 const MAX_NODES: usize = 50_000;
 /// The longest file name offered, in bytes, extension included.
 const MAX_NAME: usize = 150;
-
-/// A file inside a PDF.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Attachment {
-    /// A plain file name, safe on every system: no folders, no control or
-    /// direction-changing characters.
-    pub name: String,
-    /// What the PDF says about it, if anything.
-    pub description: Option<String>,
-    /// Its size in bytes as the PDF states it.
-    pub size: Option<u64>,
-    /// The page it's pinned to (0-based); `None` for the document's own.
-    pub page: Option<u32>,
-    /// The object holding its contents, for [`save`].
-    object: i32,
-}
 
 /// The files inside the PDF at `path`, the document's own first, then those
 /// on its pages. One that is in both places is listed once.

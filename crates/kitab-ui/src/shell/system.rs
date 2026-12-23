@@ -592,7 +592,10 @@ impl Workspace {
         self.change_style(
             &move |st: &mut Style| {
                 let theme = theme.clone().unwrap_or_else(|| st.base_theme().clone());
+                // Not a setting: which passwords the system's store holds.
+                let saved = st.saved_passwords.clone();
                 *st = Style::from_settings(theme, &defaults);
+                st.saved_passwords = saved;
             },
             cx,
         );

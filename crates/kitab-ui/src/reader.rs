@@ -4,6 +4,7 @@
 //! pages render), zoom modes, rotation, keyboard navigation, the password prompt
 //! and the error placeholders (PLAN.md Phase 1, DESIGN.md § Page sheets).
 
+mod attachments;
 mod book;
 mod bookmarks;
 mod dock;
@@ -84,12 +85,14 @@ mod pages;
 mod park;
 mod place_sig;
 mod present;
+mod saved_password;
 mod scrollbar;
 mod select;
 mod signatures;
 mod speech;
 mod spreads;
 pub mod tools;
+pub(crate) use saved_password::key as password_key;
 pub(crate) use signatures::check_words;
 pub(crate) use speech::{load_voices, preview as preview_voice, voices};
 
@@ -197,6 +200,12 @@ pub enum ReaderEvent {
     Password,
     /// The signatures were verified (or verified again).
     Signatures,
+    /// The PDF's attachments were listed.
+    Attachments,
+    /// "Remember password" was ticked and the password was right.
+    KeepPassword,
+    /// The remembered password is gone, or doesn't open the file any more.
+    ForgetPassword,
     /// The find bar's book button: search every book for this, on Home
     /// (GitHub #98).
     SearchLibrary(String),
@@ -307,6 +316,9 @@ pub struct Reader {
     /// The password prompt's field; focused when the prompt appears.
     password_focus: FocusHandle,
     focus_password: bool,
+    /// The prompt's "Remember password" is ticked.
+    remember: bool,
+    saved: saved_password::Saved,
     /// The field's text while it is being edited.
     page_edit: Option<String>,
     /// The scrubber track's bounds from the last frame, for clicks and drags.
@@ -460,6 +472,8 @@ pub struct Reader {
     file_size: Option<u64>,
     /// The PDF's signatures, verified off the UI thread after opening.
     signatures: Option<Vec<kitab_core::SignatureCheck>>,
+    /// The files inside the PDF, listed off the UI thread after opening.
+    attachments: Vec<kitab_core::Attachment>,
     /// Sign…: the next click on a page places the signature.
     placing: bool,
     /// A page to show once the document is laid out (a library search hit).
@@ -716,6 +730,8 @@ impl Reader {
             page_focus,
             password_focus: cx.focus_handle(),
             focus_password: false,
+            remember: false,
+            saved: Default::default(),
             page_edit: None,
             track: Rc::new(Cell::new(None)),
             dragging: false,
@@ -785,6 +801,7 @@ impl Reader {
             form: form::FormState::default(),
             file_size: None,
             signatures: None,
+            attachments: Vec::new(),
             placing: false,
             pending_page: None,
             opened_style: kitab_core::BookStyle::DEFAULT,
@@ -1373,7 +1390,9 @@ impl Reader {
                 self.take_recovery(cx);
                 self.load_marks(cx);
                 self.load_bookmarks(cx);
+                self.password_accepted(cx);
                 self.check_signatures(cx);
+                self.load_attachments(cx);
                 self.index_text_later(cx);
                 // Opened again after a save that failed: the fields as filled in.
                 self.reapply_fields(cx);
@@ -1384,12 +1403,13 @@ impl Reader {
                 cx.emit(ReaderEvent::Opened);
             }
             Err(OpenError::NeedsPassword) => {
-                self.status = Status::NeedsPassword { wrong: false };
-                self.focus_password = true;
+                if !self.try_saved_password(cx) {
+                    self.ask_password(false, cx);
+                }
             }
             Err(OpenError::WrongPassword) => {
-                self.status = Status::NeedsPassword { wrong: true };
-                self.focus_password = true;
+                let typed = !self.saved_password_refused(cx);
+                self.ask_password(typed, cx);
             }
             Err(e) => self.status = Status::Failed(e),
         }
@@ -3477,6 +3497,7 @@ impl Reader {
     fn submit_password(&mut self, _: &SubmitPassword, _: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.status, Status::NeedsPassword { .. }) && !self.password.is_empty() {
             let pw = std::mem::take(&mut self.password);
+            self.saved = saved_password::Saved::Done;
             self.open(Some(pw), cx);
             cx.notify();
         }
@@ -3653,12 +3674,13 @@ impl Reader {
                 }
                 let focused = self.password_focus.is_focused(window);
                 let can_open = !self.password.is_empty();
+                // Private reading keeps nothing, so it doesn't offer to.
+                let (offer, remember) = (!st.private, self.remember && !st.private);
                 Some(
                     placeholder(
                         "lock",
                         crate::i18n::tr("This document is password protected").into(),
-                        crate::i18n::tr("Enter the password to open it. Kitab doesn't keep it.")
-                            .into(),
+                        crate::i18n::tr("Enter the password to open it.").into(),
                     )
                     .child(
                         div()
@@ -3705,9 +3727,50 @@ impl Reader {
                                 div().flex_none().whitespace_nowrap().child(dots)
                             }),
                     )
+                    .when(offer, |d| {
+                        d.child(
+                            div()
+                                .id("password-remember")
+                                .debug_selector(|| "password-remember".into())
+                                .mt(px(2.0))
+                                .w(px(280.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .cursor_pointer()
+                                .text_size(st.px(|m| m.ui_text))
+                                .text_color(st.c(|c| c.text))
+                                .on_click(cx.listener(|r, _, _, cx| r.toggle_remember(cx)))
+                                .child(
+                                    div()
+                                        .size(px(16.0))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(4.0))
+                                        .border_1()
+                                        .border_color(if remember {
+                                            st.c(|c| c.accent)
+                                        } else {
+                                            st.c(|c| c.muted)
+                                        })
+                                        .when(remember, |d| {
+                                            d.bg(st.c(|c| c.accent)).child(
+                                                svg()
+                                                    .path(icon("check"))
+                                                    .size(px(12.0))
+                                                    .text_color(st.c(|c| c.bg)),
+                                            )
+                                        }),
+                                )
+                                .child(crate::i18n::tr("Remember password")),
+                        )
+                    })
                     .child(
                         div()
                             .id("password-open")
+                            .debug_selector(|| "password-open".into())
                             .mt(px(4.0))
                             .h(st.px(|m| m.control_height))
                             .px(px(18.0))
@@ -3729,11 +3792,21 @@ impl Reader {
                         div()
                             .h(px(18.0))
                             .text_size(px(12.0))
-                            .text_color(st.c(|c| c.bad))
+                            .text_color(if wrong {
+                                st.c(|c| c.bad)
+                            } else {
+                                st.c(|c| c.faint)
+                            })
                             .child(if wrong {
                                 crate::i18n::tr("That password isn't right. Try again.")
-                            } else {
+                            } else if !remember {
                                 ""
+                            } else if cfg!(windows) {
+                                crate::i18n::tr("Kept in Windows Credential Manager.")
+                            } else if cfg!(target_os = "macos") {
+                                crate::i18n::tr("Kept in your Mac's Keychain.")
+                            } else {
+                                crate::i18n::tr("Kept in your system's keyring.")
                             }),
                     )
                     .into_any_element(),
