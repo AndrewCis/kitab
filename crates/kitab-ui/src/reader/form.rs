@@ -187,6 +187,8 @@ impl Reader {
                     }
                     // Refused: read the fields again.
                     r.form.fields.clear();
+                    // An open list would show the answer that didn't go in.
+                    r.form.choosing = None;
                     r.markup.note = Some(
                         crate::i18n::trf(
                             "Couldn't fill in the field: {error}",
