@@ -1448,7 +1448,6 @@ impl Reader {
         let top = self.list.logical_scroll_top();
         let page = top.item_ix.min(self.page_count().saturating_sub(1));
         let ppt = self.px_per_pt(page).max(0.01);
-        let count = self.page_count().max(1);
         // How far a wide page is moved across, from centred (GitHub #217).
         let across = self.row_shift(self.row_lead(self.current_page()));
         Some(ReadingState {
@@ -1459,11 +1458,7 @@ impl Reader {
             },
             zoom: self.zoom,
             rotation: self.rotation,
-            progress: if count > 1 {
-                page as f32 / (count - 1) as f32
-            } else {
-                1.0
-            },
+            progress: self.read_fraction(),
             // Markdown has no pages to set side by side.
             spread: self.md.is_none().then_some(self.spread),
             book: self
@@ -1472,6 +1467,18 @@ impl Reader {
                 .filter(|_| self.is_book())
                 .map(|i| book::place_of(page, i)),
         })
+    }
+
+    /// How much of the document is read, 0 to 1, by the page at the top of
+    /// the view: what Home's Continue reading and the status bar show.
+    pub(super) fn read_fraction(&self) -> f32 {
+        let count = self.page_count().max(1);
+        let page = self.list.logical_scroll_top().item_ix.min(count - 1);
+        if count > 1 {
+            page as f32 / (count - 1) as f32
+        } else {
+            1.0
+        }
     }
 
     /// Clear reading history ran: the place shown now isn't saved again

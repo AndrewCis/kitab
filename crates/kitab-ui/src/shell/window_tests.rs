@@ -1021,3 +1021,28 @@ fn a_link_to_another_files_heading_goes_to_it(cx: &mut TestAppContext) {
     assert_eq!(follow(cx).1, 36, "a tab already open");
     std::fs::remove_dir_all(&dir).expect("removed");
 }
+
+/// GitHub #90: the status bar says how far through the document is, by the
+/// same sum as Home's Continue reading, and apart from the zoom.
+#[gpui::test]
+fn the_status_bar_says_how_much_is_read(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, true, |st| st.status_items.zoom = true);
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| r.jump(PAGES as usize / 2, cx));
+    settle(cx);
+    let (right, progress, zoom) = cx.update(|_, cx| {
+        let st = cx.global::<Style>().clone();
+        let r = r.read(cx);
+        let progress = r.reading_state().expect("open").progress;
+        (
+            r.status_right(st.status_items, &st),
+            progress,
+            r.zoom_percent(),
+        )
+    });
+    let read = (progress * 100.0).round();
+    assert!(read > 0.0 && read < 100.0);
+    assert_eq!(right.len(), 3, "{right:?}");
+    assert_eq!(right[1], format!("{read} % read"));
+    assert_eq!(right[2], format!("{zoom} %"));
+}
