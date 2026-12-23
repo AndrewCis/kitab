@@ -155,6 +155,7 @@ fn keep_pages(doc: &mut mupdf::pdf::PdfDocument, kept: &[u32]) -> Result<(), Str
         }
     }
     gone.retain(|a| !stay.contains(a));
+    unlink_dropped(doc, &kept_set)?;
     doc.select_pages(PageSelection::Pages(
         kept.iter().map(|p| *p as usize).collect(),
     ))
@@ -170,6 +171,21 @@ fn keep_pages(doc: &mut mupdf::pdf::PdfDocument, kept: &[u32]) -> Result<(), Str
         prune_fields(&mut order, &mut gone, &mut HashSet::new(), 0)?;
     }
     Ok(())
+}
+
+/// Take out what leads to the pages about to be dropped (all but `kept`).
+fn unlink_dropped(doc: &mupdf::pdf::PdfDocument, kept: &HashSet<u32>) -> Result<(), String> {
+    let err = |e: mupdf::Error| e.to_string();
+    let (mut stay, mut gone) = (Vec::new(), HashSet::new());
+    for p in 0..doc.page_count().map_err(err)? {
+        let page = doc.find_page(p).map_err(err)?;
+        if kept.contains(&(p as u32)) {
+            stay.push(page);
+        } else {
+            gone.insert(page.as_indirect().map_err(err)?);
+        }
+    }
+    crate::graft::unlink_pages(doc, &stay, &gone).map_err(err)
 }
 
 /// Take out of `list` (fields, or a field's kids) the boxes in `gone`, and
@@ -291,6 +307,64 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kitab-cli-ops-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir.join(name)
+    }
+
+    /// GitHub #126: what led to a removed page stayed, kept that page in
+    /// the file, and was read as page 1.
+    #[test]
+    fn nothing_leads_to_a_removed_page() {
+        let page = |marker: &str, annots: &str| {
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Marker ({marker}) \
+                 /Annots [{annots}] >>"
+            )
+        };
+        let entry = |title: &str, to: u32, links: &str| {
+            format!("<< /Title ({title}) /Parent 6 0 R /Dest [{to} 0 R /Fit] {links} >>")
+        };
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /OpenAction [4 0 R /Fit] \
+             /Names << /Dests << /Names [(cedar) [3 0 R /Fit] (violet) [4 0 R /Fit]] >> >> >>"
+                .to_string(),
+            "<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >>".to_string(),
+            page("CEDAR", "10 0 R 11 0 R"),
+            page("VIOLET", ""),
+            page("GARNET", ""),
+            "<< /Type /Outlines /First 7 0 R /Last 9 0 R /Count 3 >>".to_string(),
+            entry("Cedar", 3, "/Next 8 0 R"),
+            entry("Violet", 4, "/Prev 7 0 R /Next 9 0 R"),
+            entry("Garnet", 5, "/Prev 8 0 R"),
+            "<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /Dest (violet) >>".to_string(),
+            "<< /Type /Annot /Subtype /Link /Rect [0 0 9 9] /A << /S /GoTo /D [5 0 R /Fit] >> >>"
+                .to_string(),
+        ];
+        let refs: Vec<&str> = objects.iter().map(String::as_str).collect();
+        let (src, out) = (temp("unlink-src.pdf"), temp("unlink-out.pdf"));
+        std::fs::write(&src, crate::test_pdf::build(&refs)).expect("writes");
+        arrange_pages(&src, None, &[2, 0], &out).expect("keeps");
+        let bytes = String::from_utf8_lossy(&std::fs::read(&out).expect("reads")).into_owned();
+        assert!(!bytes.contains("VIOLET"), "the removed page is gone");
+        assert!(!bytes.contains("(violet)"), "and its name");
+        let doc = mupdf::pdf::PdfDocument::open(out.to_str().expect("utf-8")).expect("opens");
+        let outline: Vec<(String, Option<u32>)> = doc
+            .outlines()
+            .expect("outline")
+            .into_iter()
+            .map(|o| (o.title, o.dest.map(|d| d.loc.page_number)))
+            .collect();
+        assert_eq!(
+            outline,
+            [("Cedar".into(), Some(1)), ("Garnet".into(), Some(0))]
+        );
+        let links = doc
+            .find_page(1)
+            .expect("Cedar")
+            .get_dict("Annots")
+            .expect("annots")
+            .expect("annots")
+            .len()
+            .expect("len");
+        assert_eq!(links, 1, "the link to Garnet stays");
     }
 
     #[test]

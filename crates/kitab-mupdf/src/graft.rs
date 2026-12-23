@@ -117,6 +117,12 @@ impl Source<'_> {
     /// `dest` as an explicit destination on a page being copied; `None` when it
     /// leads anywhere else. Names are looked up, since the copy has none.
     fn dest(&mut self, dest: &PdfObject) -> Option<PdfObject> {
+        let (page, found) = self.target(dest)?;
+        self.pages.contains(&page).then_some(found)
+    }
+
+    /// The page `dest` leads to (its object number), and `dest` spelled out.
+    fn target(&mut self, dest: &PdfObject) -> Option<(i32, PdfObject)> {
         let mut found = if dest.is_name().ok()? {
             self.names.get(&dest.as_name().ok()?)?
         } else if dest.is_string().ok()? {
@@ -131,7 +137,18 @@ impl Source<'_> {
             return None;
         }
         let page = num(&found.get_array(0).ok().flatten()?)?;
-        self.pages.contains(&page).then_some(found)
+        Some((page, found))
+    }
+
+    /// Whether what `item` (a Contents entry or a link) jumps to is one of
+    /// these pages.
+    fn leads_to(&mut self, item: &PdfObject, pages: &HashSet<i32>) -> bool {
+        let dest = get(item, "Dest").or_else(|| {
+            let action = get(item, "A").filter(|a| name_is(a, "S", "GoTo"))?;
+            get(&action, "D")
+        });
+        dest.and_then(|d| self.target(&d))
+            .is_some_and(|(page, _)| pages.contains(&page))
     }
 
     /// Point the destination under `key` at the copy, or take it out.
@@ -461,6 +478,174 @@ fn write_outline(
         last = Some(item);
     }
     Ok(visible)
+}
+
+/// Before the pages `gone` (object numbers) are dropped from `doc`, take out
+/// what leads to them: Contents entries (one with entries under it that stay
+/// is kept as a heading that goes nowhere), links, named destinations and the
+/// opening action. Left in, they kept the removed pages in the file, and were
+/// read as page 1.
+pub(crate) fn unlink_pages(
+    doc: &PdfDocument,
+    kept: &[PdfObject],
+    gone: &HashSet<i32>,
+) -> Result<(), Error> {
+    let mut source = Source {
+        names: Names {
+            src: doc,
+            map: None,
+        },
+        pages: HashSet::new(),
+        annots: HashSet::new(),
+    };
+    let mut catalog = doc.catalog()?;
+    if let Some(mut root) = get(&catalog, "Outlines") {
+        let entries = read_outline(get(&root, "First"), 0, &mut HashSet::new());
+        if !entries.is_empty() {
+            prune_outline(doc, &mut source, &mut root, entries, gone)?;
+            if get(&root, "First").is_none() {
+                catalog.dict_delete("Outlines")?;
+            }
+        }
+    }
+    for page in kept {
+        let Some(mut annots) = get(page, "Annots") else {
+            continue;
+        };
+        for i in (0..annots.len()?).rev() {
+            let link = annots
+                .get_array(i as i32)?
+                .filter(|a| name_is(a, "Subtype", "Link"));
+            if link.is_some_and(|a| source.leads_to(&a, gone)) {
+                annots.array_delete(i as i32)?;
+            }
+        }
+    }
+    if let Some(open) = get(&catalog, "OpenAction") {
+        let leads = if open.is_dict()? {
+            name_is(&open, "S", "GoTo")
+                && get(&open, "D")
+                    .and_then(|d| source.target(&d))
+                    .is_some_and(|(p, _)| gone.contains(&p))
+        } else {
+            source
+                .target(&open)
+                .is_some_and(|(p, _)| gone.contains(&p))
+        };
+        if leads {
+            catalog.dict_delete("OpenAction")?;
+        }
+    }
+    // Named destinations last: the ones above are looked up by name.
+    if let Some(mut dests) = get(&catalog, "Dests") {
+        for (name, dest) in entries(&dests) {
+            if source.target(&dest).is_some_and(|(p, _)| gone.contains(&p)) {
+                dests.dict_delete(String::from_utf8_lossy(&name).as_ref())?;
+            }
+        }
+    }
+    if let Some(tree) = get(&catalog, "Names").and_then(|n| get(&n, "Dests")) {
+        prune_names(&mut source, tree, gone, &mut HashSet::new(), 0)?;
+    }
+    Ok(())
+}
+
+/// Take out of a destinations name tree the names leading to `gone`.
+fn prune_names(
+    source: &mut Source<'_>,
+    node: PdfObject,
+    gone: &HashSet<i32>,
+    seen: &mut HashSet<i32>,
+    depth: usize,
+) -> Result<(), Error> {
+    if depth > MAX_CHAIN || num(&node).is_some_and(|n| !seen.insert(n)) {
+        return Ok(());
+    }
+    if let Some(mut names) = get(&node, "Names") {
+        for i in (0..names.len()? / 2).rev() {
+            let at = 2 * i as i32;
+            let leads = names
+                .get_array(at + 1)?
+                .and_then(|d| source.target(&d))
+                .is_some_and(|(p, _)| gone.contains(&p));
+            if leads {
+                names.array_delete(at + 1)?;
+                names.array_delete(at)?;
+            }
+        }
+    }
+    if let Some(kids) = get(&node, "Kids") {
+        for kid in items(&kids) {
+            prune_names(source, kid, gone, seen, depth + 1)?;
+        }
+    }
+    Ok(())
+}
+
+/// Rewrite the entries under `parent`, without those leading to `gone`.
+/// Returns how many stay and how many of them show when `parent` is open.
+fn prune_outline(
+    doc: &PdfDocument,
+    source: &mut Source<'_>,
+    parent: &mut PdfObject,
+    entries: Vec<Entry>,
+    gone: &HashSet<i32>,
+) -> Result<(usize, i32), Error> {
+    let mut stay: Vec<PdfObject> = Vec::new();
+    let mut visible = 0;
+    for entry in entries {
+        let mut item = entry.from;
+        let leads = source.leads_to(&item, gone);
+        let open = get(&item, "Count")
+            .and_then(|c| c.as_int().ok())
+            .is_some_and(|c| c > 0);
+        let (kids, below) = if entry.children.is_empty() {
+            (0, 0)
+        } else {
+            prune_outline(doc, source, &mut item, entry.children, gone)?
+        };
+        if leads && kids == 0 {
+            continue;
+        }
+        if leads {
+            item.dict_delete("Dest")?;
+            item.dict_delete("A")?;
+        }
+        if kids == 0 {
+            item.dict_delete("Count")?;
+        } else {
+            item.dict_put("Count", doc.new_int(if open { below } else { -below })?)?;
+        }
+        visible += 1 + if open { below } else { 0 };
+        stay.push(item);
+    }
+    for i in 0..stay.len() {
+        let mut item = stay[i].clone();
+        match i.checked_sub(1) {
+            Some(before) => item.dict_put("Prev", stay[before].clone())?,
+            None => item.dict_delete("Prev")?,
+        }
+        match stay.get(i + 1) {
+            Some(after) => item.dict_put("Next", after.clone())?,
+            None => item.dict_delete("Next")?,
+        }
+    }
+    match (stay.first(), stay.last()) {
+        (Some(first), Some(last)) => {
+            parent.dict_put("First", first.clone())?;
+            parent.dict_put("Last", last.clone())?;
+            // The outline's root counts what shows; an entry's count is
+            // set by its own parent's pass.
+            if name_is(parent, "Type", "Outlines") || get(parent, "Parent").is_none() {
+                parent.dict_put("Count", doc.new_int(visible)?)?;
+            }
+        }
+        _ => {
+            parent.dict_delete("First")?;
+            parent.dict_delete("Last")?;
+        }
+    }
+    Ok((stay.len(), visible))
 }
 
 /// Add the source's Contents entries after the copy's. Nothing is added for a
