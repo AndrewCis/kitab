@@ -418,6 +418,7 @@ impl Workspace {
                                             ws.pick_act(Act::Collection(id), cx)
                                         }),
                                     )
+                                    .icon("folder-open")
                                 })
                                 .collect();
                             ws.open_menu(e.position(), false, 220.0, items, window, cx);

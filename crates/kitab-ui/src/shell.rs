@@ -5160,16 +5160,33 @@ fn menu_width_for(items: &[MenuItem], width: f32, window: &mut Window, cx: &App)
     let mut need: f32 = 0.0;
     for item in items {
         if let MenuItem::Row {
-            label, shortcut, ..
+            label,
+            shortcut,
+            icon,
+            checked,
+            ..
         } = item
         {
+            // The check after the label (14 and its gap), when the icon has
+            // the slot before it.
+            let tick = if *checked && icon.is_some() {
+                24.0
+            } else {
+                0.0
+            };
             let keys = shortcut
                 .map(|k| measure(&crate::shortcuts::for_os(k), 11.0) + 10.0)
                 .unwrap_or(0.0);
             // Menu padding 4 + row padding 10, each side; the icon (16) and
             // the gaps (10) around the label.
             need = need.max(
-                measure(crate::i18n::tr_any(label.as_ref()), ui) + keys + 16.0 + 10.0 + 28.0 + 8.0,
+                measure(crate::i18n::tr_any(label.as_ref()), ui)
+                    + keys
+                    + tick
+                    + 16.0
+                    + 10.0
+                    + 28.0
+                    + 8.0,
             );
         }
     }
@@ -6410,11 +6427,12 @@ impl Workspace {
                 )
             }))
         };
-        let zoom = |label: &'static str, key: &'static str, m: ZoomMode| {
+        let zoom = |label: &'static str, icon: &'static str, key: &'static str, m: ZoomMode| {
             let reader = reader.clone();
             MenuItem::new(label, move |_, cx: &mut App| {
                 reader.update(cx, |r, cx| r.set_zoom_mode(m, cx))
             })
+            .icon(icon)
             .key(key)
             .checked(mode == m)
             .pref("zoom")
@@ -6451,13 +6469,14 @@ impl Workspace {
         };
         if !md && !selecting {
             items.extend([
-                zoom("Fit width", "Ctrl+2", ZoomMode::FitWidth),
-                zoom("Fit page", "Ctrl+0", ZoomMode::FitPage),
-                zoom("Actual size", "Ctrl+1", ZoomMode::ActualSize),
+                zoom("Fit width", "fit-width", "Ctrl+2", ZoomMode::FitWidth),
+                zoom("Fit page", "fit-page", "Ctrl+0", ZoomMode::FitPage),
+                zoom("Actual size", "actual-size", "Ctrl+1", ZoomMode::ActualSize),
                 MenuItem::new(
                     "Custom zoom…",
                     self.on_ws(cx, |ws, window, cx| ws.open_zoom(window, cx)),
                 )
+                .icon("zoom")
                 .key("Ctrl+Shift+Y")
                 .checked(matches!(mode, ZoomMode::Custom(_)))
                 .pref("zoom"),
@@ -6465,23 +6484,33 @@ impl Workspace {
             ]);
             if reader.read(cx).can_spread() {
                 let now = reader.read(cx).spread();
-                let spread = |label: &'static str, key: &'static str, s: crate::reader::Spread| {
+                let spread = |label: &'static str,
+                              icon: &'static str,
+                              key: &'static str,
+                              s: crate::reader::Spread| {
                     let reader = reader.clone();
                     MenuItem::new(label, move |_, cx: &mut App| {
                         reader.update(cx, |r, cx| r.set_spread(s, cx))
                     })
+                    .icon(icon)
                     .key(key)
                     .checked(now == s)
                     .pref("spread")
                 };
                 items.extend([
-                    spread("Single page", "Ctrl+6", crate::reader::Spread::Single),
+                    spread(
+                        "Single page",
+                        "file",
+                        "Ctrl+6",
+                        crate::reader::Spread::Single,
+                    ),
                     spread(
                         crate::i18n::tr("Two pages"),
+                        "pages",
                         "Ctrl+7",
                         crate::reader::Spread::Two,
                     ),
-                    spread("Book view", "Ctrl+8", crate::reader::Spread::Book),
+                    spread("Book view", "book", "Ctrl+8", crate::reader::Spread::Book),
                     MenuItem::Separator,
                 ]);
             }
@@ -7372,6 +7401,7 @@ impl Workspace {
                 )
             }),
         )
+        .icon("arrow-down")
         .checked(Style::get(cx).read_aloud.follow);
         let settings = MenuItem::new(
             "More in Settings",
@@ -7847,6 +7877,7 @@ impl Workspace {
                     t.read(cx).title(),
                     self.on_ws(cx, move |ws, window, cx| ws.activate(ix, window, cx)),
                 )
+                .icon(tab_icon_for(&t.read(cx).path))
                 .checked(self.active == Some(ix))
             })
             .collect();
@@ -7904,6 +7935,7 @@ impl Workspace {
                     ws.close_where(window, cx, |i| i != ix && i >= pinned_n)
                 }),
             )
+            .icon("close-others")
             .disabled((pinned_n..n).all(|i| i == ix)),
             MenuItem::new(
                 "Close tabs to the right",
@@ -7911,12 +7943,14 @@ impl Workspace {
                     ws.close_where(window, cx, |i| i > ix && i >= pinned_n)
                 }),
             )
+            .icon("close-right")
             .disabled((ix + 1).max(pinned_n) >= n),
             MenuItem::Separator,
             MenuItem::new(
                 "Reopen closed tab",
                 self.on_ws(cx, |ws, window, cx| ws.reopen_closed(window, cx)),
             )
+            .icon("history")
             .key("Ctrl+Shift+T")
             .disabled(self.closed.is_empty()),
             MenuItem::Separator,

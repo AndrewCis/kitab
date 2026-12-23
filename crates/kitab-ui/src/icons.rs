@@ -8,6 +8,22 @@ use std::borrow::Cow;
 
 const ICONS: &[(&str, &[u8])] = &[
     (
+        "icons/close-others.svg",
+        include_bytes!("../../../assets/icons/close-others.svg"),
+    ),
+    (
+        "icons/close-right.svg",
+        include_bytes!("../../../assets/icons/close-right.svg"),
+    ),
+    (
+        "icons/actual-size.svg",
+        include_bytes!("../../../assets/icons/actual-size.svg"),
+    ),
+    (
+        "icons/zoom.svg",
+        include_bytes!("../../../assets/icons/zoom.svg"),
+    ),
+    (
         "icons/pointer.svg",
         include_bytes!("../../../assets/icons/pointer.svg"),
     ),
