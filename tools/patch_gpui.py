@@ -31,9 +31,11 @@ an environment switch to turn it off so it can still be benchmarked:
           frames without one. With 4x MSAA they are 20 bytes per window pixel
           (72 MB in a 2400x1500 window), paid only while ink or a shape that
           isn't saved yet is on screen; saved marks are drawn by MuPDF.
-  Touch   Windows touch screens. A finger pans (WM_GESTURE GID_PAN, with inertia)
-          as fine scroll steps; a pinch (GID_ZOOM) arrives as a scroll with Ctrl
-          held whose y is 200 x ln(ratio), which the app reads as a zoom factor.
+  Touch   Windows touch screens and pens. A finger pans (WM_GESTURE GID_PAN, with
+          inertia) as fine scroll steps; a pinch (GID_ZOOM) arrives as a scroll
+          with Ctrl held whose y is 200 x ln(ratio), which the app reads as a
+          zoom factor. Pen input (WM_POINTER* with PT_PEN) is dispatched as
+          mouse events so Windows Ink pens draw and click instead of panning.
           A wheel message's own Ctrl and Shift flags decide (a touchpad pinch says
           Ctrl; a key let go in another window can't leave Kitab zooming).
   X11Max  Linux X11: a window opened maximised sets _NET_WM_STATE itself before
@@ -2504,13 +2506,17 @@ fn kitab_wayland_usable() -> bool {
 
 
 def touch_patch() -> None:
-    """14. Touch: pan and pinch on Windows touch screens."""
+    """14. Touch and pen: pan and pinch on Windows touch screens; pens as mouse."""
     edit("src/platform/windows/events.rs", [
         ("""            WM_MOUSEWHEEL => self.handle_mouse_wheel_msg(handle, wparam, lparam),
 """,
-         """            // Kitab patch: touch screens.
+         """            // Kitab patch: touch screens and pens.
             KITAB_WM_GESTURENOTIFY => self.kitab_gesture_notify(handle),
             KITAB_WM_GESTURE => self.kitab_gesture(handle, lparam),
+            KITAB_WM_POINTERUPDATE
+            | KITAB_WM_POINTERDOWN
+            | KITAB_WM_POINTERUP
+            | KITAB_WM_POINTERCAPTURECHANGED => self.kitab_pen_event(handle, msg, wparam),
             WM_MOUSEWHEEL => self.handle_mouse_wheel_msg(handle, wparam, lparam),
 """),
         ("""    ) -> Option<isize> {
@@ -2590,13 +2596,19 @@ def touch_patch() -> None:
         };
         let handled = match info.id {
             KITAB_GID_PAN => {
-                let last = KITAB_GESTURE.with(|g| g.replace((x, y, 0)));
-                if begin {
+                // While a pen is active, drop stray pan gestures so writing
+                // does not scroll the page.
+                if KITAB_PEN_STATE.with(|p| p.get().is_some()) {
                     Some(0)
                 } else {
-                    // The page follows the finger.
-                    let by = ((x - last.0) as f32, (y - last.1) as f32);
-                    self.kitab_send_scroll(handle, (x, y), by, false, phase)
+                    let last = KITAB_GESTURE.with(|g| g.replace((x, y, 0)));
+                    if begin {
+                        Some(0)
+                    } else {
+                        // The page follows the finger.
+                        let by = ((x - last.0) as f32, (y - last.1) as f32);
+                        self.kitab_send_scroll(handle, (x, y), by, false, phase)
+                    }
                 }
             }
             KITAB_GID_ZOOM => {
@@ -2656,6 +2668,163 @@ def touch_patch() -> None:
         Some(0)
     }
 
+    /// Kitab patch: handle Windows Ink pen input (PT_PEN) as mouse events so
+    /// pen drags draw and click instead of being promoted to pan gestures.
+    fn kitab_pen_event(&self, handle: HWND, msg: u32, wparam: WPARAM) -> Option<isize> {
+        let pointer_id = (wparam.0 & 0xFFFF) as u32;
+        if msg == KITAB_WM_POINTERCAPTURECHANGED {
+            let active = KITAB_PEN_STATE.with(|p| {
+                let state = p.get();
+                if state.is_some_and(|(id, _, _, _)| id == pointer_id) {
+                    p.set(None);
+                    state
+                } else {
+                    None
+                }
+            })?;
+            let (_, button, x, y) = active;
+            self.kitab_pen_mouse_up(button, x, y);
+            return Some(0);
+        }
+        let mut pointer_type: u32 = 0;
+        if unsafe { GetPointerType(pointer_id, &mut pointer_type) } == 0
+            || pointer_type != KITAB_PT_PEN
+        {
+            return None;
+        }
+        let mut info: KitabPointerInfo = unsafe { std::mem::zeroed() };
+        if unsafe { GetPointerInfo(pointer_id, &mut info) } == 0 {
+            return None;
+        }
+        let mut point = info.pt_pixel_location;
+        unsafe { ScreenToClient(handle, &mut point).ok().log_err() };
+        let (x, y) = (point.x, point.y);
+        let in_contact = info.pointer_flags & KITAB_POINTER_FLAG_INCONTACT != 0;
+        let change = kitab_pen_button_change(info.button_change_type);
+        let active = KITAB_PEN_STATE.with(|p| p.get());
+        let same_active = active.filter(|(id, _, _, _)| *id == pointer_id);
+
+        match msg {
+            KITAB_WM_POINTERDOWN => {
+                let button = match change {
+                    Some((btn, true)) => btn,
+                    _ => kitab_pen_pressed_button(info.pointer_flags).unwrap_or(MouseButton::Left),
+                };
+                if let Some((_, prev, px, py)) = same_active
+                    && prev != button
+                {
+                    self.kitab_pen_mouse_up(prev, px, py);
+                }
+                KITAB_PEN_STATE.with(|p| p.set(Some((pointer_id, button, x, y))));
+                self.kitab_pen_mouse_down(button, x, y);
+                Some(0)
+            }
+            KITAB_WM_POINTERUPDATE => {
+                if let Some((button, is_down)) = change {
+                    if is_down {
+                        if let Some((_, prev, px, py)) = same_active
+                            && prev != button
+                        {
+                            self.kitab_pen_mouse_up(prev, px, py);
+                        }
+                        KITAB_PEN_STATE.with(|p| p.set(Some((pointer_id, button, x, y))));
+                        self.kitab_pen_mouse_down(button, x, y);
+                    } else {
+                        if same_active.is_some_and(|(_, prev, _, _)| prev == button) {
+                            KITAB_PEN_STATE.with(|p| p.set(None));
+                        }
+                        self.kitab_pen_mouse_up(button, x, y);
+                    }
+                    return Some(0);
+                }
+                let pressed_button = kitab_pen_pressed_button(info.pointer_flags)
+                    .or_else(|| same_active.filter(|_| in_contact).map(|(_, btn, _, _)| btn));
+                if let Some(button) = pressed_button {
+                    KITAB_PEN_STATE.with(|p| p.set(Some((pointer_id, button, x, y))));
+                    self.kitab_pen_mouse_move(Some(button), x, y);
+                    Some(0)
+                } else if let Some((_, button, _, _)) = same_active {
+                    KITAB_PEN_STATE.with(|p| p.set(None));
+                    self.kitab_pen_mouse_up(button, x, y);
+                    Some(0)
+                } else {
+                    // Pure hover: let Windows move the cursor and send WM_SETCURSOR.
+                    None
+                }
+            }
+            KITAB_WM_POINTERUP => {
+                KITAB_PEN_STATE.with(|p| {
+                    if p.get().is_some_and(|(id, _, _, _)| id == pointer_id) {
+                        p.set(None);
+                    }
+                });
+                let release = match change {
+                    Some((button, false)) => Some(button),
+                    _ => same_active.map(|(_, button, _, _)| button),
+                };
+                if let Some(button) = release {
+                    self.kitab_pen_mouse_up(button, x, y);
+                }
+                Some(0)
+            }
+            _ => None,
+        }
+    }
+
+    fn kitab_pen_mouse_down(&self, button: MouseButton, x: i32, y: i32) {
+        let mut lock = self.state.borrow_mut();
+        let Some(mut func) = lock.callbacks.input.take() else {
+            return;
+        };
+        let physical_point = point(DevicePixels(x), DevicePixels(y));
+        let click_count = lock.click_state.update(button, physical_point);
+        let scale_factor = lock.scale_factor;
+        drop(lock);
+        let input = PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: logical_point(x as f32, y as f32, scale_factor),
+            modifiers: current_modifiers(),
+            click_count,
+            first_mouse: false,
+        });
+        func(input);
+        self.state.borrow_mut().callbacks.input = Some(func);
+    }
+
+    fn kitab_pen_mouse_move(&self, pressed_button: Option<MouseButton>, x: i32, y: i32) {
+        let mut lock = self.state.borrow_mut();
+        let Some(mut func) = lock.callbacks.input.take() else {
+            return;
+        };
+        let scale_factor = lock.scale_factor;
+        drop(lock);
+        let input = PlatformInput::MouseMove(MouseMoveEvent {
+            position: logical_point(x as f32, y as f32, scale_factor),
+            pressed_button,
+            modifiers: current_modifiers(),
+        });
+        func(input);
+        self.state.borrow_mut().callbacks.input = Some(func);
+    }
+
+    fn kitab_pen_mouse_up(&self, button: MouseButton, x: i32, y: i32) {
+        let mut lock = self.state.borrow_mut();
+        let Some(mut func) = lock.callbacks.input.take() else {
+            return;
+        };
+        let click_count = lock.click_state.current_count;
+        let scale_factor = lock.scale_factor;
+        drop(lock);
+        let input = PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: logical_point(x as f32, y as f32, scale_factor),
+            modifiers: current_modifiers(),
+            click_count,
+        });
+        func(input);
+        self.state.borrow_mut().callbacks.input = Some(func);
+    }
+
     fn handle_mouse_wheel_msg(
 """),
     ])
@@ -2668,6 +2837,75 @@ const KITAB_WM_GESTURE: u32 = 0x0119;
 const KITAB_WM_GESTURENOTIFY: u32 = 0x011A;
 const KITAB_GID_ZOOM: u32 = 3;
 const KITAB_GID_PAN: u32 = 4;
+
+// Kitab patch: Windows Ink pen input (WM_POINTER*). Declared here so the
+// `windows` crate needs no further features.
+const KITAB_WM_POINTERUPDATE: u32 = 0x0245;
+const KITAB_WM_POINTERDOWN: u32 = 0x0246;
+const KITAB_WM_POINTERUP: u32 = 0x0247;
+const KITAB_WM_POINTERCAPTURECHANGED: u32 = 0x024C;
+const KITAB_PT_PEN: u32 = 3;
+const KITAB_POINTER_FLAG_INCONTACT: u32 = 0x0000_0004;
+const KITAB_POINTER_FLAG_FIRSTBUTTON: u32 = 0x0000_0010;
+const KITAB_POINTER_FLAG_SECONDBUTTON: u32 = 0x0000_0020;
+const KITAB_POINTER_FLAG_THIRDBUTTON: u32 = 0x0000_0040;
+const KITAB_POINTER_FLAG_FOURTHBUTTON: u32 = 0x0000_0080;
+const KITAB_POINTER_FLAG_FIFTHBUTTON: u32 = 0x0000_0100;
+
+/// Win32 `POINTER_INFO`.
+#[repr(C)]
+struct KitabPointerInfo {
+    pointer_type: u32,
+    pointer_id: u32,
+    frame_id: u32,
+    pointer_flags: u32,
+    source_device: *mut std::ffi::c_void,
+    hwnd_target: HWND,
+    pt_pixel_location: POINT,
+    pt_himetric_location: POINT,
+    pt_pixel_location_raw: POINT,
+    pt_himetric_location_raw: POINT,
+    dw_time: u32,
+    history_count: u32,
+    input_data: i32,
+    dw_key_states: u32,
+    performance_count: u64,
+    button_change_type: i32,
+}
+
+fn kitab_pen_button_change(change: i32) -> Option<(MouseButton, bool)> {
+    match change {
+        1 => Some((MouseButton::Left, true)),
+        2 => Some((MouseButton::Left, false)),
+        3 => Some((MouseButton::Right, true)),
+        4 => Some((MouseButton::Right, false)),
+        5 => Some((MouseButton::Middle, true)),
+        6 => Some((MouseButton::Middle, false)),
+        7 => Some((MouseButton::Navigate(NavigationDirection::Back), true)),
+        8 => Some((MouseButton::Navigate(NavigationDirection::Back), false)),
+        9 => Some((MouseButton::Navigate(NavigationDirection::Forward), true)),
+        10 => Some((MouseButton::Navigate(NavigationDirection::Forward), false)),
+        _ => None,
+    }
+}
+
+fn kitab_pen_pressed_button(flags: u32) -> Option<MouseButton> {
+    if flags & KITAB_POINTER_FLAG_FIRSTBUTTON != 0 {
+        Some(MouseButton::Left)
+    } else if flags & KITAB_POINTER_FLAG_SECONDBUTTON != 0 {
+        Some(MouseButton::Right)
+    } else if flags & KITAB_POINTER_FLAG_THIRDBUTTON != 0 {
+        Some(MouseButton::Middle)
+    } else if flags & KITAB_POINTER_FLAG_FOURTHBUTTON != 0 {
+        Some(MouseButton::Navigate(NavigationDirection::Back))
+    } else if flags & KITAB_POINTER_FLAG_FIFTHBUTTON != 0 {
+        Some(MouseButton::Navigate(NavigationDirection::Forward))
+    } else if flags & KITAB_POINTER_FLAG_INCONTACT != 0 {
+        Some(MouseButton::Left)
+    } else {
+        None
+    }
+}
 
 /// Win32 `GESTUREINFO`.
 #[repr(C)]
@@ -2703,12 +2941,16 @@ unsafe extern "system" {
         config: *const KitabGestureConfig,
         size: u32,
     ) -> i32;
+    fn GetPointerType(pointer_id: u32, pointer_type: *mut u32) -> i32;
+    fn GetPointerInfo(pointer_id: u32, pointer_info: *mut KitabPointerInfo) -> i32;
 }
 
 thread_local! {
     /// Where the gesture under way last was (screen x and y) and, for a
     /// pinch, how far apart the fingers were.
     static KITAB_GESTURE: std::cell::Cell<(i32, i32, u64)> = const { std::cell::Cell::new((0, 0, 0)) };
+    /// Active pen press: (pointer_id, button, last client x, last client y).
+    static KITAB_PEN_STATE: std::cell::Cell<Option<(u32, MouseButton, i32, i32)>> = const { std::cell::Cell::new(None) };
 }
 """, encoding="utf8")
 
