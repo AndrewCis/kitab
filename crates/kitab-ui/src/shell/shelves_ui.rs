@@ -388,6 +388,7 @@ impl Workspace {
                 if self.shelves.collections.iter().any(|c| c.id == id && c.synced));
             let mut chip = div()
                 .id(("shelf", i))
+                .debug_selector(move || format!("shelf-{i}"))
                 .h(px(28.0))
                 .px(px(12.0))
                 // A long collection name ends in "…" inside its chip.
@@ -505,14 +506,17 @@ impl Workspace {
                     }),
             );
         }
+        // Pushed right by growing, not by an auto margin: with one of those in
+        // the row, taffy 0.9.0 leaves out the gap between all of its chips.
+        let mut end = div().flex().flex_grow().justify_end().gap(px(6.0));
         let sorting = self.shelves.kind.sort_key().is_some();
         if sorting {
             let kind = self.shelves.kind;
             let sort = st.shelf_sort(kind);
-            row = row.child(
+            end = end.child(
                 div()
                     .id("shelf-sort")
-                    .ml_auto()
+                    .debug_selector(|| "shelf-sort".into())
                     .h(px(28.0))
                     .px(px(12.0))
                     .flex()
@@ -543,10 +547,9 @@ impl Workspace {
         }
         let missing = self.shown_missing().len();
         if missing > 0 {
-            row = row.child(
+            end = end.child(
                 div()
                     .id("shelf-clear-missing")
-                    .when(!sorting, |d| d.ml_auto())
                     .h(px(28.0))
                     .px(px(12.0))
                     .flex()
@@ -564,7 +567,8 @@ impl Workspace {
                     }),
             );
         }
-        row.into_any_element()
+        row.when(sorting || missing > 0, |d| d.child(end))
+            .into_any_element()
     }
 
     /// The shelf's orders, the current one ticked (GitHub #39).

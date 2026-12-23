@@ -496,3 +496,20 @@ fn attachments_are_saved(cx: &mut TestAppContext) {
     assert_eq!(read("figures.csv").as_deref(), Some("figures.csv"));
     std::fs::remove_dir_all(&dir).expect("removed");
 }
+
+/// The chips under Home's header keep their gap on a shelf with a sort
+/// button, which stays at the right edge.
+#[gpui::test]
+fn homes_shelf_chips_keep_their_gap(cx: &mut TestAppContext) {
+    let (_, cx) = window(cx, false, |_| {});
+    let chips = ["shelf-0", "shelf-1", "shelf-2", "shelf-3", "shelf-4"];
+    for shelf in chips {
+        press(shelf, cx);
+        let at = chips.map(|c| cx.debug_bounds(c).unwrap_or_else(|| panic!("no {c}")));
+        for pair in at.windows(2) {
+            assert_eq!(pair[1].left() - pair[0].right(), px(6.0), "on {shelf}");
+        }
+    }
+    let sort = cx.debug_bounds("shelf-sort").expect("Finished has a sort");
+    assert_eq!(sort.right(), px(1180.0 - 40.0));
+}

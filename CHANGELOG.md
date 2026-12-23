@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Every right-click menu row has an icon**: Close other tabs, Close tabs to the right, Reopen closed tab, the zoom and page layout rows, Follow the voice, the list of open tabs and Add to collection had none. A row that is on shows its check after the label.
 
 ### Fixed
+- **The shelf chips on Home keep their gap**: on a shelf with a sort button they touched each other.
 - **The JSON editor flags malformed numbers and string escapes** (GitHub #203). Go to the error now points to the problem before formatting.
 
 ## [1.61.0] - 2026-12-23
