@@ -161,6 +161,9 @@ pub struct MdDoc {
     /// README's centred top. `Align::None` for most.
     pub aligns: Vec<Align>,
     pub outline: Vec<Heading>,
+    /// Ids written on blocks (AsciiDoc's `[[id]]` above a listing), as
+    /// slugs, with the top-level block each is in.
+    pub anchors: Vec<(String, usize)>,
     pub title: Option<String>,
     pub author: Option<String>,
 }
@@ -169,6 +172,9 @@ impl MdDoc {
     pub(crate) fn shift_outline(&mut self, by: usize) {
         for h in &mut self.outline {
             h.block += by;
+        }
+        for (_, block) in &mut self.anchors {
+            *block += by;
         }
     }
 
@@ -187,6 +193,12 @@ impl MdDoc {
                     .find(|h| h.slug.trim_end_matches('-') == trimmed)
             })
             .map(|h| h.block)
+            .or_else(|| {
+                self.anchors
+                    .iter()
+                    .find(|(id, _)| *id == want)
+                    .map(|&(_, block)| block)
+            })
     }
 
     /// How many fenced Mermaid diagrams the document has, at any depth.

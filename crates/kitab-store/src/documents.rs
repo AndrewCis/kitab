@@ -5,11 +5,11 @@
 use std::path::{Path, PathBuf};
 
 use kitab_core::{DocInfo, Format, Locator, ReadingState};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::codec::{
-    clamp_progress, finite, format_from_str, format_to_str, spread_from_str, spread_to_str,
-    zoom_from_columns, zoom_to_columns,
+    clamp_progress, decode_place, encode_place, finite, format_from_str, format_to_str,
+    spread_from_str, spread_to_str, zoom_from_columns, zoom_to_columns,
 };
 use crate::store::b;
 use crate::{Error, FileIdentity, MAX_META_CHARS, MAX_RECENT, Result, Store};
@@ -135,7 +135,9 @@ impl Store {
     /// [`Store::mark_opened`] for that.
     ///
     /// A known document is found by, in order:
-    /// 1. its path;
+    /// 1. its path, unless the file there is exactly another document's
+    ///    (same `file_key` and quick hash, neither this one's): names were
+    ///    swapped, or one file renamed over another;
     /// 2. its `file_key`, if the quick hash also matches or the old path is
     ///    gone (a rename, a move within a volume, or a move plus an edit);
     /// 3. its quick hash and size, if the old path is gone (a move across
@@ -156,12 +158,19 @@ impl Store {
         let path_s = path_str(path)?;
         let now = self.now_ms();
         let tx = self.conn.transaction()?;
-        let found = match find_by_path(&tx, path_s)? {
-            Some(id) => Some(id),
-            None => match find_by_file_key(&tx, identity)? {
-                Some(id) => Some(id),
-                None => find_by_hash(&tx, identity)?,
-            },
+        let (found, displaced) = find_document(&tx, identity, path_s)?;
+        // The path is taken by the row whose file left it: park that one on a
+        // name no file has, and give it the other's old path afterwards.
+        let displaced = match (displaced, found) {
+            (Some(left), Some(moved)) => {
+                let old: String = tx
+                    .prepare_cached("SELECT path FROM documents WHERE id = ?1")?
+                    .query_row([moved.0], |r| r.get(0))?;
+                tx.prepare_cached("UPDATE documents SET path = ?1, missing = 1 WHERE id = ?2")?
+                    .execute(params![format!("{path_s}.replaced-{}", left.0), left.0])?;
+                Some((left, old))
+            }
+            _ => None,
         };
         let title = clip(meta.title.as_deref());
         let author = clip(meta.author.as_deref());
@@ -210,8 +219,25 @@ impl Store {
                 DocumentId(tx.last_insert_rowid())
             }
         };
+        // Swapped names: the other file is there, so the two rows trade paths.
+        if let Some((left, old)) = displaced
+            && Path::new(&old).exists()
+        {
+            tx.prepare_cached("UPDATE documents SET path = ?1, missing = 0 WHERE id = ?2")?
+                .execute(params![old, left.0])?;
+        }
         tx.commit()?;
         Ok(id)
+    }
+
+    /// Whether the file at `path` would be taken for the document recorded
+    /// at `old` (renamed since). Changes nothing. Io thread only.
+    pub fn same_document(&self, old: &Path, identity: &FileIdentity, path: &Path) -> Result<bool> {
+        let Some(recorded) = find_by_path(&self.conn, path_str(old)?)? else {
+            return Ok(false);
+        };
+        let (found, _) = find_document(&self.conn, identity, path_str(path)?)?;
+        Ok(found == Some(recorded))
     }
 
     /// Record that the document was opened now (moves it to the top of Recent).
@@ -387,11 +413,13 @@ impl Store {
             Option<f64>,
             i64,
             Option<String>,
+            Option<String>,
         );
         let row: Option<Row> = self
             .conn
             .prepare_cached(
-                "SELECT locator_kind, page, x, y, progress, zoom_mode, zoom, rotation, spread
+                "SELECT locator_kind, page, x, y, progress, zoom_mode, zoom, rotation, spread,
+                     view_mode
                  FROM reading_state WHERE document_id = ?1",
             )?
             .query_row([id.0], |r| {
@@ -405,10 +433,12 @@ impl Store {
                     r.get(6)?,
                     r.get(7)?,
                     r.get(8)?,
+                    r.get(9)?,
                 ))
             })
             .optional()?;
-        let Some((kind, page, x, y, progress, zoom_mode, zoom, rotation, spread)) = row else {
+        let Some((kind, page, x, y, progress, zoom_mode, zoom, rotation, spread, place)) = row
+        else {
             return Ok(None);
         };
         let locator = match kind.as_str() {
@@ -425,6 +455,7 @@ impl Store {
             rotation: u16::try_from(rotation).map_err(|_| Error::Corrupt("rotation"))?,
             progress: clamp_progress(progress as f32),
             spread: spread.as_deref().and_then(spread_from_str),
+            book: place.and_then(|p| decode_place(&p, clamp_progress(progress as f32))),
         }))
     }
 
@@ -439,14 +470,15 @@ impl Store {
         self.conn
             .prepare_cached(
                 "INSERT INTO reading_state (document_id, locator_kind, page, x, y, progress,
-                     zoom_mode, zoom, rotation, updated_at, spread)
-                 VALUES (?1, 'fixed', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     zoom_mode, zoom, rotation, updated_at, spread, view_mode)
+                 VALUES (?1, 'fixed', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT (document_id) DO UPDATE SET
                      locator_kind = excluded.locator_kind, page = excluded.page,
                      x = excluded.x, y = excluded.y, progress = excluded.progress,
                      zoom_mode = excluded.zoom_mode, zoom = excluded.zoom,
                      rotation = excluded.rotation, updated_at = excluded.updated_at,
-                     spread = COALESCE(excluded.spread, reading_state.spread)",
+                     spread = COALESCE(excluded.spread, reading_state.spread),
+                     view_mode = excluded.view_mode",
             )?
             .execute(params![
                 id.0,
@@ -458,7 +490,10 @@ impl Store {
                 zoom,
                 i64::from(state.rotation),
                 now,
-                state.spread.map(spread_to_str)
+                state.spread.map(spread_to_str),
+                state
+                    .book
+                    .map(|p| encode_place(&p, clamp_progress(state.progress)))
             ])?;
         Ok(())
     }
@@ -510,7 +545,52 @@ impl Store {
     }
 }
 
-fn find_by_path(tx: &Transaction<'_>, path: &str) -> Result<Option<DocumentId>> {
+/// The row [`Store::upsert_document`] takes the file at `path` for. The
+/// second is the row that had the path, when the file is another row's.
+fn find_document(
+    conn: &Connection,
+    identity: &FileIdentity,
+    path: &str,
+) -> Result<(Option<DocumentId>, Option<DocumentId>)> {
+    let Some(here) = find_by_path(conn, path)? else {
+        let found = match find_by_file_key(conn, identity)? {
+            Some(id) => Some(id),
+            None => find_by_hash(conn, identity)?,
+        };
+        return Ok((found, None));
+    };
+    Ok(match moved_over(conn, identity, here)? {
+        Some(other) => (Some(other), Some(here)),
+        None => (Some(here), None),
+    })
+}
+
+/// Another document whose very file (id and contents) now stands where
+/// `here` was recorded. `None` while the file is `here`'s by either, so a
+/// save in place or an atomic save keeps the document.
+fn moved_over(
+    conn: &Connection,
+    identity: &FileIdentity,
+    here: DocumentId,
+) -> Result<Option<DocumentId>> {
+    let Some(key) = &identity.file_key else {
+        return Ok(None);
+    };
+    let (hash, size) = (u64_to_db(identity.quick_hash), u64_to_db(identity.size));
+    Ok(conn
+        .prepare_cached(
+            "SELECT o.id FROM documents o JOIN documents h ON h.id = ?1
+             WHERE o.id != h.id AND o.file_key = ?2 AND o.quick_hash = ?3
+                 AND o.size_bytes = ?4 AND h.file_key IS NOT ?2
+                 AND (h.quick_hash != ?3 OR h.size_bytes != ?4)
+             ORDER BY o.id DESC LIMIT 1",
+        )?
+        .query_row(params![here.0, key, hash, size], |r| r.get(0))
+        .optional()?
+        .map(DocumentId))
+}
+
+fn find_by_path(tx: &Connection, path: &str) -> Result<Option<DocumentId>> {
     Ok(tx
         .prepare_cached("SELECT id FROM documents WHERE path = ?1")?
         .query_row([path], |r| r.get(0))
@@ -518,7 +598,7 @@ fn find_by_path(tx: &Transaction<'_>, path: &str) -> Result<Option<DocumentId>> 
         .map(DocumentId))
 }
 
-fn find_by_file_key(tx: &Transaction<'_>, ident: &FileIdentity) -> Result<Option<DocumentId>> {
+fn find_by_file_key(tx: &Connection, ident: &FileIdentity) -> Result<Option<DocumentId>> {
     let Some(key) = &ident.file_key else {
         return Ok(None);
     };
@@ -549,7 +629,7 @@ fn find_by_file_key(tx: &Transaction<'_>, ident: &FileIdentity) -> Result<Option
     Ok(gone)
 }
 
-fn find_by_hash(tx: &Transaction<'_>, ident: &FileIdentity) -> Result<Option<DocumentId>> {
+fn find_by_hash(tx: &Connection, ident: &FileIdentity) -> Result<Option<DocumentId>> {
     let mut stmt = tx.prepare_cached(
         "SELECT id, path FROM documents
          WHERE quick_hash = ?1 AND size_bytes = ?2 ORDER BY id DESC LIMIT ?3",

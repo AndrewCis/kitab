@@ -387,7 +387,7 @@ impl Reader {
     }
 
     /// The right side: where you are.
-    pub(super) fn status_right(&self, items: StatusItems, st: &Style) -> Vec<String> {
+    pub(crate) fn status_right(&self, items: StatusItems, st: &Style) -> Vec<String> {
         let mut parts = Vec::new();
         let count = self.page_count().max(1);
         // A data or text file: where the caret is, not a percentage.
@@ -408,15 +408,7 @@ impl Reader {
                     "Ln {line}, Col {col}",
                     &[("line", &line.to_string()), ("col", &col.to_string())],
                 ));
-            } else if self.md.is_some() {
-                let at = self.current_page();
-                let percent = if count > 1 {
-                    (at as f32 / (count - 1) as f32 * 100.0).round() as u32
-                } else {
-                    100
-                };
-                parts.push(format!("{percent} %"));
-            } else {
+            } else if self.md.is_none() {
                 let at = self.current_page();
                 let label = self.page_label(at, st);
                 if label == (at + 1).to_string() {
@@ -435,6 +427,14 @@ impl Reader {
                         ],
                     ));
                 }
+            }
+            // How far through, worded so it can't be taken for the zoom.
+            if caret.is_none() {
+                let percent = (self.read_fraction() * 100.0).round() as u32;
+                parts.push(crate::i18n::trf(
+                    "{percent} % read",
+                    &[("percent", &percent.to_string())],
+                ));
             }
         }
         // A book's zoom is its text size, shown on the left.

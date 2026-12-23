@@ -73,6 +73,13 @@ an environment switch to turn it off so it can still be benchmarked:
           entrance with a delay, then without) resumed at a step it no longer
           had, and the index panicked, which took Kitab down (GitHub #77). It
           goes on at its last step instead.
+  Prompt  Linux without a native dialog: a long detail line ran out of GPUI's
+          own prompt and was cut off, so the recovery prompt didn't name all
+          the files (GitHub #180). It wraps now.
+  Comics  MuPDF's comic reader (ZIP and TAR) added up a run of digits in an
+          int, so timestamp names came out of order (GitHub #135), and counted
+          Finder's `__MACOSX/` and `._` files as pages, which drew blank
+          (GitHub #175).
   Rigid   Text shook while a list scrolled: each line of text is drawn at a
           whole pixel, rounded on its own, so when the list had moved by part
           of a pixel some lines stepped a frame before their neighbours. A
@@ -691,12 +698,17 @@ struct WindowInvalidatorInner {"""),
     display_gone_patch()
     mac_pinch_patch()
     password_store_patch()
+    prompt_wrap_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
     mupdf_sys_arm64()
     mupdf_locked_pdfs()
     mupdf_shared_store()
     mupdf_book_style()
+    mupdf_combo_labels()
+    mupdf_soft_hyphen()
+    mupdf_epub_hash_names()
+    mupdf_comic_pages()
 
 
 def password_store_patch() -> None:
@@ -1860,6 +1872,149 @@ def mupdf_book_style() -> None:
     print("patched MuPDF: a book's own style")
 
 
+def mupdf_soft_hyphen() -> None:
+    """A line broken at a soft hyphen is drawn with a "-", and the page's text
+    said "-" too: the word couldn't be found (GitHub #173) and nothing could
+    tell that hyphen from a printed one (GitHub #145). The glyph stays; the
+    character it stands for is U+00AD."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "html" / "html-layout.c"
+    s = path.read_text(encoding="utf8")
+    old = "						n = fz_chartorune(&c, walker.start + k);\n"
+    if s.count(old) != 1:
+        sys.exit(f"html-layout.c: patch anchor not found: {old!r}")
+    s = s.replace(old, old +
+        "						if (node->type == FLOW_SHYPHEN)\n"
+        "							c = 0xAD; /* Kitab: a soft break, not a printed hyphen. */\n")
+    path.write_text(s, encoding="utf8", newline="")
+    print("patched MuPDF: soft hyphens in page text")
+
+
+def mupdf_combo_labels() -> None:
+    """A drop-down whose options are [export, shown] pairs was drawn as its
+    export code ("BETA", not "Lunch") once MuPDF drew it: after filling it
+    in, and on every load of a form that asks for its looks to be redrawn
+    (GitHub #134). The list box beside it already draws what is shown."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "pdf" / "pdf-appearance.c"
+    s = path.read_text(encoding="utf8")
+    old = """		/* TODO: Pop-down arrow */
+		pdf_write_tx_widget_appearance(ctx, annot, buf, rect, bbox, matrix, res,
+			pdf_field_value(ctx, annot->obj), 0);
+"""
+    new = """		/* TODO: Pop-down arrow */
+		/* Kitab: an [export, shown] option draws what it shows. */
+		const char *value = pdf_field_value(ctx, annot->obj);
+		pdf_obj *opt = pdf_dict_get_inheritable(ctx, annot->obj, PDF_NAME(Opt));
+		int i, n = pdf_array_len(ctx, opt);
+		for (i = 0; i < n; ++i)
+		{
+			pdf_obj *pair = pdf_array_get(ctx, opt, i);
+			if (pdf_array_len(ctx, pair) == 2 &&
+				!strcmp(value, pdf_array_get_text_string(ctx, pair, 0)))
+			{
+				value = pdf_array_get_text_string(ctx, pair, 1);
+				break;
+			}
+		}
+		pdf_write_tx_widget_appearance(ctx, annot, buf, rect, bbox, matrix, res, value, 0);
+"""
+    if s.count(old) != 1:
+        sys.exit("pdf-appearance.c: patch anchor not found (combo box text)")
+    path.write_text(s.replace(old, new), encoding="utf8", newline="")
+    print("patched MuPDF: a drop-down shows its labels")
+
+
+def mupdf_epub_hash_names() -> None:
+    """A chapter's path arrives URL-decoded, so splitting a link at its first
+    "#" cut "C# guide.xhtml" in two (GitHub #144). The chapter is the longest
+    path the link starts with; the fragment follows it."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "html" / "epub-doc.c"
+    s = path.read_text(encoding="utf8")
+    old = ("""	const char *s = strchr(dest, '#');
+	size_t n = s ? (size_t)(s - dest) : strlen(dest);
+	if (s && s[1] == 0)
+		s = NULL;
+""")
+    new = ("""	/* Kitab: a chapter's own name may hold "#". */
+	const char *s = NULL;
+	size_t n = 0;
+	for (ch = doc->spine; ch; ch = ch->next)
+	{
+		size_t len = 0;
+		while (ch->path[len] && ch->path[len] == dest[len])
+			++len;
+		if (!ch->path[len] && len > n && (dest[len] == 0 || dest[len] == '#'))
+			n = len;
+	}
+	if (n == 0)
+		return fz_make_link_dest_none();
+	if (dest[n] == '#' && dest[n + 1])
+		s = dest + n;
+""")
+    if s.count(old) != 1:
+        sys.exit("epub-doc.c: patch anchor not found: epub_resolve_link")
+    path.write_text(s.replace(old, new), encoding="utf8", newline="")
+    print("patched MuPDF: '#' in an EPUB chapter's name")
+
+
+def mupdf_comic_pages() -> None:
+    """MuPDF's comic reader (ZIP and TAR comics) made its page list two ways
+    Kitab's own reader (comic.rs, `is_page` and `natural_cmp`) doesn't:
+
+    - A run of digits was added up in an int, so 13-digit timestamps
+      overflowed and pages came out of order (GitHub #135). Runs are now
+      compared by length, then digit by digit.
+    - macOS's `__MACOSX/` and `._name` files have picture extensions, and
+      were counted as pages that drew blank (GitHub #175)."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "cbz" / "mucbz.c"
+    s = path.read_text(encoding="utf8")
+    for old, new in [
+        ("""			x = *a++ - '0';
+			while (cbz_isdigit(*a))
+				x = x * 10 + *a++ - '0';
+			y = *b++ - '0';
+			while (cbz_isdigit(*b))
+				y = y * 10 + *b++ - '0';
+		}""",
+         """			/* Kitab: without adding them up, which overflows. */
+			const char *na, *nb;
+			int order;
+			while (*a == '0' && cbz_isdigit(a[1]))
+				a++;
+			while (*b == '0' && cbz_isdigit(b[1]))
+				b++;
+			na = a;
+			nb = b;
+			while (cbz_isdigit(*a))
+				a++;
+			while (cbz_isdigit(*b))
+				b++;
+			if (a - na != b - nb)
+				return a - na < b - nb ? -1 : 1;
+			order = memcmp(na, nb, a - na);
+			if (order != 0)
+				return order < 0 ? -1 : 1;
+			continue;
+		}"""),
+        ("""		const char *ext = name ? strrchr(name, '.') : NULL;
+		for (k = 0;""",
+         """		const char *ext = name ? strrchr(name, '.') : NULL;
+		/* Kitab: macOS's resource forks are not pages. */
+		if (name)
+		{
+			const char *file = strrchr(name, '/');
+			file = file ? file + 1 : name;
+			if (!strncmp(file, "._", 2) || !strncmp(name, "__MACOSX/", 9) || strstr(name, "/__MACOSX/"))
+				continue;
+		}
+		for (k = 0;"""),
+    ]:
+        if s.count(old) != 1:
+            sys.exit(f"mucbz.c: patch anchor not found: {old[:60]!r}")
+        s = s.replace(old, new)
+    path.write_text(s, encoding="utf8", newline="")
+    print("patched MuPDF: comic pages")
+
+
 def glyph_offsets_backport() -> None:
     """zed#66799: Linux shaping kept cosmic-text's glyph positions but
     dropped each glyph's mark offset, so combining marks (Bangla vowel
@@ -1990,6 +2145,22 @@ def prompt_click_backport() -> None:
                         cx.emit(PromptResponse(ix));
                         cx.stop_propagation(); // Kitab backport (zed#41442)
                     }))"""),
+    ])
+
+
+def prompt_wrap_patch() -> None:
+    """GPUI's own prompt (Linux without a native one) is 288 px wide, and its
+    detail, a flex item with no minimum width of its own, didn't wrap: the
+    recovery prompt's list of files was cut off (GitHub #180)."""
+    edit("src/window/prompts.rs", [
+        ("""                    .child(div().child(detail))""",
+         """                    // Kitab: as wide as the box at most, so it wraps.
+                    .child(
+                        div()
+                            .min_w_0()
+                            .debug_selector(|| "prompt-detail".into())
+                            .child(detail),
+                    )"""),
     ])
 
 

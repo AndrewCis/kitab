@@ -179,7 +179,7 @@ pub enum ReaderEvent {
     Forget,
     Locate,
     /// A link in a Markdown document points at another file: open it in a tab.
-    OpenPath(PathBuf),
+    OpenPath(PathBuf, Option<String>),
     /// Zoom in a book changed the text size (points), for every book.
     BookText(f32),
     /// Presentation mode started or ended (the workspace goes full screen).
@@ -268,6 +268,15 @@ pub use kitab_core::Spread;
 /// Jumps remembered for Alt+Left / Alt+Right.
 const HISTORY_MAX: usize = 100;
 
+/// A place Back and Forward return to: the page at the top of the view, and
+/// how far down it and across from centred the view was, in page points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Spot {
+    page: usize,
+    x: f32,
+    y: f32,
+}
+
 impl EventEmitter<ReaderEvent> for Reader {}
 
 pub struct Reader {
@@ -348,8 +357,8 @@ pub struct Reader {
     hand_drag: Option<Point<Pixels>>,
     /// Middle-click scrolling, and which run of it is current.
     autoscroll: Option<crate::autoscroll::AutoScroll>,
-    back: Vec<usize>,
-    forward: Vec<usize>,
+    back: Vec<Spot>,
+    forward: Vec<Spot>,
     _subs: Vec<Subscription>,
     /// First and last page on screen last frame (packed hi << 32 | lo), read by
     /// render workers to skip pages that scrolled away.
@@ -478,6 +487,8 @@ pub struct Reader {
     placing: bool,
     /// A page to show once the document is laid out (a library search hit).
     pending_page: Option<u32>,
+    /// A `#heading` a link to this file asked for, until it has loaded.
+    pending_anchor: Option<String>,
     /// The book style the document was opened in.
     opened_style: kitab_core::BookStyle,
     /// The anchor page's scale (×1000) and rotation at the last relayout:
@@ -804,6 +815,7 @@ impl Reader {
             attachments: Vec::new(),
             placing: false,
             pending_page: None,
+            pending_anchor: None,
             opened_style: kitab_core::BookStyle::DEFAULT,
             layout_sig: None,
             file_annots: None,
@@ -1106,6 +1118,7 @@ impl Reader {
                         reflowable: false,
                         right_to_left: false,
                         page_labels: None,
+                        chapter_starts: Vec::new(),
                     };
                     Ok((doc, info, text, lf, mtime))
                 })
@@ -1293,6 +1306,7 @@ impl Reader {
                         reflowable: false,
                         right_to_left: false,
                         page_labels: None,
+                        chapter_starts: Vec::new(),
                     };
                     let saved = library.opened(&path, &info, mark);
                     Ok((doc, info, saved, text.into_owned(), mtime))
@@ -1434,23 +1448,37 @@ impl Reader {
         let top = self.list.logical_scroll_top();
         let page = top.item_ix.min(self.page_count().saturating_sub(1));
         let ppt = self.px_per_pt(page).max(0.01);
-        let count = self.page_count().max(1);
+        // How far a wide page is moved across, from centred (GitHub #217).
+        let across = self.row_shift(self.row_lead(self.current_page()));
         Some(ReadingState {
             locator: Locator::Fixed {
                 page: page as u32,
-                x: 0.0,
+                x: across / ppt,
                 y: f32::from(top.offset_in_item) / ppt,
             },
             zoom: self.zoom,
             rotation: self.rotation,
-            progress: if count > 1 {
-                page as f32 / (count - 1) as f32
-            } else {
-                1.0
-            },
+            progress: self.read_fraction(),
             // Markdown has no pages to set side by side.
             spread: self.md.is_none().then_some(self.spread),
+            book: self
+                .info
+                .as_ref()
+                .filter(|_| self.is_book())
+                .map(|i| book::place_of(page, i)),
         })
+    }
+
+    /// How much of the document is read, 0 to 1, by the page at the top of
+    /// the view: what Home's Continue reading and the status bar show.
+    pub(super) fn read_fraction(&self) -> f32 {
+        let count = self.page_count().max(1);
+        let page = self.list.logical_scroll_top().item_ix.min(count - 1);
+        if count > 1 {
+            page as f32 / (count - 1) as f32
+        } else {
+            1.0
+        }
     }
 
     /// Clear reading history ran: the place shown now isn't saved again
@@ -1898,6 +1926,7 @@ impl Reader {
             return false;
         }
         self.scrolled = true;
+        self.schedule_save(cx);
         cx.notify();
         true
     }
@@ -2182,15 +2211,40 @@ impl Reader {
     /// Go to `page` and remember where the reader was, for Alt+Left.
     pub fn jump(&mut self, page: usize, cx: &mut Context<Self>) {
         let page = page.min(self.page_count().saturating_sub(1));
-        let here = self.current_page();
-        if here != page {
-            self.back.push(here);
-            if self.back.len() > HISTORY_MAX {
-                self.back.remove(0);
-            }
-            self.forward.clear();
+        if self.current_page() != page {
+            self.remember(self.spot());
         }
         self.go_to_page(page, cx);
+    }
+
+    fn remember(&mut self, spot: Spot) {
+        self.back.push(spot);
+        if self.back.len() > HISTORY_MAX {
+            self.back.remove(0);
+        }
+        self.forward.clear();
+    }
+
+    /// Where the view is now.
+    fn spot(&self) -> Spot {
+        let top = self.list.logical_scroll_top();
+        let page = top.item_ix.min(self.page_count().saturating_sub(1));
+        let ppt = self.px_per_pt(page).max(0.01);
+        Spot {
+            page,
+            x: self.row_shift(self.row_lead(self.current_page())) / ppt,
+            y: f32::from(top.offset_in_item) / ppt,
+        }
+    }
+
+    fn go_to_spot(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        self.go_to_page(spot.page, cx);
+        let ppt = self.px_per_pt(spot.page);
+        self.list.scroll_to(ListOffset {
+            item_ix: spot.page,
+            offset_in_item: px(spot.y * ppt),
+        });
+        self.pan_x = spot.x * ppt;
     }
 
     pub fn jump_to(&mut self, page: u32, cx: &mut Context<Self>) {
@@ -2206,6 +2260,26 @@ impl Reader {
             self.restore = None;
         }
         cx.notify();
+    }
+
+    /// Go to what `#anchor` names in a Markdown document, now or once it has
+    /// loaded. An anchor the document doesn't have leaves the place alone.
+    pub fn show_anchor(&mut self, anchor: String, cx: &mut Context<Self>) {
+        self.pending_anchor = Some(anchor);
+        if self.status == Status::Open && self.viewport.0 > 0.0 {
+            self.go_to_pending_anchor(cx);
+        }
+        cx.notify();
+    }
+
+    fn go_to_pending_anchor(&mut self, cx: &mut Context<Self>) {
+        let at = self
+            .pending_anchor
+            .take()
+            .and_then(|a| self.md.as_ref()?.doc.anchor(&a));
+        if let Some(at) = at {
+            self.jump(at, cx);
+        }
     }
 
     /// Keep the document's text for library search, a little after it
@@ -2275,15 +2349,15 @@ impl Reader {
 
     pub fn history(&mut self, back: bool, cx: &mut Context<Self>) {
         self.back_hint = None;
-        let here = self.current_page();
+        let here = self.spot();
         let (from, to) = if back {
             (&mut self.back, &mut self.forward)
         } else {
             (&mut self.forward, &mut self.back)
         };
-        if let Some(page) = from.pop() {
+        if let Some(spot) = from.pop() {
             to.push(here);
-            self.go_to_page(page, cx);
+            self.go_to_spot(spot, cx);
         }
     }
 
@@ -3951,7 +4025,7 @@ impl Reader {
         }
         if self.status == Status::Open && self.viewport.0 > 0.0 {
             if let Some(ReadingState {
-                locator: Locator::Fixed { page, y, .. },
+                locator: Locator::Fixed { page, x, y },
                 ..
             }) = self.restore.take()
             {
@@ -3961,11 +4035,13 @@ impl Reader {
                     item_ix: page,
                     offset_in_item: px(offset),
                 });
+                self.pan_x = x * self.px_per_pt(page);
                 self.last_page = page;
             }
             if let Some(page) = self.pending_page.take() {
                 self.jump(page as usize, cx);
             }
+            self.go_to_pending_anchor(cx);
         }
         let inset = st.top_inset();
         let gap = self.wanted_page_gap(&st);
@@ -4108,12 +4184,15 @@ impl Reader {
             .on_action(cx.listener(|r, _: &Cut, window, cx| r.editor_cut(window, cx)))
             .on_action(cx.listener(|r, _: &Paste, window, cx| r.editor_paste(window, cx)))
             .on_action(cx.listener(|r, _: &ClearSelection, _, cx| {
-                // Esc closes a link's preview or a footnote, then puts the pen
-                // down, then clears the selection, then stops reading aloud;
-                // with nothing left here it goes on to the window (which
-                // leaves Focus mode).
+                // Esc closes a link's preview, a footnote or a field's list,
+                // then puts the pen down, then clears the selection, then
+                // stops reading aloud; with nothing left here it goes on to
+                // the window (which leaves Focus mode).
                 let selected = r.select.range().is_some() || r.md_sel.range().is_some();
                 if r.close_diagram_box(cx) || r.close_link_preview(cx) || r.close_note(cx) {
+                } else if r.form.typing.is_none() && r.form.choosing.take().is_some() {
+                    // A field's list of choices. One typed into closes its own.
+                    cx.notify()
                 } else if r.markup.open {
                     r.toggle_markup(cx)
                 } else if selected {
@@ -5599,6 +5678,7 @@ mod cleared_place_tests {
             rotation: 0,
             progress: 0.0,
             spread: None,
+            book: None,
         };
         assert!(same_place(&at(3, 10.0), &at(3, 10.4)));
         assert!(!same_place(&at(3, 10.0), &at(4, 10.0)));

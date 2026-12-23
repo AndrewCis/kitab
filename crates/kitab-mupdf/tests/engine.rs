@@ -793,3 +793,28 @@ fn pdfs_with_the_same_inline_font_are_read_side_by_side() {
     });
     let _ = std::fs::remove_file(&path);
 }
+
+/// GitHub #183: a highlight over two lines is listed with its own two boxes,
+/// not only the one box around them (which Marks quoted from).
+#[test]
+fn a_highlight_keeps_the_box_of_each_line() {
+    let pdf = "%PDF-1.7\n\
+        1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+        2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+        3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Annots[4 0 R]>>endobj\n\
+        4 0 obj<</Type/Annot/Subtype/Highlight/Rect[20 100 180 170]/C[1 1 0]\
+        /QuadPoints[120 170 180 170 120 150 180 150 20 120 80 120 20 100 80 100]>>endobj\n\
+        trailer<</Root 1 0 R>>\n";
+    let path = std::env::temp_dir().join(format!("kitab-183-{}.pdf", std::process::id()));
+    std::fs::write(&path, pdf).unwrap();
+    let (id, _) = engine().open(&path, None).unwrap();
+    let annots = engine().annotations(id).unwrap();
+    engine().close(id);
+    let _ = std::fs::remove_file(&path);
+    let boxes: Vec<[i32; 4]> = annots[0]
+        .quads
+        .iter()
+        .map(|r| [r.x, r.y, r.w, r.h].map(|v| v.round() as i32))
+        .collect();
+    assert_eq!(boxes, [[120, 30, 60, 20], [20, 80, 60, 20]]);
+}

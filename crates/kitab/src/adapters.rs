@@ -1453,6 +1453,16 @@ impl Library for StoreLibrary {
         });
     }
 
+    fn renamed(&self, old: &Path, new: &Path) -> bool {
+        let Ok(identity) = kitab_store::identify(new) else {
+            return false;
+        };
+        let (old, new) = (old.to_path_buf(), new.to_path_buf());
+        self.call(move |s| s.store.as_ref()?.same_document(&old, &identity, &new).ok())
+            .flatten()
+            .unwrap_or(false)
+    }
+
     fn last_session(&self) -> Vec<SessionTab> {
         self.call(move |s| {
             let last = s.store.as_ref()?.last_session().ok().flatten()?;
@@ -1700,6 +1710,7 @@ mod tests {
             rotation: 0,
             progress: 0.1,
             spread: None,
+            book: None,
         };
         lib.save_state(&path, state);
         lib.end_session();

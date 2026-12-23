@@ -40,6 +40,7 @@ fn state(page: u32, zoom: ZoomMode) -> ReadingState {
         rotation: 0,
         progress: 0.5,
         spread: None,
+        book: None,
     }
 }
 
@@ -265,6 +266,7 @@ fn reading_state_round_trips_every_zoom_mode() {
             rotation: [0, 90, 180, 270][i % 4],
             progress: 0.1 + 0.2,
             spread: None,
+            book: None,
         };
         store.save_reading_state(id, &s).unwrap();
         assert_eq!(store.reading_state(id).unwrap(), Some(s), "{zoom:?}");
@@ -294,6 +296,35 @@ fn the_view_mode_is_kept_and_not_wiped_by_a_save_without_one() {
     );
 }
 
+/// GitHub #192: a book's chapter place is kept beside its page, and only
+/// while the progress is the one saved with it: an older Kitab saves over
+/// the progress and leaves the place behind.
+#[test]
+fn a_books_chapter_place_is_kept_until_the_progress_moves_without_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let mut store = Store::open(&path).unwrap();
+    let id = store
+        .upsert_document(&fake_ident(1), Path::new("/a.epub"), &pdf_meta("A"))
+        .unwrap();
+    let mut s = state(4, ZoomMode::FitWidth);
+    for chapter in [Some(7), None] {
+        s.book = Some(kitab_core::BookPlace {
+            chapter,
+            fraction: 0.375,
+        });
+        store.save_reading_state(id, &s).unwrap();
+        assert_eq!(store.reading_state(id).unwrap(), Some(s));
+    }
+    // What an older Kitab's save does.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE reading_state SET progress = 0.9", [])
+        .unwrap();
+    let back = store.reading_state(id).unwrap().unwrap();
+    assert_eq!((back.progress, back.book), (0.9, None));
+}
+
 #[test]
 fn hostile_reading_state_values_are_sanitised() {
     let mut store = Store::open_in_memory().unwrap();
@@ -310,6 +341,7 @@ fn hostile_reading_state_values_are_sanitised() {
         rotation: 0,
         progress: 7.0,
         spread: None,
+        book: None,
     };
     store.save_reading_state(id, &s).unwrap();
     let back = store.reading_state(id).unwrap().unwrap();
@@ -631,6 +663,7 @@ fn clearing_history_keeps_marks_and_bookmarks() {
                 rotation: 0,
                 progress: 0.5,
                 spread: None,
+                book: None,
             },
         )
         .unwrap();
@@ -1102,4 +1135,94 @@ fn a_backup_copy_opens_with_everything() {
     drop(store);
     let copy = Store::open(&copy).unwrap();
     assert_eq!(copy.document_count().unwrap(), 1);
+}
+
+/// Two files that traded names: each name shows the other's bytes.
+#[test]
+fn swapped_names_take_their_places_with_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.pdf"), dir.path().join("b.pdf"));
+    std::fs::write(&a, b"%PDF cedar").unwrap();
+    std::fs::write(&b, b"%PDF juniper, longer").unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    let cedar = add(&mut store, &a, "Cedar");
+    let juniper = add(&mut store, &b, "Juniper");
+    let saved = state(2, ZoomMode::FitPage);
+    store.save_reading_state(cedar, &saved).unwrap();
+    store.add_bookmark(cedar, &saved.locator, "Here").unwrap();
+
+    let temp = dir.path().join("swap");
+    std::fs::rename(&a, &temp).unwrap();
+    std::fs::rename(&b, &a).unwrap();
+    std::fs::rename(&temp, &b).unwrap();
+
+    assert_eq!(add(&mut store, &a, "Juniper"), juniper);
+    assert_eq!(add(&mut store, &b, "Cedar"), cedar);
+    assert_eq!(store.reading_state(juniper).unwrap(), None);
+    assert!(store.bookmarks(juniper).unwrap().is_empty());
+    assert_eq!(store.reading_state(cedar).unwrap(), Some(saved));
+    assert_eq!(store.bookmarks(cedar).unwrap().len(), 1);
+    assert_eq!(store.document_count().unwrap(), 2);
+}
+
+/// A file renamed over another that was in the library: the one that moved
+/// keeps its data, and the overwritten one's stays, shown as missing.
+#[test]
+fn a_file_renamed_over_another_keeps_both_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.pdf"), dir.path().join("b.pdf"));
+    std::fs::write(&a, b"%PDF old edition").unwrap();
+    std::fs::write(&b, b"%PDF new edition, longer").unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    let old = add(&mut store, &a, "Old");
+    let new = add(&mut store, &b, "New");
+    store
+        .save_reading_state(old, &state(3, ZoomMode::FitPage))
+        .unwrap();
+    std::fs::rename(&b, &a).unwrap();
+
+    assert_eq!(add(&mut store, &a, "New"), new);
+    let kept = store.document(old).unwrap().unwrap();
+    assert!(kept.missing && !kept.path.exists());
+    assert!(store.reading_state(old).unwrap().is_some());
+    // A new file under the freed name is not taken for the overwritten one.
+    std::fs::write(&b, b"%PDF something else").unwrap();
+    let fresh = add(&mut store, &b, "Else");
+    assert!(fresh != old && fresh != new);
+}
+
+/// How most editors save: a new file written beside, renamed over the old.
+#[test]
+fn an_atomic_save_keeps_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.md"), dir.path().join("b.md"));
+    std::fs::write(&a, b"one").unwrap();
+    std::fs::write(&b, b"another").unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    let id = add(&mut store, &a, "A");
+    add(&mut store, &b, "B");
+    // Saved with the very text of another document, too.
+    for text in ["one, edited", "another"] {
+        let temp = dir.path().join("a.tmp");
+        std::fs::write(&temp, text).unwrap();
+        std::fs::rename(&temp, &a).unwrap();
+        assert_eq!(add(&mut store, &a, "A"), id);
+    }
+}
+
+#[test]
+fn a_renamed_file_is_the_same_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.pdf"), dir.path().join("b.pdf"));
+    std::fs::write(&a, b"%PDF orchard").unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    add(&mut store, &a, "Orchard");
+    std::fs::rename(&a, &b).unwrap();
+    let ident = identify(&b).unwrap();
+    assert!(store.same_document(&a, &ident, &b).unwrap());
+    let other = dir.path().join("c.pdf");
+    std::fs::write(&other, b"%PDF harbour, different").unwrap();
+    let ident = identify(&other).unwrap();
+    assert!(!store.same_document(&a, &ident, &other).unwrap());
+    assert_eq!(store.document_count().unwrap(), 1, "it only looks");
 }

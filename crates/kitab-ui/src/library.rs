@@ -218,6 +218,12 @@ pub trait Library: Send + Sync + 'static {
     }
     /// The tabs of the previous session.
     fn last_session(&self) -> Vec<SessionTab>;
+    /// Whether `new` is the file that was at `old`, renamed. Reads the file:
+    /// not for the UI thread.
+    fn renamed(&self, old: &Path, new: &Path) -> bool {
+        let _ = (old, new);
+        false
+    }
     /// Marks kept for `path` (not yet saved into the file, or a format Kitab
     /// doesn't write into), with their store ids.
     fn marks(&self, path: &Path) -> Vec<(i64, kitab_core::Mark)> {
@@ -476,6 +482,9 @@ impl Library for Private {
     }
     fn last_session(&self) -> Vec<SessionTab> {
         self.0.last_session()
+    }
+    fn renamed(&self, old: &Path, new: &Path) -> bool {
+        self.0.renamed(old, new)
     }
     fn marks(&self, path: &Path) -> Vec<(i64, kitab_core::Mark)> {
         self.0.marks(path)

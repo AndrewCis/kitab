@@ -55,6 +55,7 @@ mod find;
 pub mod fonts;
 mod forms;
 mod graft;
+mod lines;
 pub mod marks;
 mod page_labels;
 pub mod pages;
@@ -648,9 +649,8 @@ impl Engine {
     /// A page's text in reading order, one line per line of text (Copy page text).
     pub fn page_plain_text(&self, doc: DocId, page: u32) -> Result<String, String> {
         self.with_doc(doc, move |d| {
-            Ok(doc::page_text(d, page)?.lines.join(
-                "
-",
+            Ok(kitab_core::join_soft_breaks(
+                &doc::page_text(d, page)?.lines.join("\n"),
             ))
         })
     }
@@ -716,14 +716,36 @@ impl Engine {
         let query = query.to_string();
         self.with_doc(doc, move |d| {
             let text = doc::page_text(d, page)?;
-            Ok(find::find_in_page(&text, &query, options)
+            let context = |hit: &find::PageHit| {
+                text.lines
+                    .get(hit.line)
+                    .map(|l| l.replace(kitab_core::SOFT_HYPHEN, "-"))
+                    .unwrap_or_default()
+            };
+            let mut hits: Vec<FindHit> = find::find_in_page(&text, &query, options)
                 .into_iter()
                 .map(|hit| FindHit {
                     page,
+                    context: context(&hit),
                     quads: hit.rects,
-                    context: text.lines.get(hit.line).cloned().unwrap_or_default(),
+                    over: Vec::new(),
                 })
-                .collect())
+                .collect();
+            // A book's page breaks are the layout's: a phrase goes on over
+            // them (GitHub #174).
+            if find::may_run_on(&text, &query, options)
+                && doc::runs_on(d, page)
+                && let Ok(next) = doc::page_text(d, page + 1)
+                && let Some((hit, over)) = find::find_across(&text, &next, &query, options)
+            {
+                hits.push(FindHit {
+                    page,
+                    context: context(&hit),
+                    quads: hit.rects,
+                    over,
+                });
+            }
+            Ok(hits)
         })
     }
 
@@ -865,5 +887,34 @@ mod tests {
             .find(long, "kitab-epub-large-needle-300", any, |_| true)
             .unwrap();
         assert_eq!(n, 1, "the last chapter's needle");
+    }
+
+    /// GitHub #103: MuPDF puts a sign drawn before its consonant on a "line"
+    /// of its own; copying must not put a line feed inside the syllable.
+    #[test]
+    fn a_reordered_vowel_sign_stays_on_its_line() {
+        let words = "\u{a15}\u{a3f} \u{a15}\u{a47} \u{a15}\u{a4b} \u{a15}\u{a3e} \u{a16}\u{a3f}";
+        let bangla = "\u{995}\u{9bf} \u{995}\u{9c7} \u{995}\u{9cb} \u{996}\u{9bf}";
+        let path = std::env::temp_dir().join(format!("kitab-103-{}.txt", std::process::id()));
+        std::fs::write(&path, format!("LEFT [ {words} ] RIGHT\n\n{bangla} END\n")).unwrap();
+        let engine = Engine::new(1);
+        let (id, _) = engine.open(&path, None).unwrap();
+        let text = engine.page_plain_text(id, 0).unwrap();
+        let chars = engine.page_chars(id, 0).unwrap();
+        engine.close(id);
+        let out = export::to_text(&path, None, None).unwrap().text;
+        let opts = export::MarkdownOptions::default();
+        let md = export::to_markdown(&path, None, &opts).unwrap().text;
+        let _ = std::fs::remove_file(&path);
+        for out in [&out, &md] {
+            assert!(out.contains(words) && out.contains(bangla), "{out:?}");
+        }
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        assert_eq!(lines.len(), 2, "{text:?}");
+        assert!(lines[0].contains(words), "{text:?}");
+        assert!(lines[1].contains(bangla), "{text:?}");
+        let mut seen: Vec<u32> = chars.iter().map(|c| c.line).collect();
+        seen.dedup();
+        assert_eq!(seen, [0, 1]);
     }
 }

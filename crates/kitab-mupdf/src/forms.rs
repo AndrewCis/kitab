@@ -8,13 +8,14 @@
 //! Field scripts (format, validate, calculate) are not run: Kitab runs no
 //! JavaScript (AGENTS.md rule 11), so values go in as typed.
 
-use kitab_core::{FieldEdit, FieldKind, FieldValue, FormField, RectPt};
+use kitab_core::{ChoiceOption, FieldEdit, FieldKind, FieldValue, FormField, RectPt};
 use mupdf::pdf::{FieldFlags, PdfDocument, PdfObject, PdfPage, PdfWidget, WidgetType};
+use std::collections::HashSet;
 
 /// The most widgets read from one page (a hostile file could have millions).
 const MAX_WIDGETS: usize = 2_000;
-/// Pages searched for other widgets of an edited field. Past this, only the
-/// page it was edited on is redrawn at once (the rest catch up on save).
+/// Pages searched by field name for other widgets of an edited field. A
+/// field's own widgets ([`widgets_of`]) are found however long the file is.
 const MAX_LINKED_PAGES: u32 = 400;
 
 fn page(pdf: &PdfDocument, index: u32) -> Result<PdfPage, String> {
@@ -90,21 +91,29 @@ pub(crate) fn font_size(obj: &PdfObject) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// A list's options: the value each one sets (an [export, shown] pair sets its export value).
-fn options(obj: &PdfObject) -> Vec<String> {
+/// A list's options: the value each one sets and what it shows (the two
+/// halves of an [export, shown] pair).
+fn options(obj: &PdfObject) -> Vec<ChoiceOption> {
     let Some(opt) = inheritable(obj, "Opt") else {
         return Vec::new();
     };
-    let n = opt.len().unwrap_or(0).min(500);
+    let n = opt.len().unwrap_or(0).min(kitab_core::MAX_CHOICES);
     (0..n)
         .filter_map(|i| {
             let item = opt.get_array(i as i32).ok()??;
-            let item = if item.is_array().unwrap_or(false) {
-                item.get_array(0).ok()??
-            } else {
-                item
-            };
-            item.as_string().ok()
+            if !item.is_array().unwrap_or(false) {
+                let value = item.as_string().ok()?;
+                let label = value.clone();
+                return Some(ChoiceOption { value, label });
+            }
+            let value = item.get_array(0).ok()??.as_string().ok()?;
+            let label = item
+                .get_array(1)
+                .ok()
+                .flatten()
+                .and_then(|l| l.as_string().ok())
+                .unwrap_or_else(|| value.clone());
+            Some(ChoiceOption { value, label })
         })
         .collect()
 }
@@ -128,32 +137,237 @@ fn describe(page_ix: u32, index: u32, w: &PdfWidget) -> Option<FormField> {
         WidgetType::Combobox | WidgetType::Listbox => FieldKind::Choice {
             options: options(&obj),
             edit: flags.contains(FieldFlags::EDIT),
+            multi: kind == WidgetType::Listbox && flags.contains(FieldFlags::MULTI_SELECT),
         },
         WidgetType::Signature => FieldKind::Signature,
         WidgetType::Button => FieldKind::Button,
         WidgetType::Unknown => return None,
     };
     let on = matches!(kind, FieldKind::Check | FieldKind::Radio) && is_on(w);
+    let selected = match kind {
+        FieldKind::Choice { multi: true, .. } => selected(&obj),
+        _ => Vec::new(),
+    };
+    // MuPDF reads an array of answers as no value at all.
+    let value = match selected.first() {
+        Some(first) => first.clone(),
+        None => w.value().ok().flatten().unwrap_or_default(),
+    };
     Some(FormField {
         page: page_ix,
         index,
         name: w.name().ok().flatten().unwrap_or_default(),
         kind,
         rect: rect_of(w),
-        value: w.value().ok().flatten().unwrap_or_default(),
+        value,
+        selected,
         on,
+        on_elsewhere: None,
         read_only: w.is_readonly().unwrap_or(false) || flags.contains(FieldFlags::READ_ONLY),
     })
+}
+
+/// The answers a multiple-choice list holds: its /V, an array or one string.
+fn selected(obj: &PdfObject) -> Vec<String> {
+    let Some(v) = inheritable(obj, "V") else {
+        return Vec::new();
+    };
+    if !v.is_array().unwrap_or(false) {
+        return v
+            .as_string()
+            .ok()
+            .filter(|s| !s.is_empty())
+            .into_iter()
+            .collect();
+    }
+    let n = v.len().unwrap_or(0).min(kitab_core::MAX_CHOICES);
+    (0..n)
+        .filter_map(|i| v.get_array(i as i32).ok().flatten()?.as_string().ok())
+        .collect()
+}
+
+/// Give a multiple-choice list its answers: /V (MuPDF only writes one
+/// string) on the field, and /I, their places among the options, which the
+/// PDF standard asks for beside it. A list draws all its options whatever is
+/// chosen, so its look stays.
+fn set_choices(pdf: &PdfDocument, widget: &PdfObject, chosen: &[String]) -> Result<(), String> {
+    let err = |e: mupdf::Error| e.to_string();
+    let mut field = field_of(widget);
+    // No old value nearer the widget may hide the field's.
+    let mut at = Some(widget.clone());
+    for _ in 0..32 {
+        let Some(mut obj) = at.take() else { break };
+        obj.dict_delete("I").map_err(err)?;
+        if obj.as_indirect().ok() == field.as_indirect().ok() {
+            break;
+        }
+        obj.dict_delete("V").map_err(err)?;
+        at = obj.get_dict("Parent").map_err(err)?;
+    }
+    let text = |s: &str| crate::page_labels::text(pdf, s).map_err(err);
+    let value = match chosen {
+        [one] => text(one)?,
+        all => {
+            let mut array = pdf.new_array().map_err(err)?;
+            for s in all {
+                array.array_push(text(s)?).map_err(err)?;
+            }
+            array
+        }
+    };
+    field.dict_put("V", value).map_err(err)?;
+    let mut places = pdf.new_array().map_err(err)?;
+    for (i, o) in options(widget).iter().enumerate() {
+        if chosen.contains(&o.value) {
+            places
+                .array_push(pdf.new_int(i as i32).map_err(err)?)
+                .map_err(err)?;
+        }
+    }
+    field.dict_put("I", places).map_err(err)
 }
 
 /// The form fields on one page (0-based), in file order. Runs on a worker.
 pub(crate) fn fields(pdf: &PdfDocument, page_ix: u32) -> Result<Vec<FormField>, String> {
     let p = page(pdf, page_ix)?;
-    Ok(p.widgets()
+    let mut out: Vec<FormField> = p
+        .widgets()
         .take(MAX_WIDGETS)
         .enumerate()
         .filter_map(|(i, w)| describe(page_ix, u32::try_from(i).ok()?, &w))
-        .collect())
+        .collect();
+    on_elsewhere(pdf, &p, &mut out);
+    Ok(out)
+}
+
+/// Note on each radio button whose group has none on here where the one that
+/// is on sits (undo turns it back on, and its page may not have been read).
+fn on_elsewhere(pdf: &PdfDocument, p: &PdfPage, fields: &mut [FormField]) {
+    let radio_on: HashSet<&str> = fields
+        .iter()
+        .filter(|f| f.kind == FieldKind::Radio && f.on)
+        .map(|f| f.name.as_str())
+        .collect();
+    // The object number of the button that is on, by group name.
+    let mut wanted: Vec<(String, i32)> = Vec::new();
+    for (i, w) in p.widgets().take(MAX_WIDGETS).enumerate() {
+        let Some(f) = fields.iter().find(|f| f.index as usize == i) else {
+            continue;
+        };
+        if f.kind != FieldKind::Radio
+            || radio_on.contains(f.name.as_str())
+            || wanted.iter().any(|(name, _)| *name == f.name)
+        {
+            continue;
+        }
+        let on = widgets_of(&field_of(&w.annotation().object()))
+            .into_iter()
+            .find(|(_, o)| {
+                o.get_dict("AS")
+                    .ok()
+                    .flatten()
+                    .and_then(|a| name_of(&a))
+                    .is_some_and(|s| s != "Off")
+            });
+        if let Some((number, _)) = on {
+            wanted.push((f.name.clone(), number));
+        }
+    }
+    if wanted.is_empty() {
+        return;
+    }
+    let mut at: Vec<(&str, (u32, u32))> = Vec::new();
+    for n in pages_listing(pdf, wanted.iter().map(|(_, n)| *n).collect()) {
+        let Ok(other) = page(pdf, n) else { continue };
+        for (i, w) in other.widgets().take(MAX_WIDGETS).enumerate() {
+            let number = w.annotation().object().as_indirect().ok();
+            if let Some((name, _)) = wanted.iter().find(|(_, n)| Some(*n) == number) {
+                at.push((name, (n, i as u32)));
+            }
+        }
+    }
+    for f in fields.iter_mut().filter(|f| f.kind == FieldKind::Radio) {
+        f.on_elsewhere = at
+            .iter()
+            .find(|(name, _)| *name == f.name)
+            .map(|(_, place)| *place);
+    }
+}
+
+/// The object widget `obj` takes its field from: itself, or the first
+/// parent with a name of its own.
+fn field_of(obj: &PdfObject) -> PdfObject {
+    let mut at = obj.clone();
+    // A hostile file could link parents in a circle.
+    for _ in 0..32 {
+        if at.get_dict("T").ok().flatten().is_some() {
+            break;
+        }
+        match at.get_dict("Parent").ok().flatten() {
+            Some(parent) => at = parent,
+            None => break,
+        }
+    }
+    at
+}
+
+/// The object numbers of every widget under `field`.
+fn widgets_of(field: &PdfObject) -> Vec<(i32, PdfObject)> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut queue = vec![field.clone()];
+    while let Some(obj) = queue.pop() {
+        if seen.len() >= MAX_WIDGETS {
+            break;
+        }
+        let Some(number) = obj.as_indirect().ok().filter(|&n| n > 0) else {
+            continue;
+        };
+        if !seen.insert(number) {
+            continue;
+        }
+        match obj.get_dict("Kids").ok().flatten() {
+            Some(kids) => {
+                let len = kids.len().unwrap_or(0).min(MAX_WIDGETS);
+                queue.extend((0..len).filter_map(|i| kids.get_array(i as i32).ok().flatten()));
+            }
+            None => out.push((number, obj)),
+        }
+    }
+    out
+}
+
+/// The pages listing any of the annotations `wanted`. Only each page's
+/// /Annots is read (no page is loaded), and only until all are found, so
+/// this works on a file of any length, with or without the widgets' /P.
+fn pages_listing(pdf: &PdfDocument, mut wanted: HashSet<i32>) -> Vec<u32> {
+    let mut out = Vec::new();
+    let count = pdf.page_count().unwrap_or(0);
+    for i in 0..count {
+        if wanted.is_empty() {
+            break;
+        }
+        let Some(annots) = pdf
+            .find_page(i)
+            .ok()
+            .and_then(|p| p.get_dict("Annots").ok().flatten())
+        else {
+            continue;
+        };
+        let mut here = false;
+        for j in 0..annots.len().unwrap_or(0) {
+            let number = annots
+                .get_array(j as i32)
+                .ok()
+                .flatten()
+                .and_then(|a| a.as_indirect().ok());
+            here |= number.is_some_and(|n| wanted.remove(&n));
+        }
+        if here {
+            out.push(i as u32);
+        }
+    }
+    out
 }
 
 /// Finish what MuPDF's `set_value` leaves wrong for other readers, on the
@@ -211,6 +425,25 @@ pub(crate) fn apply(
     }
     let kind = w.r#type().map_err(|e| e.to_string())?;
     let button = matches!(kind, WidgetType::Checkbox | WidgetType::RadioButton);
+    if let FieldValue::Choices(chosen) = &edit.value {
+        let flags = w.field_flags().unwrap_or(FieldFlags::empty());
+        if kind != WidgetType::Listbox || !flags.contains(FieldFlags::MULTI_SELECT) {
+            return Err("that value doesn't fit this kind of field".into());
+        }
+        let obj = w.annotation().object();
+        set_choices(pdf, &obj, chosen)?;
+        let boxes = widgets_of(&field_of(&obj));
+        let mut changed = vec![edit.page];
+        if boxes.len() > 1 {
+            changed.extend(pages_listing(
+                pdf,
+                boxes.into_iter().map(|(n, _)| n).collect(),
+            ));
+            changed.sort_unstable();
+            changed.dedup();
+        }
+        return Ok(changed);
+    }
     let value = match (&edit.value, kind) {
         (FieldValue::Checked(on), WidgetType::Checkbox | WidgetType::RadioButton) => {
             if *on {
@@ -228,10 +461,23 @@ pub(crate) fn apply(
     // header, a radio group) take the value too. MuPDF redraws them only on
     // pages open when it updates, so open those pages first.
     let mut linked: Vec<(u32, PdfPage)> = Vec::new();
+    // The field's own widgets, wherever they are.
+    let boxes = widgets_of(&field_of(&w.annotation().object()));
+    let own = if boxes.len() > 1 {
+        pages_listing(pdf, boxes.into_iter().map(|(n, _)| n).collect())
+    } else {
+        Vec::new()
+    };
+    for other in own.iter().copied().filter(|&i| i != edit.page) {
+        if let Ok(op) = page(pdf, other) {
+            linked.push((other, op));
+        }
+    }
+    // And, in a file not too long to load, any other field of the same name.
     if let Some(name) = name.as_deref()
         && page_count <= MAX_LINKED_PAGES
     {
-        for other in (0..page_count).filter(|&i| i != edit.page) {
+        for other in (0..page_count).filter(|&i| i != edit.page && !own.contains(&i)) {
             let Ok(op) = page(pdf, other) else {
                 continue;
             };
@@ -243,6 +489,7 @@ pub(crate) fn apply(
                 linked.push((other, op));
             }
         }
+        linked.sort_by_key(|(n, _)| *n);
     }
     // No scripts run (ignore trigger events): the value goes in as given.
     w.set_value(pdf, &value, true)
@@ -270,10 +517,18 @@ pub(crate) fn apply(
     }
     w.update().map_err(|e| e.to_string())?;
     p.update().map_err(|e| e.to_string())?;
+    // A drop-down draws what its option shows, not the value it stores.
+    let drawn = match kind {
+        WidgetType::Combobox => options(&w.annotation().object())
+            .into_iter()
+            .find(|o| o.value == value)
+            .map_or_else(|| value.clone(), |o| o.label),
+        _ => value.clone(),
+    };
     // Bangla, Hindi, Arabic, Thai…: MuPDF drew "?", so Kitab draws the
     // text itself, on this widget and the field's others (script_ap.rs).
     if matches!(kind, WidgetType::Text | WidgetType::Combobox)
-        && !crate::script_ap::mupdf_draws(&value)
+        && !crate::script_ap::mupdf_draws(&drawn)
     {
         crate::script_ap::settle_form(pdf, page_count, MAX_LINKED_PAGES);
         match name.as_deref() {
@@ -282,14 +537,14 @@ pub(crate) fn apply(
                     for ow in pg.widgets().take(MAX_WIDGETS) {
                         if ow.name().ok().flatten().as_deref() == Some(name) {
                             let mut obj = ow.annotation().object();
-                            crate::script_ap::draw_widget(pdf, &mut obj, &value)?;
+                            crate::script_ap::draw_widget(pdf, &mut obj, &drawn)?;
                         }
                     }
                 }
             }
             None => {
                 let mut obj = w.annotation().object();
-                crate::script_ap::draw_widget(pdf, &mut obj, &value)?;
+                crate::script_ap::draw_widget(pdf, &mut obj, &drawn)?;
             }
         }
     }
@@ -352,7 +607,8 @@ mod tests {
             [true, false]
         );
         assert!(matches!(&kind("branch").kind,
-            FieldKind::Choice { options, .. } if options == &["Central", "North", "South"]));
+            FieldKind::Choice { options, .. }
+                if options.iter().map(|o| o.label.as_str()).eq(["Central", "North", "South"])));
         assert!(
             matches!(&kind("interests").kind, FieldKind::Choice { options, .. } if options.len() == 4)
         );
@@ -587,6 +843,224 @@ mod tests {
         assert_eq!(find(&pdf, 1, "address").value, "1 Main St");
         // The second page draws the new value, not only stores it.
         assert_ne!(pixels(&pdf, 1), before, "page two shows the address");
+    }
+
+    /// A PDF of `pages` pages with `widgets` (the page, and the object's
+    /// text) numbered from `3 + pages` on, then `others`. `fields` is the
+    /// form's /Fields.
+    fn form_pdf(pages: usize, fields: &str, widgets: &[(usize, &str)], others: &[&str]) -> Vec<u8> {
+        let first = 3 + pages;
+        let kids: String = (0..pages).map(|i| format!("{} 0 R ", 3 + i)).collect();
+        let mut objects = vec![
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{fields}] \
+                 /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv << /Type /Font /Subtype /Type1 \
+                 /BaseFont /Helvetica >> >> >> >> >>"
+            ),
+            format!("<< /Type /Pages /Count {pages} /Kids [{kids}] >>"),
+        ];
+        for p in 0..pages {
+            let annots: String = widgets
+                .iter()
+                .enumerate()
+                .filter(|(_, (on, _))| *on == p)
+                .map(|(i, _)| format!("{} 0 R ", first + i))
+                .collect();
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [{annots}] >>"
+            ));
+        }
+        objects.extend(widgets.iter().map(|(_, o)| (*o).to_string()));
+        objects.extend(others.iter().map(|o| (*o).to_string()));
+        let refs: Vec<&str> = objects.iter().map(String::as_str).collect();
+        crate::test_pdf::build(&refs)
+    }
+
+    /// Fill `edits` into the PDF `bytes` as Save does, and reopen the file.
+    fn saved(name: &str, bytes: &[u8], edits: &[FieldEdit]) -> PdfDocument {
+        let dir = std::env::temp_dir().join(format!("kitab-forms-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let (src, out) = (
+            dir.join(format!("{name}.pdf")),
+            dir.join(format!("{name}-out.pdf")),
+        );
+        std::fs::write(&src, bytes).expect("writes");
+        let edits: Vec<_> = edits
+            .iter()
+            .map(|e| kitab_core::AnnotEdit::Field(e.clone()))
+            .collect();
+        crate::marks::write_marks(&src, None, &[], &edits, &out).expect("saves");
+        let again = std::fs::read(&out).expect("reads");
+        assert_eq!(&again[..bytes.len()], bytes, "the original bytes are kept");
+        PdfDocument::from_bytes(&again).expect("reopens")
+    }
+
+    /// Widget `index` of page `n`'s normal appearance, as text.
+    fn look(pdf: &PdfDocument, n: i32, index: usize) -> String {
+        let annot = pdf
+            .find_page(n)
+            .expect("page")
+            .get_dict("Annots")
+            .expect("annots")
+            .expect("annots")
+            .get_array(index as i32)
+            .expect("annot")
+            .expect("annot");
+        let ap = annot
+            .get_dict("AP")
+            .expect("AP")
+            .expect("AP")
+            .get_dict("N")
+            .expect("N")
+            .expect("N");
+        String::from_utf8_lossy(&ap.read_stream().expect("stream")).into_owned()
+    }
+
+    #[test]
+    fn a_repeated_field_in_a_long_file_is_redrawn_on_every_page() {
+        const PAGES: usize = 401;
+        let parent = 3 + PAGES + 2;
+        let ap = parent + 1;
+        let widget = format!(
+            "<< /Type /Annot /Subtype /Widget /Parent {parent} 0 R /Rect [20 200 220 230] \
+             /AP << /N {ap} 0 R >> >>"
+        );
+        let field = format!(
+            "<< /T (reference) /FT /Tx /V (Seed) /Kids [{} 0 R {} 0 R] >>",
+            3 + PAGES,
+            4 + PAGES
+        );
+        let stream = crate::test_pdf::stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 30] /Resources << >>",
+            "/Tx BMC BT (Seed) Tj ET EMC",
+        );
+        let bytes = form_pdf(
+            PAGES,
+            &format!("{parent} 0 R"),
+            &[(0, &widget), (1, &widget)],
+            &[&field, &stream],
+        );
+        let edit = FieldEdit {
+            page: 0,
+            index: 0,
+            value: FieldValue::Text("Mint".into()),
+        };
+        let pdf = saved("long-repeated", &bytes, &[edit]);
+        for n in [0, 1] {
+            let drawn = look(&pdf, n, 0);
+            assert!(drawn.contains("(Mint)"), "page {n}: {drawn}");
+        }
+    }
+
+    #[test]
+    fn a_radio_group_says_which_button_is_on_on_another_page() {
+        const PAGES: usize = 3;
+        let parent = 3 + PAGES + 2;
+        let widget = |state: &str, now: &str| {
+            format!(
+                "<< /Type /Annot /Subtype /Widget /Parent {parent} 0 R /Rect [20 200 40 220] \
+                 /AS /{now} /AP << /N << /{state} {0} 0 R /Off {0} 0 R >> >> >>",
+                parent + 1
+            )
+        };
+        let (apple, pear) = (widget("Apple", "Apple"), widget("Pear", "Off"));
+        let field = format!(
+            "<< /T (choice) /FT /Btn /Ff 49152 /V /Apple /Kids [{} 0 R {} 0 R] >>",
+            3 + PAGES,
+            4 + PAGES
+        );
+        let stream = crate::test_pdf::stream("/Type /XObject /BBox [0 0 20 20]", "");
+        let stream = stream.replace("/XObject", "/XObject /Subtype /Form");
+        let bytes = form_pdf(
+            PAGES,
+            &format!("{parent} 0 R"),
+            &[(0, &apple), (2, &pear)],
+            &[&field, &stream],
+        );
+        let pdf = PdfDocument::from_bytes(&bytes).expect("opens");
+        let second = find(&pdf, 2, "choice");
+        assert!(!second.on);
+        assert_eq!(second.on_elsewhere, Some((0, 0)));
+        assert_eq!(find(&pdf, 0, "choice").on_elsewhere, None);
+        // Choose Pear, then put back what was on: what undo does.
+        let (page, index) = second.on_elsewhere.expect("on elsewhere");
+        let edits = [
+            edit(&second, FieldValue::Checked(true)),
+            FieldEdit {
+                page,
+                index,
+                value: FieldValue::Checked(true),
+            },
+        ];
+        let again = saved("split-radio", &bytes, &edits);
+        assert!(find(&again, 0, "choice").on);
+        assert!(!find(&again, 2, "choice").on);
+        assert_eq!(find(&again, 0, "choice").value, "Apple");
+    }
+
+    #[test]
+    fn a_drop_down_shows_its_labels_and_stores_their_values() {
+        let widget = |extra: &str| {
+            format!(
+                "<< /Type /Annot /Subtype /Widget /Rect [20 200 220 230] /FT /Ch /Ff 131072 \
+                 /Opt [[(ALPHA) (Breakfast)] [(BETA) (Lunch)]] /V (ALPHA) {extra} >>"
+            )
+        };
+        let meal = widget("/T (meal)");
+        let bytes = form_pdf(1, "4 0 R", &[(0, &meal)], &[]);
+        let pdf = PdfDocument::from_bytes(&bytes).expect("opens");
+        let f = find(&pdf, 0, "meal");
+        let FieldKind::Choice { options, .. } = &f.kind else {
+            panic!("a list")
+        };
+        assert_eq!(
+            options
+                .iter()
+                .map(|o| (o.value.as_str(), o.label.as_str()))
+                .collect::<Vec<_>>(),
+            [("ALPHA", "Breakfast"), ("BETA", "Lunch")]
+        );
+        let again = saved(
+            "meal",
+            &bytes,
+            &[edit(&f, FieldValue::Choice("BETA".into()))],
+        );
+        assert_eq!(find(&again, 0, "meal").value, "BETA");
+        let drawn = look(&again, 0, 0);
+        assert!(
+            drawn.contains("(Lunch)") && !drawn.contains("BETA"),
+            "{drawn}"
+        );
+    }
+
+    #[test]
+    fn a_multiple_choice_list_keeps_all_its_answers() {
+        let list = "<< /Type /Annot /Subtype /Widget /Rect [20 100 220 200] /FT /Ch /Ff 2097152 \
+                    /T (fruit) /Opt [(Apple) (Pear) (Plum)] /V [(Apple) (Pear)] /I [0 1] >>";
+        let bytes = form_pdf(1, "4 0 R", &[(0, list)], &[]);
+        let pdf = PdfDocument::from_bytes(&bytes).expect("opens");
+        let f = find(&pdf, 0, "fruit");
+        assert!(matches!(f.kind, FieldKind::Choice { multi: true, .. }));
+        assert_eq!(f.selected, ["Apple", "Pear"]);
+        let all: Vec<String> = ["Apple", "Pear", "Plum"].map(String::from).into();
+        let again = saved(
+            "fruit",
+            &bytes,
+            &[edit(&f, FieldValue::Choices(all.clone()))],
+        );
+        assert_eq!(find(&again, 0, "fruit").selected, all);
+        let none = saved(
+            "fruit-none",
+            &bytes,
+            &[edit(&f, FieldValue::Choices(Vec::new()))],
+        );
+        assert!(find(&none, 0, "fruit").selected.is_empty());
+        let one = saved(
+            "fruit-one",
+            &bytes,
+            &[edit(&f, FieldValue::Choices(vec!["বরই".into()]))],
+        );
+        assert_eq!(find(&one, 0, "fruit").selected, ["বরই"]);
     }
 
     #[test]

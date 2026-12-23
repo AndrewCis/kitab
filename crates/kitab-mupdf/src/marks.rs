@@ -45,7 +45,64 @@ fn subtype(shape: &MarkShape) -> PdfAnnotationType {
     }
 }
 
-fn fill(a: &mut PdfAnnotation, m: &Mark) -> Result<(), mupdf::Error> {
+/// Each letter of page `index`: its middle, and the quarter turns clockwise
+/// its line reads at (0 left to right, 1 downwards).
+fn letters(doc: &PdfDocument, index: i32) -> Result<Vec<(f32, f32, u8)>, mupdf::Error> {
+    let text = doc
+        .load_page(index)?
+        .to_text_page(mupdf::TextPageFlags::empty())?;
+    let mut out = Vec::new();
+    for block in text.blocks() {
+        for line in block.lines() {
+            for c in line.chars() {
+                let q = c.quad();
+                let (dx, dy) = (q.ur.x - q.ul.x, q.ur.y - q.ul.y);
+                let turn = if dx.abs() >= dy.abs() {
+                    if dx < 0.0 { 2 } else { 0 }
+                } else if dy > 0.0 {
+                    1
+                } else {
+                    3
+                };
+                out.push(((q.ul.x + q.lr.x) / 2.0, (q.ul.y + q.lr.y) / 2.0, turn));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The way most of the letters inside `rect` read.
+fn turn_in(letters: &[(f32, f32, u8)], rect: &RectPt) -> u8 {
+    let mut counts = [0usize; 4];
+    for &(x, y, turn) in letters {
+        if x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h {
+            counts[usize::from(turn)] += 1;
+        }
+    }
+    (1..4u8).fold(0, |best, t| {
+        if counts[usize::from(t)] > counts[usize::from(best)] {
+            t
+        } else {
+            best
+        }
+    })
+}
+
+/// `rect` as the quad of text reading at `turn`: its corners named as the
+/// reader of that text sees them, so an underline runs along the baseline.
+fn quad(rect: &RectPt, turn: u8) -> Quad {
+    let q = Quad::from(r(rect));
+    let (ul, ur, ll, lr) = (q.ul, q.ur, q.ll, q.lr);
+    let (ul, ur, ll, lr) = match turn {
+        1 => (ur, lr, ul, ll),
+        2 => (lr, ll, ur, ul),
+        3 => (ll, ul, lr, ur),
+        _ => (ul, ur, ll, lr),
+    };
+    Quad { ul, ur, ll, lr }
+}
+
+fn fill(a: &mut PdfAnnotation, m: &Mark, letters: &[(f32, f32, u8)]) -> Result<(), mupdf::Error> {
     let c = colour(m.color);
     match &m.shape {
         MarkShape::Ink { strokes } => {
@@ -77,7 +134,7 @@ fn fill(a: &mut PdfAnnotation, m: &Mark) -> Result<(), mupdf::Error> {
         | MarkShape::Underline { rects }
         | MarkShape::Strike { rects } => {
             for rect in rects {
-                a.add_quad_point(Quad::from(r(rect)))?;
+                a.add_quad_point(quad(rect, turn_in(letters, rect)))?;
             }
             a.set_color(c)?;
         }
@@ -301,12 +358,24 @@ fn annotate(
     order.sort_by_key(|m| m.page);
     for group in order.chunk_by(|a, b| a.page == b.page) {
         let index = i32::try_from(group[0].page).map_err(|e| e.to_string())?;
+        // Underlines and strikes run along their text (a quarter-turned
+        // page reads downwards).
+        let lined = group.iter().any(|m| {
+            matches!(
+                m.shape,
+                MarkShape::Underline { .. } | MarkShape::Strike { .. }
+            )
+        });
+        let text = match lined {
+            true => letters(&doc, index).map_err(|e| format!("could not read the page: {e}"))?,
+            false => Vec::new(),
+        };
         let mut page = doc.load_pdf_page(index).map_err(|e| e.to_string())?;
         for m in group {
             let mut annot = page
                 .create_annotation(subtype(&m.shape))
                 .map_err(|e| format!("could not add a {}: {e}", m.kind()))?;
-            fill(&mut annot, m).map_err(|e| format!("could not add a {}: {e}", m.kind()))?;
+            fill(&mut annot, m, &text).map_err(|e| format!("could not add a {}: {e}", m.kind()))?;
             // Text MuPDF draws as "?" (Bangla, Hindi, Arabic, Thai…):
             // Kitab draws it (script_ap.rs).
             // and bold or italic text, which MuPDF's text boxes don't have.
@@ -456,6 +525,102 @@ mod tests {
     /// last word wrapping out of sight and its underline being clipped
     /// (found running the app: "kitab text box" saved as "kitab text b").
     #[cfg(windows)]
+    /// GitHub #196: on a quarter-turned page the text reads downwards, and
+    /// underlines and strikes ran across it.
+    #[test]
+    fn lines_under_and_through_text_run_along_it_on_turned_pages() {
+        for turn in [0, 90, 180, 270] {
+            let page = format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Rotate {turn} \
+                 /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>"
+            );
+            let content = crate::test_pdf::stream("", "BT /F 24 Tf 60 200 Td (WALNUT) Tj ET");
+            let bytes = crate::test_pdf::build(&[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+                &page,
+                &content,
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            ]);
+            let (src, out) = (
+                temp(&format!("turned-{turn}.pdf")),
+                temp(&format!("turned-{turn}-out.pdf")),
+            );
+            std::fs::write(&src, bytes).expect("writes");
+            // The selection's box: around the word's letters.
+            let doc = PdfDocument::open(src.to_str().expect("utf-8")).expect("opens");
+            let text = doc
+                .load_page(0)
+                .expect("page")
+                .to_text_page(mupdf::TextPageFlags::empty())
+                .expect("text");
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for block in text.blocks() {
+                for line in block.lines() {
+                    for c in line.chars() {
+                        let q = c.quad();
+                        for p in [q.ul, q.ur, q.ll, q.lr] {
+                            (x0, y0) = (x0.min(p.x), y0.min(p.y));
+                            (x1, y1) = (x1.max(p.x), y1.max(p.y));
+                        }
+                    }
+                }
+            }
+            let rects = vec![RectPt {
+                x: x0,
+                y: y0,
+                w: x1 - x0,
+                h: y1 - y0,
+            }];
+            let marks = [
+                MarkShape::Underline {
+                    rects: rects.clone(),
+                },
+                MarkShape::Strike { rects },
+            ]
+            .map(|shape| Mark {
+                page: 0,
+                shape,
+                color: Rgb8 { r: 200, g: 0, b: 0 },
+                width: 1.5,
+                opacity: 1.0,
+            });
+            write_marks(&src, None, &marks, &[], &out).expect("saves");
+            let again = PdfDocument::open(out.to_str().expect("utf-8")).expect("reopens");
+            let annots = again
+                .find_page(0)
+                .expect("page")
+                .get_dict("Annots")
+                .expect("annots")
+                .expect("annots");
+            assert_eq!(annots.len().expect("len"), 2);
+            for i in 0..2 {
+                let points = annots
+                    .get_array(i)
+                    .expect("annot")
+                    .expect("annot")
+                    .get_dict("QuadPoints")
+                    .expect("quads")
+                    .expect("quads");
+                let at: Vec<f32> = (0..8)
+                    .map(|n| {
+                        points
+                            .get_array(n)
+                            .expect("n")
+                            .expect("n")
+                            .as_float()
+                            .expect("f")
+                    })
+                    .collect();
+                // In the page's own space the word is written left to right,
+                // whatever /Rotate says: upper-left, upper-right, lower-left.
+                assert!(at[2] > at[0] + 20.0, "turn {turn}: along the text {at:?}");
+                assert!((at[3] - at[1]).abs() < 1.0, "turn {turn}: level {at:?}");
+                assert!(at[1] > at[5] + 5.0, "turn {turn}: upright {at:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_tight_text_box_grows_to_fit_its_text() {
         let src = fixture("01-text-outline.pdf");

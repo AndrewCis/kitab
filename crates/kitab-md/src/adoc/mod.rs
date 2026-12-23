@@ -60,6 +60,7 @@ pub fn parse(source: &str) -> MdDoc {
         block_lines: sink.lines,
         aligns: sink.aligns,
         outline: std::mem::take(&mut cx.outline),
+        anchors: std::mem::take(&mut cx.anchors),
         title: cx.doctitle.take(),
         author: cx.authors.take(),
     };
@@ -736,6 +737,9 @@ pub(super) struct Ctx {
     /// Section and anchor titles by slug, for `<<id>>` without text.
     titles: HashMap<String, String>,
     outline: Vec<Heading>,
+    anchors: Vec<(String, usize)>,
+    /// The top-level block being parsed, for the ids of blocks inside it.
+    top_block: usize,
     pub footnotes: Vec<Block>,
     /// Named footnotes: id to number.
     pub footnote_ids: HashMap<String, usize>,
@@ -970,6 +974,12 @@ impl Ctx {
         let taken = std::mem::take(attrs);
         let attrs = taken;
         let at = attrs.line.unwrap_or(line.no);
+        if sink.top {
+            self.top_block = sink.blocks.len();
+        }
+        if let Some(id) = &attrs.id {
+            self.anchors.push((slugify(id), self.top_block));
+        }
         let align = match attrs.named.get("align").map(String::as_str) {
             Some("center") => Align::Center,
             Some("right") => Align::Right,

@@ -177,6 +177,9 @@ pub struct FileAnnot {
     /// Its text (a note's or a text box's contents), if any.
     pub text: Option<String>,
     pub rect: RectPt,
+    /// A highlight's, underline's or strike-out's own boxes, one per run of
+    /// text; `rect` is the box around them all. Empty for other kinds.
+    pub quads: Vec<RectPt>,
     pub color: Option<Rgb8>,
 }
 

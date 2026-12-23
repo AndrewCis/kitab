@@ -297,7 +297,10 @@ fn join_lines(lines: &[&Line]) -> Vec<(char, Marks)> {
             .position(|(c, _)| !c.is_whitespace())
             .unwrap_or(0);
         let chars = &chars[start..];
-        if !out.is_empty() {
+        if out.last().is_some_and(|(c, _)| *c == crate::SOFT_HYPHEN) {
+            // The word it broke goes on.
+            out.pop();
+        } else if !out.is_empty() {
             let broken = out.len() >= 2
                 && out[out.len() - 1].0 == '-'
                 && out[out.len() - 2].0.is_alphabetic()
@@ -311,6 +314,7 @@ fn join_lines(lines: &[&Line]) -> Vec<(char, Marks)> {
         }
         out.extend_from_slice(chars);
     }
+    out.retain(|(c, _)| *c != crate::SOFT_HYPHEN);
     out
 }
 
@@ -406,6 +410,17 @@ mod tests {
         ]);
         assert_eq!(body_size(&styles), 10.0);
         assert_eq!(body_size(&[]), 0.0);
+    }
+
+    /// GitHub #173: a word broken at a soft hyphen is copied whole.
+    #[test]
+    fn a_soft_hyphen_is_not_copied() {
+        let (chars, styles) = page(&[
+            ("Airport co\u{ad}", 10.0, false, false, false, 0.0),
+            ("operation.", 10.0, false, false, false, 12.0),
+        ]);
+        let md = to_markdown(&chars, &styles, 10.0);
+        assert_eq!(md.trim(), "Airport cooperation.");
     }
 
     #[test]

@@ -17,6 +17,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mupdf::text_page::TextBlockType;
+
+use crate::lines::Joiner;
 use mupdf::{Colorspace, Document, Image, ImageFormat, Pixmap, TextCharFlags, TextPageFlags};
 
 /// What `to_markdown` writes.
@@ -57,8 +59,23 @@ pub fn to_markdown(
     password: Option<&str>,
     opts: &MarkdownOptions,
 ) -> Result<Exported, String> {
+    if is_djvu(src) {
+        return djvu_export(src, opts.pages.as_deref(), |index, text| {
+            // A DjVu has no fonts or pictures to read: its text, kept from
+            // being taken for Markdown.
+            let lines: Vec<String> = text
+                .lines()
+                .map(|l| escape_line_start(&escape_inline(l)))
+                .collect();
+            let marker = match opts.page_markers {
+                true => format!("<!-- page {} -->\n\n", u64::from(index) + 1),
+                false => String::new(),
+            };
+            format!("{marker}{}", lines.join("\n"))
+        });
+    }
     let doc = open(src, password)?;
-    let picked = pick_pages(&doc, opts.pages.as_deref())?;
+    let picked = pick_pages(total_pages(&doc)?, opts.pages.as_deref())?;
     if let Some(out) = &opts.images {
         fs::create_dir_all(&out.dir)
             .map_err(|e| format!("couldn't make the picture folder: {e}"))?;
@@ -93,24 +110,44 @@ pub fn to_text(
     password: Option<&str>,
     pages: Option<&[u32]>,
 ) -> Result<Exported, String> {
+    if is_djvu(src) {
+        return djvu_export(src, pages, |_, text| text.to_string());
+    }
     let doc = open(src, password)?;
-    let picked = pick_pages(&doc, pages)?;
+    let picked = pick_pages(total_pages(&doc)?, pages)?;
     let mut parts = Vec::with_capacity(picked.len());
     for &index in &picked {
         let page = doc
             .load_page(page_no(index)?)
             .map_err(|e| unreadable(index, e))?;
-        let text = page
+        let stext = page
             .to_text_page(TextPageFlags::empty())
-            .and_then(|t| t.to_text())
             .map_err(|e| unreadable(index, e))?;
-        // MuPDF's text ends blocks with spaces and pages with a form feed;
-        // neither is wanted in a .txt.
-        let lines: Vec<&str> = text
-            .split('\n')
-            .map(|l| l.trim_end_matches(|c: char| c.is_whitespace() || c == '\u{c}'))
-            .collect();
-        let page_text = lines.join("\n");
+        // A line each, and a blank one after each block.
+        let mut lines: Vec<String> = Vec::new();
+        let mut joiner = Joiner::default();
+        for block in stext.blocks() {
+            if block.r#type() != TextBlockType::Text {
+                continue;
+            }
+            for line in block.lines() {
+                let text: String = line.chars().filter_map(|c| c.char()).collect();
+                if joiner.continues(&line) {
+                    // Past a block's blank line, where MuPDF made two.
+                    while lines.last().is_some_and(String::is_empty) {
+                        lines.pop();
+                    }
+                    if let Some(before) = lines.last_mut() {
+                        before.push_str(&text);
+                        continue;
+                    }
+                }
+                lines.push(text);
+            }
+            lines.push(String::new());
+        }
+        let lines: Vec<&str> = lines.iter().map(|l| l.trim_end()).collect();
+        let page_text = kitab_core::join_soft_breaks(&lines.join("\n"));
         let page_text = page_text.trim_matches('\n');
         if !page_text.is_empty() {
             parts.push(page_text.to_string());
@@ -149,13 +186,51 @@ fn open(src: &Path, password: Option<&str>) -> Result<Document, String> {
     Ok(doc)
 }
 
-/// The 0-based pages to read, checked against the document.
-fn pick_pages(doc: &Document, pages: Option<&[u32]>) -> Result<Vec<u32>, String> {
-    let total = doc
-        .page_count()
+fn is_djvu(src: &Path) -> bool {
+    src.extension()
+        .and_then(|e| e.to_str())
+        .and_then(kitab_core::Format::from_extension)
+        == Some(kitab_core::Format::Djvu)
+}
+
+/// The text layer of a DjVu's pages (MuPDF can't read DjVu), each page made
+/// into its part by `part`; pages without text are left out.
+fn djvu_export(
+    src: &Path,
+    pages: Option<&[u32]>,
+    part: impl Fn(u32, &str) -> String,
+) -> Result<Exported, String> {
+    let source = crate::source::read(src, true)
+        .map_err(|_| "this file couldn't be opened: it's damaged or not a document".to_string())?;
+    let crate::source::Source::Djvu(doc) = source.as_ref() else {
+        return Err("this file couldn't be opened: it's damaged or not a document".into());
+    };
+    let picked = pick_pages(count(doc.page_count()), pages)?;
+    let mut parts = Vec::new();
+    for &index in &picked {
+        let lines = crate::djvu::page_text(doc, index as usize).lines;
+        let text = lines.join("\n");
+        let text = text.trim_matches('\n');
+        if !text.trim().is_empty() {
+            parts.push(part(index, text));
+        }
+    }
+    Ok(Exported {
+        text: one_newline(&parts.join("\n\n")),
+        pages: count(picked.len()),
+        images: 0,
+    })
+}
+
+fn total_pages(doc: &Document) -> Result<u32, String> {
+    doc.page_count()
         .ok()
         .and_then(|n| u32::try_from(n).ok())
-        .ok_or("couldn't count the document's pages")?;
+        .ok_or_else(|| "couldn't count the document's pages".into())
+}
+
+/// The 0-based pages to read, checked against the document.
+fn pick_pages(total: u32, pages: Option<&[u32]>) -> Result<Vec<u32>, String> {
     match pages {
         None => Ok((0..total).collect()),
         Some([]) => Err("no pages were chosen".into()),
@@ -228,6 +303,31 @@ struct Word {
 }
 
 impl Line {
+    /// Put `next`, which goes on where this line stopped, on the end of it.
+    fn append(&mut self, next: Line, spaced: bool) {
+        if spaced && let Some((text, _)) = self.spans.last_mut() {
+            text.push(' ');
+        }
+        let at = self.text().chars().count();
+        self.spans.extend(next.spans);
+        for mut w in next.words {
+            w.start += at;
+            w.end += at;
+            match self.words.last_mut() {
+                Some(last) if last.end == w.start => {
+                    last.end = w.end;
+                    last.x0 = last.x0.min(w.x0);
+                    last.x1 = last.x1.max(w.x1);
+                }
+                _ => self.words.push(w),
+            }
+        }
+        self.x0 = self.x0.min(next.x0);
+        self.x1 = self.x1.max(next.x1);
+        self.y0 = self.y0.min(next.y0);
+        self.y1 = self.y1.max(next.y1);
+    }
+
     fn text(&self) -> String {
         self.spans.iter().map(|(t, _)| t.as_str()).collect()
     }
@@ -284,13 +384,34 @@ fn read_page(
 
     let mut items = Vec::new();
     let mut pictures_here = 0u32;
+    let mut joiner = Joiner::default();
     for block in stext.blocks() {
         match block.r#type() {
             TextBlockType::Text => {
-                let lines: Vec<Line> = block
-                    .lines()
-                    .filter_map(|line| read_line(&line, sizes))
-                    .collect();
+                let mut lines: Vec<Line> = Vec::new();
+                for line in block.lines() {
+                    let joins = joiner.continues(&line);
+                    // `read_line` trims: a joined line's own first space.
+                    let spaced = line
+                        .chars()
+                        .find_map(|c| c.char())
+                        .is_some_and(char::is_whitespace);
+                    let Some(read) = read_line(&line, sizes) else {
+                        continue;
+                    };
+                    // The line before, in this block or the last one.
+                    let before = match lines.last_mut() {
+                        Some(before) => Some(before),
+                        None => match items.last_mut() {
+                            Some(Item::Text(earlier)) => earlier.last_mut(),
+                            _ => None,
+                        },
+                    };
+                    match before {
+                        Some(before) if joins => before.append(read, spaced),
+                        _ => lines.push(read),
+                    }
+                }
                 if !lines.is_empty() {
                     items.push(Item::Text(lines));
                 }
@@ -721,8 +842,9 @@ fn render(pages: &[PageData], sizes: &HashMap<u16, usize>, markers: bool, prefix
                 // MuPDF splits a paragraph where a page ends or a picture
                 // floats beside it; a lowercase start after an unfinished
                 // sentence is the same paragraph going on.
-                let hyphen =
-                    out.ends_with('-') && out.chars().rev().nth(1).is_some_and(char::is_alphabetic);
+                let hyphen = out.ends_with(kitab_core::SOFT_HYPHEN)
+                    || out.ends_with('-')
+                        && out.chars().rev().nth(1).is_some_and(char::is_alphabetic);
                 if hyphen {
                     out.pop();
                 } else {

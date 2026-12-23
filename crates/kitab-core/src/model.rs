@@ -211,6 +211,9 @@ pub struct DocInfo {
     /// The file's own page labels ("i", "ii", "1"…), one per page, when it
     /// has any that differ from the page numbers.
     pub page_labels: Option<Vec<String>>,
+    /// The first page of each part of a book made of several (an EPUB's
+    /// spine documents), in order, at this layout. Empty otherwise.
+    pub chapter_starts: Vec<u32>,
 }
 
 /// Why a document could not be opened. Every variant is a placeholder in the UI,
@@ -240,6 +243,7 @@ pub enum LinkTarget {
     /// 0-based page, with an optional point on it.
     Page {
         page: u32,
+        x: Option<f32>,
         y: Option<f32>,
     },
     Uri(String),
@@ -296,6 +300,9 @@ pub struct FindOptions {
 pub struct FindHit {
     pub page: u32,
     pub quads: Vec<RectPt>,
+    /// Boxes on the following page, for a hit a book's page break split
+    /// (GitHub #174). Empty otherwise.
+    pub over: Vec<RectPt>,
     /// The line the hit is on, for the results list.
     pub context: String,
 }
@@ -337,6 +344,19 @@ pub struct ReadingState {
     /// Pages across as last read. `None`: saved before Kitab kept it, so
     /// the document opens as Settings › Reading says (GitHub #68).
     pub spread: Option<Spread>,
+    /// A book's place whatever it is laid out to: `page` and `progress`
+    /// belong to one layout (GitHub #192).
+    pub book: Option<BookPlace>,
+}
+
+/// A place in a book that a new layout doesn't move.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BookPlace {
+    /// The part it is in: a spine document, or a top-level contents entry of
+    /// a book in one piece. `None`: before the first, or no parts at all.
+    pub chapter: Option<u32>,
+    /// 0..1 through that part (through the whole book without one).
+    pub fraction: f32,
 }
 
 /// How many pages across (View › Single page / Two pages / Book view).

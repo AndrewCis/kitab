@@ -55,6 +55,7 @@ pub enum Value {
     Text(String),
     Checked(bool),
     Choice(String),
+    Choices(Vec<String>),
 }
 
 impl From<&FieldEdit> for Field {
@@ -66,6 +67,7 @@ impl From<&FieldEdit> for Field {
                 FieldValue::Text(t) => Value::Text(t.clone()),
                 FieldValue::Checked(c) => Value::Checked(*c),
                 FieldValue::Choice(c) => Value::Choice(c.clone()),
+                FieldValue::Choices(c) => Value::Choices(c.clone()),
             },
         }
     }
@@ -80,6 +82,7 @@ impl From<&Field> for FieldEdit {
                 Value::Text(t) => FieldValue::Text(t.clone()),
                 Value::Checked(c) => FieldValue::Checked(*c),
                 Value::Choice(c) => FieldValue::Choice(c.clone()),
+                Value::Choices(c) => FieldValue::Choices(c.clone()),
             },
         }
     }
@@ -290,6 +293,17 @@ mod tests {
 
     /// GitHub #19: the panic that started a crash isn't overwritten by the
     /// ones that follow it; the next run starts the note afresh.
+    #[test]
+    fn fields_kept_by_1_61_still_load() {
+        let old = r#"[{"path":"a.pdf","markdown":null,"fields":[
+            {"page":0,"index":1,"value":{"Text":"Ada"}},
+            {"page":0,"index":2,"value":{"Checked":true}},
+            {"page":1,"index":0,"value":{"Choice":"Dhaka"}}],"deleted":[]}]"#;
+        let all: Vec<Unsaved> = serde_json::from_str(old).expect("loads");
+        assert_eq!(all[0].fields.len(), 3);
+        assert_eq!(all[0].fields[2].value, Value::Choice("Dhaka".into()));
+    }
+
     #[test]
     fn the_first_panic_of_a_run_is_kept() {
         let dir = std::env::temp_dir().join(format!("kitab-panic-{}", std::process::id()));

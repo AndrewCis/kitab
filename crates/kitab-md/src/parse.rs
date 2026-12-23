@@ -163,6 +163,7 @@ pub fn blocks(text: &str) -> MdDoc {
         block_lines,
         aligns,
         outline: b.outline,
+        anchors: Vec::new(),
         title: None,
         author: None,
     }

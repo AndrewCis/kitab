@@ -15,7 +15,7 @@
 //! Cyrillic accents, Arabic harakat, Hebrew points). Vowel signs of Indic
 //! scripts are letters, not accents, and are kept.
 
-use kitab_core::{FindOptions, RectPt};
+use kitab_core::{FindOptions, RectPt, SOFT_HYPHEN};
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
 /// One character of page text with its box in page points.
@@ -68,6 +68,10 @@ fn is_diacritic(c: char) -> bool {
 
 /// Push the normalised form of `c` onto `out`, tagging each output char with `src`.
 fn push_normalised(c: char, src: usize, opts: FindOptions, out: &mut Vec<(char, usize)>) {
+    // Never typed, never part of a word (GitHub #173).
+    if c == SOFT_HYPHEN {
+        return;
+    }
     if c.is_whitespace() {
         if out.last().is_some_and(|&(p, _)| p != ' ') {
             out.push((' ', src));
@@ -116,23 +120,41 @@ pub(crate) fn normalise_query(query: &str, opts: FindOptions) -> Vec<char> {
 
 /// Find every non-overlapping occurrence of `query` on the page, in reading order.
 pub(crate) fn find_in_page(text: &PageText, query: &str, opts: FindOptions) -> Vec<PageHit> {
-    let needle = normalise_query(query, opts);
-    if needle.is_empty() {
-        return Vec::new();
-    }
+    spans(text, query, opts)
+        .into_iter()
+        .map(|(first, last)| hit_for(text, first, last))
+        .collect()
+}
+
+/// The page's searchable stream, each character with the source one it came
+/// from.
+fn stream_of(text: &PageText, opts: FindOptions) -> Vec<(char, usize)> {
     // The searchable stream. Line breaks count as a space, except before a
     // combining mark: MuPDF puts a reordered pre-base vowel sign (Bangla "ি"
     // drawn left of its consonant) on a "line" of its own, yet it belongs to
     // the character before it.
     let mut stream: Vec<(char, usize)> = Vec::with_capacity(text.chars.len() + text.lines.len());
     let mut last_line = None;
+    // The last character was a soft hyphen: the word goes on.
+    let mut broken = false;
     for (i, sc) in text.chars.iter().enumerate() {
-        if last_line.is_some_and(|l| l != sc.line) && !is_combining_mark(sc.ch) {
+        if last_line.is_some_and(|l| l != sc.line) && !broken && !is_combining_mark(sc.ch) {
             push_normalised(' ', i, opts, &mut stream);
         }
         last_line = Some(sc.line);
+        broken = sc.ch == SOFT_HYPHEN;
         push_normalised(sc.ch, i, opts, &mut stream);
     }
+    stream
+}
+
+/// The first and last source character of every hit.
+fn spans(text: &PageText, query: &str, opts: FindOptions) -> Vec<(usize, usize)> {
+    let needle = normalise_query(query, opts);
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let stream = stream_of(text, opts);
 
     let mut hits = Vec::new();
     let n = needle.len();
@@ -151,10 +173,47 @@ pub(crate) fn find_in_page(text: &PageText, query: &str, opts: FindOptions) -> V
         }
         let first = stream[i].1;
         let last = stream[i + n - 1].1;
-        hits.push(hit_for(text, first, last));
+        hits.push((first, last));
         i += n;
     }
     hits
+}
+
+/// Whether a hit could start on this page and end on the next: the page ends
+/// with the start of the query. Asked first, so the next page's text is read
+/// only then.
+pub(crate) fn may_run_on(text: &PageText, query: &str, opts: FindOptions) -> bool {
+    let needle = normalise_query(query, opts);
+    let mut tail: Vec<char> = stream_of(text, opts).into_iter().map(|(c, _)| c).collect();
+    // A page ends between words, unless a soft hyphen broke one.
+    if text.chars.last().is_some_and(|c| c.ch != SOFT_HYPHEN) && tail.last() != Some(&' ') {
+        tail.push(' ');
+    }
+    (1..needle.len()).any(|n| tail.ends_with(&needle[..n]))
+}
+
+/// The hit that starts on `page` and ends on `next`, with its boxes on each.
+/// At most one can: hits don't overlap.
+pub(crate) fn find_across(
+    page: &PageText,
+    next: &PageText,
+    query: &str,
+    opts: FindOptions,
+) -> Option<(PageHit, Vec<RectPt>)> {
+    let (chars, lines) = (page.chars.len(), page.lines.len());
+    let mut both = page.clone();
+    both.chars.extend(next.chars.iter().map(|c| SourceChar {
+        line: c.line + lines,
+        ..c.clone()
+    }));
+    both.lines.extend(next.lines.iter().cloned());
+    let (first, last) = spans(&both, query, opts)
+        .into_iter()
+        .find(|&(first, last)| first < chars && last >= chars)?;
+    Some((
+        hit_for(&both, first, chars - 1),
+        hit_for(&both, chars, last).rects,
+    ))
 }
 
 /// A hit must not cut a source character in half ("cafe" is not in "café"
@@ -308,6 +367,15 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].rects.len(), 2);
         assert_eq!(hits[0].rects[0].w, 60.0);
+    }
+
+    #[test]
+    fn a_soft_hyphen_break_joins_the_word() {
+        let t = page(&["co\u{ad}", "operation"]);
+        let hits = find_in_page(&t, "cooperation", CASELESS);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rects.len(), 2, "both halves are marked");
+        assert!(find_in_page(&t, "co operation", CASELESS).is_empty());
     }
 
     #[test]

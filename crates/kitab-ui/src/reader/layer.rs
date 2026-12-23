@@ -168,9 +168,9 @@ impl Reader {
     /// web or mail address in the system browser.
     pub(super) fn follow(&mut self, target: &LinkTarget, cx: &mut Context<Self>) {
         match target {
-            LinkTarget::Page { page, y } => {
+            LinkTarget::Page { page, x, y } => {
                 let from = self.current_page();
-                self.jump_to_spot(*page, *y, cx);
+                self.jump_to_spot(*page, *x, *y, cx);
                 self.offer_back(from, cx);
             }
             LinkTarget::Uri(uri) if safe_uri(uri) => cx.open_url(uri),
@@ -181,26 +181,56 @@ impl Reader {
     /// Go to `page` (remembered for Alt+Left), with the spot `y` points
     /// down it, when known, just under the top of the view: a link's or a
     /// contents entry's heading, not only its page.
-    pub fn jump_to_spot(&mut self, page: u32, y: Option<f32>, cx: &mut Context<Self>) {
-        let page = page as usize;
+    pub fn jump_to_spot(
+        &mut self,
+        page: u32,
+        x: Option<f32>,
+        y: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        let page = (page as usize).min(self.page_count().saturating_sub(1));
+        let from = self.spot();
+        let turned = self.current_page() != page;
         self.jump(page, cx);
-        let Some(y) = y.filter(|_| self.md.is_none()) else {
+        self.scroll_to_spot(page, x, y);
+        // Further along the same page is a jump to come back from too
+        // (GitHub #139); `jump` only remembers a change of page.
+        let to = self.spot();
+        let moved = (to.x - from.x).abs() > 4.0 || (to.y - from.y).abs() > 4.0;
+        if !turned && (to.page != from.page || moved) {
+            self.remember(from);
+        }
+    }
+
+    fn scroll_to_spot(&mut self, page: usize, x: Option<f32>, y: Option<f32>) {
+        if self.md.is_some() || x.is_none() && y.is_none() {
             return;
-        };
-        let page = page.min(self.page_count().saturating_sub(1));
+        }
         let ppt = self.px_per_pt(page);
         let size = self.raw_page_size(page);
         let at = kitab_core::RectPt {
-            x: 0.0,
-            y,
+            x: x.unwrap_or(0.0),
+            y: y.unwrap_or(0.0),
             w: 0.0,
             h: 0.0,
         };
         let view = rect_to_view(at, size, self.rotation, ppt);
-        self.list.scroll_to(ListOffset {
-            item_ix: self.row_lead(page),
-            offset_in_item: px((self.sheet_top_pad(page) + view.y - 12.0).max(0.0)),
-        });
+        // Turned a quarter, the file's across is the view's down.
+        let turned = self.rotation % 180 == 90;
+        let across = if turned { y } else { x };
+        let lead = self.row_lead(page);
+        if y.is_some() || turned && x.is_some() {
+            self.list.scroll_to(ListOffset {
+                item_ix: lead,
+                offset_in_item: px((self.sheet_top_pad(page) + view.y - 12.0).max(0.0)),
+            });
+        }
+        // A page wider than the window: bring the spot across into view
+        // (GitHub #179). One already showing stays where it is.
+        if across.is_some() {
+            let at = self.sheet_left(page) + view.x;
+            self.pan_to(lead, at);
+        }
     }
 
     /// Where the contents list should say you are, finer than a page: the

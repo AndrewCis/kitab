@@ -310,6 +310,10 @@ fn describe(handle: &Handle, format: Format, page_count: u32, reflowable: bool) 
         }
         Handle::Other(doc) => (0..page_count).map(|i| page_size(doc, i)).collect(),
     };
+    let chapter_starts = match handle {
+        Handle::Other(doc) if reflowable => chapter_starts(doc),
+        _ => Vec::new(),
+    };
     let (outline, permissions, encryption, repaired) = match handle {
         Handle::Pdf(pdf) => (
             load_outline(pdf, page_count),
@@ -318,7 +322,7 @@ fn describe(handle: &Handle, format: Format, page_count: u32, reflowable: bool) 
             ffi::was_repaired(pdf).unwrap_or(false),
         ),
         Handle::Other(doc) => {
-            let items = book_outline(doc);
+            let items = book_outline(doc, &chapter_starts);
             let mut budget = MAX_OUTLINE_ITEMS;
             (
                 convert_outline(items, &[], page_count, 0, &mut budget),
@@ -347,6 +351,12 @@ fn describe(handle: &Handle, format: Format, page_count: u32, reflowable: bool) 
         page_labels: match handle {
             Handle::Pdf(pdf) => crate::page_labels::page_labels(pdf, page_count),
             Handle::Other(_) => None,
+        },
+        // One part says nothing about where a place is.
+        chapter_starts: if chapter_starts.len() > 1 {
+            chapter_starts
+        } else {
+            Vec::new()
         },
     }
 }
@@ -543,23 +553,27 @@ fn load_outline(pdf: &PdfDocument, page_count: u32) -> Vec<OutlineItem> {
     convert_outline(items, &flags, page_count, 0, &mut budget)
 }
 
+/// The first page of each chapter (empty when MuPDF's counts can't be
+/// read). Call it straight after the page count, as `ffi::chapter_pages` asks.
+fn chapter_starts(doc: &Document) -> Vec<u32> {
+    ffi::chapter_pages(doc)
+        .unwrap_or_default()
+        .iter()
+        .scan(0u32, |next, &n| {
+            let start = *next;
+            *next = next.saturating_add(n);
+            Some(start)
+        })
+        .collect()
+}
+
 /// The outline of a document that isn't a PDF, each entry's page worked out
-/// from a table of where each chapter starts. Call it straight after the page
-/// count, as `ffi::chapter_pages` asks. The `mupdf` crate's own walk, which
-/// asks MuPDF for every entry's page (a walk over all the chapters before it,
-/// each found from the start of MuPDF's chapter list), is kept for when the
-/// pointers can't be read.
-fn book_outline(doc: &Document) -> Vec<mupdf::Outline> {
-    let starts: Option<Vec<u32>> = ffi::chapter_pages(doc).map(|pages| {
-        pages
-            .iter()
-            .scan(0u32, |next, &n| {
-                let start = *next;
-                *next = next.saturating_add(n);
-                Some(start)
-            })
-            .collect()
-    });
+/// from where each chapter starts ([`chapter_starts`]). The `mupdf` crate's
+/// own walk, which asks MuPDF for every entry's page (a walk over all the
+/// chapters before it, each found from the start of MuPDF's chapter list), is
+/// kept for when the pointers can't be read.
+fn book_outline(doc: &Document, starts: &[u32]) -> Vec<mupdf::Outline> {
+    let starts = (!starts.is_empty()).then_some(starts);
     starts
         .and_then(|starts| {
             let page_of = |chapter: u32, page: u32| starts.get(chapter as usize)?.checked_add(page);
@@ -718,6 +732,16 @@ fn rect_of(r: Rect) -> RectPt {
     }
 }
 
+/// Where across the page a destination points, when it says.
+fn dest_x(kind: DestinationKind) -> Option<f32> {
+    match kind {
+        DestinationKind::XYZ { left, .. } | DestinationKind::FitV { left } => left,
+        DestinationKind::FitR { left, .. } => Some(left),
+        _ => None,
+    }
+    .filter(|x| x.is_finite())
+}
+
 fn dest_y(kind: DestinationKind) -> Option<f32> {
     match kind {
         DestinationKind::XYZ { top, .. }
@@ -753,6 +777,15 @@ pub(crate) fn annotations(doc: &OpenDoc) -> Result<Vec<kitab_core::FileAnnot>, S
                 continue;
             }
             let rect = a.bounds().map(rect_of).unwrap_or_default();
+            let quads = if matches!(
+                kind.as_str(),
+                "Highlight" | "Underline" | "StrikeOut" | "Squiggly"
+            ) {
+                let points = a.quad_points().unwrap_or_default();
+                points.iter().map(quad_rect).collect()
+            } else {
+                Vec::new()
+            };
             let text = a
                 .contents()
                 .ok()
@@ -776,6 +809,7 @@ pub(crate) fn annotations(doc: &OpenDoc) -> Result<Vec<kitab_core::FileAnnot>, S
                 kind,
                 text,
                 rect,
+                quads,
                 color,
             });
             if out.len() >= MAX_ANNOTS {
@@ -801,6 +835,7 @@ pub(crate) fn links(doc: &OpenDoc, page: u32) -> Result<Vec<Link>, String> {
         let target = match link.dest {
             Some(d) if d.loc.page_number < doc.page_count => LinkTarget::Page {
                 page: d.loc.page_number,
+                x: dest_x(d.kind),
                 y: dest_y(d.kind),
             },
             Some(_) => continue,
@@ -830,6 +865,19 @@ fn quad_rect(q: &Quad) -> RectPt {
     }
 }
 
+/// Whether the text after `page` carries straight on from it: a book's next
+/// page in the same chapter. A PDF's pages have headers and footers between.
+pub(crate) fn runs_on(doc: &OpenDoc, page: u32) -> bool {
+    let next = page + 1;
+    if !doc.reflowable || next >= doc.page_count {
+        return false;
+    }
+    match &doc.pdf {
+        Handle::Other(d) => !chapter_starts(d).contains(&next),
+        Handle::Pdf(_) => false,
+    }
+}
+
 /// The page's text in reading order, with a box per character. Runs on a worker.
 pub(crate) fn page_text(doc: &OpenDoc, page: u32) -> Result<PageText, String> {
     if let Some(crate::source::Source::Djvu(d)) = doc.source.as_deref() {
@@ -844,10 +892,16 @@ pub(crate) fn page_text(doc: &OpenDoc, page: u32) -> Result<PageText, String> {
         .to_text_page(TextPageFlags::empty())
         .map_err(|e| e.to_string())?;
     let mut text = PageText::default();
+    let mut joiner = crate::lines::Joiner::default();
     for block in stext.blocks() {
         for line in block.lines() {
-            let index = text.lines.len();
             let mut line_text = String::new();
+            if joiner.continues(&line)
+                && let Some(before) = text.lines.pop()
+            {
+                line_text = before;
+            }
+            let index = text.lines.len();
             for ch in line.chars() {
                 let Some(c) = ch.char() else { continue };
                 line_text.push(c);

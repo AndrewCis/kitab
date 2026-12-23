@@ -8,8 +8,8 @@ use super::*;
 use crate::settings::Settings;
 use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, size};
 use kitab_core::{
-    Bitmap, DocInfo, FindHit, FindOptions, Format, Link, OpenError, Permissions, ReadingState,
-    RenderRequest, SizePt, TextChar,
+    Bitmap, DocInfo, FindHit, FindOptions, Format, Link, Locator, OpenError, Permissions,
+    ReadingState, RenderRequest, SizePt, TextChar,
 };
 
 const PAGES: u32 = 12;
@@ -17,6 +17,21 @@ const PAGES: u32 = 12;
 /// An engine whose every file has [`PAGES`] blank pages. One called
 /// "locked.pdf" needs the password "kitab", and has two attachments.
 struct Blank;
+
+/// "wide.pdf" has a second page four times as wide as the rest.
+fn page_sizes(path: &std::path::Path) -> Vec<SizePt> {
+    let mut sizes = vec![SizePt { w: 595.0, h: 842.0 }; PAGES as usize];
+    if path.ends_with("wide.pdf") {
+        sizes[1] = SizePt {
+            w: 2400.0,
+            h: 600.0,
+        };
+    }
+    if path.ends_with("long.pdf") {
+        sizes.resize(600, sizes[0]);
+    }
+    sizes
+}
 
 fn is_locked(path: &std::path::Path) -> bool {
     path.ends_with("locked.pdf")
@@ -34,12 +49,15 @@ impl DocEngine for Blank {
             Some("kitab") => {}
             Some(_) => return Err(OpenError::WrongPassword),
         }
+        if is_book(path) {
+            return Ok((1, book(false)));
+        }
         let info = DocInfo {
             format: Format::Pdf,
             title: None,
             author: None,
-            page_count: PAGES,
-            page_sizes: vec![SizePt { w: 595.0, h: 842.0 }; PAGES as usize],
+            page_count: page_sizes(path).len() as u32,
+            page_sizes: page_sizes(path),
             outline: Vec::new(),
             permissions: Permissions {
                 print: true,
@@ -54,13 +72,32 @@ impl DocEngine for Blank {
             reflowable: false,
             right_to_left: false,
             page_labels: None,
+            chapter_starts: Vec::new(),
         };
         Ok((1, info))
     }
+    fn relayout(
+        &self,
+        _: crate::DocHandle,
+        layout: kitab_core::BookLayout,
+    ) -> Result<DocInfo, String> {
+        Ok(book(layout.width < 600.0))
+    }
     fn render(&self, _: crate::DocHandle, _: RenderRequest) -> Result<Option<Bitmap>, String> {
-        Ok(None)
+        // Fields are read once their page has a picture.
+        Ok(Some(Bitmap {
+            width: 1,
+            height: 1,
+            bgra: vec![255; 4],
+        }))
     }
     fn close(&self, _: crate::DocHandle) {}
+    fn form_fields(&self, _: crate::DocHandle, page: u32) -> Vec<kitab_core::FormField> {
+        if page == 0 { form() } else { Vec::new() }
+    }
+    fn set_field(&self, _: crate::DocHandle, _: kitab_core::FieldEdit) -> Result<Vec<u32>, String> {
+        Ok(Vec::new())
+    }
     fn set_generation(&self, _: crate::DocHandle, _: u64) {}
     fn links(&self, _: crate::DocHandle, _: u32) -> Vec<Link> {
         Vec::new()
@@ -76,8 +113,18 @@ impl DocEngine for Blank {
     fn find_page(&self, _: crate::DocHandle, _: u32, _: &str, _: FindOptions) -> Vec<FindHit> {
         Vec::new()
     }
+    /// Every page holds one letter.
     fn page_chars(&self, _: crate::DocHandle, _: u32) -> Vec<TextChar> {
-        Vec::new()
+        vec![TextChar {
+            ch: 'a',
+            rect: kitab_core::RectPt {
+                x: 50.0,
+                y: 50.0,
+                w: 10.0,
+                h: 12.0,
+            },
+            line: 0,
+        }]
     }
     fn page_text(&self, _: crate::DocHandle, _: u32) -> Option<String> {
         None
@@ -124,16 +171,163 @@ impl DocEngine for Blank {
     }
 }
 
+/// Page one's form: drop-downs at the foot of the paper, the second taking
+/// typed answers too.
+fn form() -> Vec<kitab_core::FormField> {
+    let drop_down = |index: u32, x: f32, edit: bool| kitab_core::FormField {
+        page: 0,
+        index,
+        name: format!("number{index}"),
+        kind: kitab_core::FieldKind::Choice {
+            options: ["One", "Two", "Three", "Four"]
+                .map(|s| kitab_core::ChoiceOption {
+                    value: s.into(),
+                    label: s.into(),
+                })
+                .into(),
+            edit,
+            multi: false,
+        },
+        rect: kitab_core::RectPt {
+            x,
+            y: 814.0,
+            w: 200.0,
+            h: 25.0,
+        },
+        value: "One".into(),
+        selected: Vec::new(),
+        on: false,
+        on_elsewhere: None,
+        read_only: false,
+    };
+    vec![drop_down(0, 60.0, false), drop_down(1, 320.0, true)]
+}
+
+/// The window on the first page of the form, all of it showing.
+fn form_window(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = window(cx, true, |_| {});
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| {
+        r.set_zoom_mode(kitab_core::ZoomMode::Custom(0.6), cx)
+    });
+    settle(cx);
+    (ws, cx)
+}
+
+/// The values filled in and not saved yet.
+fn filled(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<crate::recovery::Value> {
+    reader(ws, cx)
+        .read_with(cx, |r, _| r.unsaved_work())
+        .map(|w| w.fields.into_iter().map(|f| f.value).collect())
+        .unwrap_or_default()
+}
+
+/// GitHub #133: a drop-down at the foot of the paper showed only the rows
+/// that fit on the sheet.
+#[gpui::test]
+fn a_drop_down_at_the_foot_of_the_page_offers_every_option(cx: &mut TestAppContext) {
+    let (ws, cx) = form_window(cx);
+    press("form-field-0", cx);
+    let field = cx.debug_bounds("form-field-0").expect("the field");
+    let last = cx.debug_bounds("form-choice-3").expect("the last row");
+    assert!(
+        last.bottom() <= field.top() || last.top() >= field.bottom(),
+        "beside the field: {last:?} {field:?}"
+    );
+    press("form-choice-3", cx);
+    assert_eq!(
+        filled(&ws, cx),
+        [crate::recovery::Value::Choice("Four".into())]
+    );
+}
+
+/// GitHub #142: a drop-down that allows typing took only its own options.
+#[gpui::test]
+fn an_editable_drop_down_takes_a_typed_answer(cx: &mut TestAppContext) {
+    let (ws, cx) = form_window(cx);
+    press("form-field-1", cx);
+    assert!(
+        cx.debug_bounds("form-choice-3").is_some(),
+        "its options too"
+    );
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("Valley");
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    // The list closed with it: a click where a row was picks nothing.
+    let row = cx.debug_bounds("form-choice-3").expect("as last drawn");
+    let typed = [crate::recovery::Value::Choice("Valley".into())];
+    assert_eq!(filled(&ws, cx), typed);
+    click(row.center(), cx);
+    assert_eq!(filled(&ws, cx), typed);
+}
+
+/// Esc closes a field's list: a click where a row was picks nothing.
+#[gpui::test]
+fn esc_closes_a_drop_down(cx: &mut TestAppContext) {
+    let (ws, cx) = form_window(cx);
+    press("form-field-0", cx);
+    let row = cx.debug_bounds("form-choice-3").expect("the last row");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    click(row.center(), cx);
+    assert!(filled(&ws, cx).is_empty());
+}
+
+fn is_book(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e == "epub")
+}
+
+/// A book of 16 one-page plates, a long chapter and a one-page appendix,
+/// with only two contents entries. Narrow, the long chapter takes 23 pages
+/// instead of 9, so the appendix moves from page 26 to page 40.
+fn book(narrow: bool) -> DocInfo {
+    let prose = if narrow { 23 } else { 9 };
+    let count = 16 + prose + 1;
+    let entry = |page| kitab_core::OutlineItem {
+        title: "Part".into(),
+        page: Some(page),
+        y: None,
+        uri: None,
+        open: false,
+        children: Vec::new(),
+    };
+    DocInfo {
+        format: Format::Epub,
+        title: None,
+        author: None,
+        page_count: count,
+        page_sizes: vec![SizePt { w: 400.0, h: 600.0 }; count as usize],
+        outline: vec![entry(0), entry(count - 1)],
+        permissions: Default::default(),
+        encryption: None,
+        repaired: false,
+        reflowable: true,
+        right_to_left: false,
+        page_labels: None,
+        chapter_starts: (0..=16).chain([count - 1]).collect(),
+    }
+}
+
+/// What the fake library was last told to remember, by file.
+type Saved = std::collections::HashMap<PathBuf, ReadingState>;
+
+thread_local! {
+    static SAVED: std::cell::RefCell<Saved> = Default::default();
+}
+
 /// A library with the collections Work and Home, which refuses to give one
 /// the other's name.
 struct Shelves;
 
 impl Library for Shelves {
-    fn opened(&self, _: &std::path::Path, _: &DocInfo, _: bool) -> Option<ReadingState> {
-        None
+    fn opened(&self, path: &std::path::Path, _: &DocInfo, _: bool) -> Option<ReadingState> {
+        SAVED.with_borrow(|s| s.get(path).copied())
     }
     fn mark_opened(&self, _: &std::path::Path) {}
-    fn save_state(&self, _: &std::path::Path, _: ReadingState) {}
+    fn save_state(&self, path: &std::path::Path, state: ReadingState) {
+        SAVED.with_borrow_mut(|s| s.insert(path.to_path_buf(), state));
+    }
     fn recent(&self, _: usize) -> Vec<crate::RecentItem> {
         // Enough for Home to show its list.
         vec![crate::RecentItem {
@@ -174,6 +368,16 @@ fn window_on<'a>(
     file: Option<&str>,
     change: impl FnOnce(&mut Style),
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    window_over(cx, file, Arc::new(Shelves), change)
+}
+
+/// [`window_on`] with `library` behind it.
+fn window_over<'a>(
+    cx: &'a mut TestAppContext,
+    file: Option<&str>,
+    library: Arc<dyn Library>,
+    change: impl FnOnce(&mut Style),
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let mut settings = Settings::default();
     // Its end state at once.
     settings.animations = false;
@@ -187,9 +391,8 @@ fn window_on<'a>(
         crate::actions::bind_default_keys(cx);
     });
     let files = file.map(in_crate).into_iter().collect();
-    let (ws, cx) = cx.add_window_view(|window, cx| {
-        Workspace::new(Arc::new(Blank), Arc::new(Shelves), files, window, cx)
-    });
+    let (ws, cx) = cx
+        .add_window_view(|window, cx| Workspace::new(Arc::new(Blank), library, files, window, cx));
     cx.simulate_resize(size(px(1180.0), px(860.0)));
     settle(cx);
     (ws, cx)
@@ -512,4 +715,363 @@ fn homes_shelf_chips_keep_their_gap(cx: &mut TestAppContext) {
     }
     let sort = cx.debug_bounds("shelf-sort").expect("Finished has a sort");
     assert_eq!(sort.right(), px(1180.0 - 40.0));
+}
+
+/// The last session held a pinned file that has since been renamed.
+struct Renamed;
+
+impl Library for Renamed {
+    fn opened(&self, _: &std::path::Path, _: &DocInfo, _: bool) -> Option<ReadingState> {
+        None
+    }
+    fn mark_opened(&self, _: &std::path::Path) {}
+    fn save_state(&self, _: &std::path::Path, _: ReadingState) {}
+    fn recent(&self, _: usize) -> Vec<crate::RecentItem> {
+        Vec::new()
+    }
+    fn save_session(&self, _: Vec<SessionTab>) {}
+    fn end_session(&self) {}
+    fn last_session(&self) -> Vec<SessionTab> {
+        let tab = |name: &str, pinned: bool| SessionTab {
+            path: in_crate(name),
+            active: !pinned,
+            pinned,
+        };
+        vec![tab("Orchard.pdf", true), tab("src/lib.rs", false)]
+    }
+    fn renamed(&self, old: &std::path::Path, new: &std::path::Path) -> bool {
+        old.ends_with("Orchard.pdf") && new.ends_with("Cargo.toml")
+    }
+}
+
+#[gpui::test]
+fn a_renamed_file_keeps_its_pin(cx: &mut TestAppContext) {
+    let mut settings = Settings::default();
+    settings.animations = false;
+    settings.startup = crate::settings::Startup::Restore;
+    let theme = kitab_theme::builtin("dark").expect("the dark theme");
+    cx.update(|cx| {
+        cx.set_global(Style::from_settings(theme, &settings));
+        cx.set_global(SettingsSink(Arc::new(|_| {})));
+        crate::actions::bind_default_keys(cx);
+    });
+    // Restored tabs are looked for on disk: these two files are there.
+    let renamed = in_crate("Cargo.toml");
+    let files = vec![renamed.clone()];
+    let (ws, cx) = cx.add_window_view(|window, cx| {
+        Workspace::new(Arc::new(Blank), Arc::new(Renamed), files, window, cx)
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    ws.read_with(cx, |ws, cx| {
+        assert_eq!(ws.tabs[0].read(cx).path, renamed);
+        assert_eq!(ws.pinned_n, 1);
+    });
+}
+
+/// GitHub #201: Ctrl+G swapped to Settings opens it over a document too.
+#[gpui::test]
+fn a_key_swapped_to_settings_works_on_the_page(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, true, |_| {});
+    // What the Shortcuts page writes for that swap.
+    let user = crate::keymap::parse(
+        r#"[
+          { "context": "Reader", "bindings": { "secondary-g": null } },
+          { "context": "Workspace", "bindings": { "secondary-g": "OpenSettings" } }
+        ]"#,
+    )
+    .expect("parses");
+    cx.update(|_, cx| {
+        assert!(crate::keymap::apply(cx, &user).is_empty());
+    });
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-g"
+    } else {
+        "ctrl-g"
+    });
+    settle(cx);
+    assert!(ws.read_with(cx, |ws, _| ws.settings.is_some()));
+}
+
+/// A library that has a reading place for whatever is opened.
+struct SavedPlace(ReadingState);
+
+impl Library for SavedPlace {
+    fn opened(&self, _: &std::path::Path, _: &DocInfo, _: bool) -> Option<ReadingState> {
+        Some(self.0)
+    }
+    fn mark_opened(&self, _: &std::path::Path) {}
+    fn save_state(&self, _: &std::path::Path, _: ReadingState) {}
+    fn recent(&self, _: usize) -> Vec<crate::RecentItem> {
+        Vec::new()
+    }
+    fn save_session(&self, _: Vec<SessionTab>) {}
+    fn end_session(&self) {}
+    fn last_session(&self) -> Vec<SessionTab> {
+        Vec::new()
+    }
+}
+
+/// GitHub #217: how far across a wide page was panned is kept and restored.
+#[gpui::test]
+fn a_wide_pages_sideways_place_is_restored(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, true, |_| {});
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| {
+        r.set_zoom_mode(kitab_core::ZoomMode::Custom(3.0), cx)
+    });
+    settle(cx);
+    cx.simulate_keystrokes("right right right");
+    settle(cx);
+    let saved = r.read_with(cx, |r, _| r.reading_state()).expect("open");
+    let Locator::Fixed { x, .. } = saved.locator;
+    assert!(x > 1.0, "panned: {x}");
+
+    let (ws, cx) = window_over(
+        &mut cx.cx,
+        Some("Cargo.toml.pdf"),
+        Arc::new(SavedPlace(saved)),
+        |_| {},
+    );
+    let r = reader(&ws, cx);
+    let again = r.read_with(cx, |r, _| r.reading_state()).expect("open");
+    let Locator::Fixed { x: at, .. } = again.locator;
+    assert!((at - x).abs() < 0.5, "{at} was {x}");
+}
+
+/// GitHub #139: Back returns from a jump further down the same page.
+#[gpui::test]
+fn back_returns_from_a_jump_on_the_same_page(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, true, |_| {});
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| {
+        r.set_zoom_mode(kitab_core::ZoomMode::Custom(2.0), cx)
+    });
+    settle(cx);
+    let down = |r: &Entity<Reader>, cx: &mut VisualTestContext| {
+        let Locator::Fixed { page, y, .. } = r
+            .read_with(cx, |r, _| r.reading_state())
+            .expect("open")
+            .locator;
+        (page, y)
+    };
+    let start = down(&r, cx);
+    r.update(cx, |r, cx| r.jump_to_spot(0, None, Some(600.0), cx));
+    settle(cx);
+    let low = down(&r, cx);
+    assert!(low.0 == 0 && low.1 > start.1 + 300.0, "{low:?}");
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    let back = down(&r, cx);
+    assert!(back.0 == 0 && (back.1 - start.1).abs() < 1.0, "{back:?}");
+    cx.simulate_keystrokes("alt-right");
+    settle(cx);
+    assert!((down(&r, cx).1 - low.1).abs() < 1.0);
+    // Going where the view already is adds nothing.
+    r.update(cx, |r, cx| r.jump_to_spot(0, None, Some(600.0), cx));
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    assert!((down(&r, cx).1 - start.1).abs() < 1.0);
+}
+
+/// GitHub #179: a link's place across a wide page is brought into view.
+#[gpui::test]
+fn a_link_across_a_wide_page_pans_to_it(cx: &mut TestAppContext) {
+    let (ws, cx) = window_on(cx, Some("wide.pdf"), |_| {});
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| {
+        r.set_zoom_mode(kitab_core::ZoomMode::ActualSize, cx)
+    });
+    settle(cx);
+    let across = |x: f32, cx: &mut VisualTestContext| {
+        r.update(cx, |r, cx| r.jump_to_spot(1, Some(x), Some(50.0), cx));
+        settle(cx);
+        let Locator::Fixed { x, .. } = r
+            .read_with(cx, |r, _| r.reading_state())
+            .expect("open")
+            .locator;
+        x
+    };
+    let left = across(70.0, cx);
+    let right = across(1840.0, cx);
+    assert!(left < -300.0 && right > 300.0, "{left} {right}");
+    // Already showing: not moved.
+    assert_eq!(across(1850.0, cx), right);
+    // And Back returns to the other side.
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    let back = r.read_with(cx, |r, _| r.reading_state()).expect("open");
+    let Locator::Fixed { x, .. } = back.locator;
+    assert!((x - left).abs() < 1.0, "{x} was {left}");
+}
+
+/// GitHub #117: Select all, then highlight, marks pages never looked at, up
+/// to a limit, and one undo takes them all back.
+#[gpui::test]
+fn highlighting_a_select_all_reaches_every_page(cx: &mut TestAppContext) {
+    for (file, pages) in [("Cargo.toml.pdf", PAGES as usize), ("long.pdf", 500)] {
+        let (ws, cx) = window_on(cx, Some(file), |_| {});
+        let r = reader(&ws, cx);
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-a h"
+        } else {
+            "ctrl-a h"
+        });
+        settle(cx);
+        let marked = |cx: &mut VisualTestContext| r.read_with(cx, |r, _| r.marked_pages());
+        assert_eq!(marked(cx), (0..pages as u32).collect::<Vec<_>>());
+        r.update(cx, |r, cx| r.markup_undo(cx));
+        settle(cx);
+        assert_eq!(marked(cx), Vec::<u32>::new());
+        r.update(cx, |r, cx| r.markup_redo(cx));
+        settle(cx);
+        assert_eq!(marked(cx).len(), pages);
+    }
+}
+
+/// The book window at `width`, once it has been laid out there.
+fn resize_book(width: f32, cx: &mut VisualTestContext) {
+    cx.simulate_resize(size(px(width), px(860.0)));
+    settle(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    settle(cx);
+}
+
+fn shown(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (usize, usize) {
+    let r = reader(ws, cx);
+    r.read_with(cx, |r, _| (r.current_page(), r.page_count()))
+}
+
+/// GitHub #194: a resize keeps the chapter being read, however much the
+/// chapters around it grow.
+#[gpui::test]
+fn a_resized_book_stays_in_its_chapter(cx: &mut TestAppContext) {
+    let (ws, cx) = window_on(cx, Some("a.epub"), |_| {});
+    reader(&ws, cx).update(cx, |r, cx| r.jump(12, cx));
+    settle(cx);
+    resize_book(600.0, cx);
+    assert_eq!(shown(&ws, cx), (12, 40));
+}
+
+/// GitHub #150: Back goes to the passage that was left, not to its old page
+/// number in the new layout.
+#[gpui::test]
+fn back_finds_its_passage_after_a_resize(cx: &mut TestAppContext) {
+    let (ws, cx) = window_on(cx, Some("a.epub"), |_| {});
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| r.jump(25, cx));
+    settle(cx);
+    r.update(cx, |r, cx| r.jump(2, cx));
+    settle(cx);
+    resize_book(600.0, cx);
+    r.update(cx, |r, cx| r.history(true, cx));
+    settle(cx);
+    assert_eq!(shown(&ws, cx), (39, 40));
+}
+
+/// GitHub #192: a book closed and reopened at another width comes back to
+/// the chapter it was closed in.
+#[gpui::test]
+fn a_reopened_book_finds_its_chapter_at_another_width(cx: &mut TestAppContext) {
+    let (ws, cx) = window_on(cx, Some("b.epub"), |_| {});
+    // A second tab, so closing the book doesn't go to Home.
+    for file in ["Cargo.toml.pdf", "b.epub"] {
+        ws.update_in(cx, |ws, window, cx| ws.open_tab(in_crate(file), window, cx));
+        settle(cx);
+    }
+    resize_book(600.0, cx);
+    reader(&ws, cx).update(cx, |r, cx| r.jump(12, cx));
+    settle(cx);
+    cx.simulate_keystrokes("secondary-w");
+    settle(cx);
+    resize_book(1180.0, cx);
+    cx.simulate_keystrokes("secondary-shift-t");
+    resize_book(1180.0, cx);
+    assert_eq!(shown(&ws, cx), (12, 26));
+}
+
+/// GitHub #180: GPUI's own prompt (Linux without a native one) must wrap a
+/// long list of files inside its box, not cut it off.
+#[gpui::test]
+fn the_fallback_prompt_wraps_a_long_detail(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx, false, |_| {});
+    let detail = "meeting-notes.md, weekly-plan.md, inventory.md, ".repeat(3);
+    let _answer = cx.update(|window, cx| {
+        cx.set_prompt_builder(gpui::fallback_prompt_renderer);
+        window.prompt(
+            gpui::PromptLevel::Info,
+            "Kitab closed unexpectedly",
+            Some(&detail),
+            &["Restore", "Let them go"],
+            cx,
+        )
+    });
+    settle(cx);
+    let shown = cx.debug_bounds("prompt-detail").expect("the detail shows");
+    // The box is 288 px with 12 px of padding on each side.
+    assert!(shown.size.width <= px(264.0), "{:?}", shown.size);
+    assert!(shown.size.height > px(40.0), "{:?}", shown.size);
+}
+
+/// GitHub #182: a link to a heading in another file goes to the heading,
+/// whether that file was closed or already had a tab.
+#[gpui::test]
+fn a_link_to_another_files_heading_goes_to_it(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("kitab-182-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let paragraphs: String = (0..35).map(|i| format!("Paragraph {i}.\n\n")).collect();
+    std::fs::write(
+        dir.join("index.md"),
+        "# Index\n\n[go](chapter.md#destination)\n",
+    )
+    .expect("written");
+    std::fs::write(
+        dir.join("chapter.md"),
+        format!("# Chapter\n\n{paragraphs}## Destination\n\nArrival.\n\n{paragraphs}"),
+    )
+    .expect("written");
+    let index = dir.join("index.md");
+    let (ws, cx) = window_on(cx, index.to_str(), |_| {});
+    let follow = |cx: &mut VisualTestContext| {
+        let r = reader(&ws, cx);
+        r.update(cx, |r, cx| r.md_follow("chapter.md#destination", cx));
+        settle(cx);
+        reader(&ws, cx).read_with(cx, |r, _| (r.path.clone(), r.current_page()))
+    };
+    // The heading follows the title and 35 paragraphs.
+    let (path, at) = follow(cx);
+    assert!(path.ends_with("chapter.md"), "{path:?}");
+    assert_eq!(at, 36, "a file that wasn't open");
+    reader(&ws, cx).update(cx, |r, cx| r.jump(3, cx));
+    settle(cx);
+    ws.update_in(cx, |ws, window, cx| ws.open_tab(index.clone(), window, cx));
+    settle(cx);
+    assert_eq!(follow(cx).1, 36, "a tab already open");
+    std::fs::remove_dir_all(&dir).expect("removed");
+}
+
+/// GitHub #90: the status bar says how far through the document is, by the
+/// same sum as Home's Continue reading, and apart from the zoom.
+#[gpui::test]
+fn the_status_bar_says_how_much_is_read(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, true, |st| st.status_items.zoom = true);
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| r.jump(PAGES as usize / 2, cx));
+    settle(cx);
+    let (right, progress, zoom) = cx.update(|_, cx| {
+        let st = cx.global::<Style>().clone();
+        let r = r.read(cx);
+        let progress = r.reading_state().expect("open").progress;
+        (
+            r.status_right(st.status_items, &st),
+            progress,
+            r.zoom_percent(),
+        )
+    });
+    let read = (progress * 100.0).round();
+    assert!(read > 0.0 && read < 100.0);
+    assert_eq!(right.len(), 3, "{right:?}");
+    assert_eq!(right[1], format!("{read} % read"));
+    assert_eq!(right[2], format!("{zoom} %"));
 }

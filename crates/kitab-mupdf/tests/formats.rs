@@ -313,6 +313,9 @@ fn a_book_of_thousands_of_chapters_opens_promptly() {
             assert_eq!(pages[i], pages[i - 1] + 1, "chapter {}", i - 1);
         }
     }
+    // Where a place is kept by chapter (GitHub #194): one start per spine
+    // document, the pages the contents points at.
+    assert_eq!(info.chapter_starts, pages);
     // The last chapter is one page, and it's the book's last.
     assert_eq!(pages[CHAPTERS - 1] + 1, info.page_count);
     // Every page is the size the book was laid out at.
@@ -633,7 +636,7 @@ fn footnote_links_lead_to_their_notes() {
         let chars = engine().page_chars(id, page).unwrap();
         for link in engine().links(id, page).unwrap() {
             let mark = text_in(&chars, link.rect);
-            let LinkTarget::Page { page: to, y } = link.target else {
+            let LinkTarget::Page { page: to, y, .. } = link.target else {
                 continue;
             };
             if !is_note_mark(&mark) {
@@ -642,7 +645,7 @@ fn footnote_links_lead_to_their_notes() {
             let target = engine().page_chars(id, to).unwrap();
             notes.push((
                 mark.trim().to_string(),
-                note_text(&target, y, Some(&mark), 600),
+                note_text(&target, y, Some(&mark), 600, true),
             ));
         }
     }
@@ -899,7 +902,14 @@ fn djvu_links_go_to_pages_and_web_addresses() {
     // 129 px at 129 dpi is 72 pt.
     let near = |a: f32, b: f32| (a - b).abs() < 0.5;
     let r = links[0].rect;
-    assert_eq!(links[0].target, LinkTarget::Page { page: 2, y: None });
+    assert_eq!(
+        links[0].target,
+        LinkTarget::Page {
+            page: 2,
+            x: None,
+            y: None
+        }
+    );
     assert!(
         near(r.x, 72.0) && near(r.w, 144.0) && near(r.h, 72.0),
         "{r:?}"
@@ -918,4 +928,231 @@ fn djvu_links_go_to_pages_and_web_addresses() {
     assert!(engine().links(id, 1).unwrap().is_empty());
     engine().close(id);
     let _ = std::fs::remove_file(&path);
+}
+
+/// GitHub #179: a link's destination says where across the page, too.
+#[test]
+fn a_links_left_is_kept() {
+    let pdf = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n\
+        2 0 obj\n<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>\nendobj\n\
+        3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 600]/Annots[5 0 R]>>\nendobj\n\
+        4 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 2400 600]>>\nendobj\n\
+        5 0 obj\n<</Type/Annot/Subtype/Link/Rect[10 10 90 40]/Dest[4 0 R/XYZ 1840 550 0]>>\nendobj\n\
+        trailer\n<</Root 1 0 R>>\n%%EOF\n";
+    let path = std::env::temp_dir().join(format!("kitab-179-{}.pdf", std::process::id()));
+    std::fs::write(&path, pdf).unwrap();
+    let (id, _) = engine().open(&path, None).unwrap();
+    let links = engine().links(id, 0).unwrap();
+    engine().close(id);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        links[0].target,
+        kitab_core::LinkTarget::Page {
+            page: 1,
+            x: Some(1840.0),
+            y: Some(50.0)
+        }
+    );
+}
+
+/// An EPUB 3 of `chapters` (file name, body), in reading order, with a
+/// contents entry each. `name` keeps parallel tests' files apart.
+fn epub_of(name: &str, chapters: &[(&str, &str)]) -> std::path::PathBuf {
+    // A file name as a URL writes it.
+    let href = |f: &str| f.replace(' ', "%20").replace('#', "%23");
+    let page = |body: &str| {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" \
+             xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>t</title></head><body>{body}</body></html>"
+        )
+    };
+    let mut entries = vec![
+        ("mimetype".to_string(), b"application/epub+zip".to_vec()),
+        (
+            "META-INF/container.xml".to_string(),
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.to_vec(),
+        ),
+    ];
+    let (mut manifest, mut spine, mut toc) = (String::new(), String::new(), String::new());
+    for (i, (file, body)) in chapters.iter().enumerate() {
+        let link = href(file);
+        manifest.push_str(&format!(
+            "<item id=\"c{i}\" href=\"{link}\" media-type=\"application/xhtml+xml\"/>"
+        ));
+        spine.push_str(&format!("<itemref idref=\"c{i}\"/>"));
+        toc.push_str(&format!("<li><a href=\"{link}\">Chapter {i}</a></li>"));
+        entries.push((format!("OEBPS/{file}"), page(body).into_bytes()));
+    }
+    entries.push((
+        "OEBPS/nav.xhtml".to_string(),
+        page(&format!("<nav epub:type=\"toc\"><ol>{toc}</ol></nav>")).into_bytes(),
+    ));
+    entries.push((
+        "OEBPS/content.opf".to_string(),
+        format!(
+            "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" \
+             unique-identifier=\"id\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+             <dc:identifier id=\"id\">kitab-{name}</dc:identifier><dc:title>{name}</dc:title>\
+             <dc:language>en</dc:language><meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta>\
+             </metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" \
+             properties=\"nav\"/>{manifest}</manifest><spine>{spine}</spine></package>"
+        )
+        .into_bytes(),
+    ));
+    let dir = std::env::temp_dir().join(format!("kitab-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.epub"));
+    std::fs::write(&path, stored_zip(&entries)).unwrap();
+    path
+}
+
+/// GitHub #173 and #145: a soft hyphen a line breaks at is drawn as "-" but
+/// read as what it is, so the word stays one; a printed hyphen stays.
+#[test]
+fn a_word_broken_at_a_soft_hyphen_stays_one_word() {
+    let path = epub_of(
+        "soft-hyphen",
+        &[(
+            "a.xhtml",
+            "<p style=\"width:5em\">Airport co&#173;operation.</p><p>ABC-<br/>123</p>",
+        )],
+    );
+    let (id, _) = engine().open(&path, None).unwrap();
+    let text = engine().page_plain_text(id, 0).unwrap();
+    assert!(text.contains("cooperation."), "{text:?}");
+    assert!(text.contains("ABC-\n123"), "{text:?}");
+    let count = |needle| engine().find(id, needle, CASELESS, |_| true).unwrap();
+    assert_eq!(count("cooperation"), 1);
+    assert_eq!(count("co- operation"), 0);
+    // Pasted from the book's own source.
+    assert_eq!(count("co\u{ad}operation"), 1);
+    // The broken word is still drawn with its hyphen.
+    let chars = engine().page_chars(id, 0).unwrap();
+    assert!(
+        chars.iter().any(|c| c.ch == '\u{ad}' && c.rect.w > 1.0),
+        "{chars:?}"
+    );
+    engine().close(id);
+    let out = kitab_mupdf::export::to_text(&path, None, None)
+        .unwrap()
+        .text;
+    assert!(out.contains("cooperation."), "{out:?}");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// GitHub #144: a "#" in a chapter's file name (written %23 in a link) is
+/// part of the name; only the one after it starts the fragment.
+#[test]
+fn a_chapter_with_a_hash_in_its_name_is_linked_to() {
+    let path = epub_of(
+        "hash-name",
+        &[
+            (
+                "index.xhtml",
+                "<p><a href=\"C%23%20guide.xhtml#sample\">Sample code</a></p>\
+                 <p><a href=\"C%23%20guide.xhtml\">Guide</a></p>",
+            ),
+            (
+                "C# guide.xhtml",
+                "<p id=\"sample\">Diagram.</p><p><a href=\"#sample\">Here</a></p>",
+            ),
+        ],
+    );
+    let (id, info) = engine().open(&path, None).unwrap();
+    let pages = |page| {
+        engine()
+            .links(id, page)
+            .unwrap()
+            .into_iter()
+            .map(|l| match l.target {
+                kitab_core::LinkTarget::Page { page, .. } => Some(page),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pages(0), [Some(1), Some(1)]);
+    assert_eq!(pages(1), [Some(1)]);
+    assert_eq!(info.outline[1].page, Some(1));
+    engine().close(id);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// GitHub #202: a Latin letter the book typeface lacks is drawn from a
+/// system font, not left blank.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn latin_letters_the_book_face_lacks_are_drawn() {
+    for (name, letter) in [("sharp-s", "\u{1E9E}"), ("z-circumflex", "\u{1E90}")] {
+        let path = epub_of(name, &[("a.xhtml", &format!("<p>{letter}</p>"))]);
+        let (id, _) = engine().open(&path, None).unwrap();
+        assert!(ink_ratio(&page_one(id)) > 0.0, "{name} is blank");
+        engine().close(id);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+}
+
+/// GitHub #174: a phrase a page break splits is found once, at any size.
+#[test]
+fn a_phrase_split_between_two_pages_is_found() {
+    let words: String = (1..=750).map(|n| format!("shell{n:03} ")).collect();
+    let second: String = "<p>anchor drift</p>".into();
+    let path = epub_of(
+        "page-phrase",
+        &[
+            ("a.xhtml", &format!("<p>{words}ending</p>")),
+            ("b.xhtml", &second),
+        ],
+    );
+    let (id, info) = engine().open(&path, None).unwrap();
+    assert!(info.page_count > 2);
+    let first = engine().page_plain_text(id, 0).unwrap();
+    let next = engine().page_plain_text(id, 1).unwrap();
+    let phrase = format!(
+        "{} {}",
+        first.split_whitespace().last().unwrap(),
+        next.split_whitespace().next().unwrap()
+    );
+    let mut hits = Vec::new();
+    engine()
+        .find(id, &phrase, CASELESS, |hit| {
+            hits.push(hit);
+            true
+        })
+        .unwrap();
+    assert_eq!(hits.len(), 1, "{phrase}");
+    assert_eq!(hits[0].page, 0);
+    assert!(!hits[0].quads.is_empty() && !hits[0].over.is_empty());
+    // A new chapter is a real break.
+    let across = engine()
+        .find(id, "ending anchor", CASELESS, |_| true)
+        .unwrap();
+    assert_eq!(across, 0);
+    engine().close(id);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// GitHub #125: Export as text, `kitab text` and Export as Markdown read a
+/// DjVu's own text layer; MuPDF, which they opened it with, has no DjVu.
+#[test]
+fn a_djvus_text_exports() {
+    use kitab_mupdf::export::{MarkdownOptions, to_markdown, to_text};
+    let djvu = fixtures_dir().join("other/11-scan-cyrillic.djvu");
+    let all = to_text(&djvu, None, None).unwrap();
+    assert_eq!(all.pages, 12);
+    assert!(all.text.contains("углекислота"), "{:.200}", all.text);
+    let one = to_text(&djvu, None, Some(&[5])).unwrap();
+    assert_eq!(one.pages, 1);
+    assert!(!one.text.trim().is_empty() && all.text.contains(one.text.trim()));
+    let opts = MarkdownOptions {
+        pages: Some(vec![5]),
+        page_markers: true,
+        ..Default::default()
+    };
+    let md = to_markdown(&djvu, None, &opts).unwrap();
+    assert!(
+        md.text.starts_with("<!-- page 6 -->\n\n"),
+        "{:.80}",
+        md.text
+    );
+    assert!(to_text(&djvu, None, Some(&[12])).is_err());
 }

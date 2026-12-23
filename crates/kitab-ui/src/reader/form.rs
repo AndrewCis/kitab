@@ -19,7 +19,7 @@ use gpui::{
     MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription,
     Window, div, prelude::FluentBuilder, px,
 };
-use kitab_core::{FieldEdit, FieldKind, FieldValue, FormField};
+use kitab_core::{ChoiceOption, FieldEdit, FieldKind, FieldValue, FormField};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -37,6 +37,8 @@ pub(super) struct FormState {
     pub typing: Option<Typing>,
     /// A list field showing its choices.
     pub choosing: Option<FormField>,
+    /// Where that list opens: above its field or below, and its most height.
+    side: (bool, f32),
     /// Any field seen yet: the document has a form.
     pub any: bool,
 }
@@ -115,38 +117,12 @@ impl Reader {
 
     /// Fill in a field (a click or typing): recorded for undo (Ctrl+Z).
     fn set_field(&mut self, field: &FormField, value: FieldValue, cx: &mut Context<Self>) {
-        let before = match &field.kind {
-            FieldKind::Check | FieldKind::Radio => FieldValue::Checked(field.on),
-            FieldKind::Choice { .. } => FieldValue::Choice(field.value.clone()),
-            _ => FieldValue::Text(field.value.clone()),
-        };
+        let before = undo_of(field, &value, self.form.fields.get(&field.page));
         let after = FieldEdit {
             page: field.page,
             index: field.index,
             value: value.clone(),
         };
-        // A radio turned on: undo turns the one that was on before back on.
-        let before = match (&field.kind, &value) {
-            (FieldKind::Radio, FieldValue::Checked(true)) => self
-                .form
-                .fields
-                .get(&field.page)
-                .and_then(|fs| {
-                    fs.iter()
-                        .find(|f| f.name == field.name && f.on && f.index != field.index)
-                })
-                .map(|was| FieldEdit {
-                    page: was.page,
-                    index: was.index,
-                    value: FieldValue::Checked(true),
-                }),
-            _ => None,
-        }
-        .unwrap_or(FieldEdit {
-            page: field.page,
-            index: field.index,
-            value: before,
-        });
         if before != after {
             self.markup
                 .undo
@@ -181,6 +157,12 @@ impl Reader {
         // The field's other boxes read the same at once, before the engine
         // answers: Tab goes to the next one straight away.
         mirror_value(&mut self.form.fields, page, index, &edit.value);
+        // The open list of choices too.
+        if let Some(c) = self.form.choosing.as_mut()
+            && (c.page, c.index) == (page, index)
+        {
+            put_value(c, &edit.value);
+        }
         let engine = self.engine.clone();
         let sent = edit.clone();
         cx.spawn(async move |this, cx| {
@@ -205,6 +187,8 @@ impl Reader {
                     }
                     // Refused: read the fields again.
                     r.form.fields.clear();
+                    // An open list would show the answer that didn't go in.
+                    r.form.choosing = None;
                     r.markup.note = Some(
                         crate::i18n::trf(
                             "Couldn't fill in the field: {error}",
@@ -278,12 +262,38 @@ impl Reader {
             FieldKind::Radio if !field.on => self.set_field(&field, FieldValue::Checked(true), cx),
             FieldKind::Radio => {}
             FieldKind::Text { .. } => self.start_typing(field, window, cx),
-            FieldKind::Choice { .. } => {
+            // One that takes typed answers is typed into, its list below.
+            FieldKind::Choice { edit, .. } => {
+                if *edit {
+                    self.start_typing(field.clone(), window, cx);
+                }
+                self.form.side = self.list_side(&field);
                 self.form.choosing = Some(field);
                 cx.notify();
             }
             FieldKind::Signature | FieldKind::Button => {}
         }
+    }
+
+    /// Where `field`'s list opens, from where the field is in the window.
+    /// Asked on the click, not while drawing (the page list is busy then).
+    fn list_side(&self, field: &FormField) -> (bool, f32) {
+        let ix = field.page as usize;
+        let FieldKind::Choice { options, .. } = &field.kind else {
+            return (false, LIST_HEIGHT);
+        };
+        let Some(sheet) = self.sheet_bounds(ix) else {
+            return (false, LIST_HEIGHT);
+        };
+        let view = self.list.viewport_bounds();
+        let size = self.raw_page_size(ix);
+        let r = rect_to_view(field.rect, size, self.rotation, self.px_per_pt(ix));
+        let top = sheet.top() + px(r.y);
+        list_place(
+            f32::from(top - view.top()),
+            f32::from(view.bottom() - top) - r.h,
+            options.len(),
+        )
     }
 
     fn start_typing(&mut self, mut field: FormField, window: &mut Window, cx: &mut Context<Self>) {
@@ -296,16 +306,20 @@ impl Reader {
         {
             field.value.clone_from(&now.value);
         }
-        let FieldKind::Text {
-            multiline,
-            password,
-            ..
-        } = field.kind
-        else {
-            return;
+        let (multiline, password, value) = match &field.kind {
+            FieldKind::Text {
+                multiline,
+                password,
+                ..
+            } => (*multiline, *password, field.value.clone()),
+            FieldKind::Choice {
+                options,
+                edit: true,
+                ..
+            } => (false, false, label_of(options, &field.value)),
+            _ => return,
         };
         let size = text_size(&field) * self.px_per_pt(field.page as usize);
-        let value = field.value.clone();
         let input = cx.new(|cx| {
             let mut t = TextField::new(&value, multiline, "", cx);
             t.set_font_size(size);
@@ -323,6 +337,7 @@ impl Reader {
             FieldEvent::Submit => r.finish_typing(cx),
             FieldEvent::Cancel => {
                 r.form.typing = None;
+                r.form.choosing = None;
                 cx.notify();
             }
             FieldEvent::Changed => cx.notify(),
@@ -350,8 +365,25 @@ impl Reader {
         {
             text = text.chars().take(n as usize).collect();
         }
-        if text != t.field.value {
-            self.set_field(&t.field, FieldValue::Text(text), cx);
+        let value = match &t.field.kind {
+            // Its list closes with it. An option's label typed out is that
+            // option.
+            FieldKind::Choice { options, .. } => {
+                self.form.choosing = None;
+                if text == label_of(options, &t.field.value) {
+                    None
+                } else {
+                    let value = options
+                        .iter()
+                        .find(|o| o.label == text)
+                        .map_or(text, |o| o.value.clone());
+                    Some(FieldValue::Choice(value))
+                }
+            }
+            _ => (text != t.field.value).then_some(FieldValue::Text(text)),
+        };
+        if let Some(value) = value {
+            self.set_field(&t.field, value, cx);
         }
         cx.notify();
     }
@@ -367,7 +399,13 @@ impl Reader {
         };
         let texts: Vec<&FormField> = reading_order(&fields)
             .into_iter()
-            .filter(|f| f.fillable() && matches!(f.kind, FieldKind::Text { .. }))
+            .filter(|f| {
+                f.fillable()
+                    && matches!(
+                        f.kind,
+                        FieldKind::Text { .. } | FieldKind::Choice { edit: true, .. }
+                    )
+            })
             .collect();
         let at = texts.iter().position(|f| f.index == current.index);
         let next = match (at, back) {
@@ -391,9 +429,8 @@ impl Reader {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let page = ix as u32;
-        let Some(fields) = self.form.fields.get(&page).cloned() else {
-            return Vec::new();
-        };
+        // None yet, or being read again after a change: an open list stays.
+        let fields = self.form.fields.get(&page).cloned().unwrap_or_default();
         if !self.form_takes_clicks() {
             return Vec::new();
         }
@@ -410,6 +447,10 @@ impl Reader {
                 let text = matches!(f.kind, FieldKind::Text { .. });
                 div()
                     .id(("form-field", ix * 10_000 + f.index as usize))
+                    .debug_selector({
+                        let index = f.index;
+                        move || format!("form-field-{index}")
+                    })
                     .absolute()
                     .left(px(r.x))
                     .top(px(r.y))
@@ -476,12 +517,20 @@ impl Reader {
             );
         }
         if let Some(c) = self.form.choosing.as_ref().filter(|c| c.page == page)
-            && let FieldKind::Choice { options, .. } = &c.kind
+            && let FieldKind::Choice { options, multi, .. } = &c.kind
         {
             let r = rect_to_view(c.rect, size, self.rotation, ppt);
-            let list = self.choices(c, options, r, st, cx);
-            out.push(crate::motion::enter(
-                div().absolute().size_full().child(list),
+            // Over the window, not on the sheet, which would cut it off at
+            // the paper's edge.
+            let (up, height) = self.form.side;
+            let list = self.choices(c, options, *multi, r.w, height, st, cx);
+            let (y, corner) = if up {
+                (r.y - 2.0, gpui::Corner::BottomLeft)
+            } else {
+                (r.y + r.h + 2.0, gpui::Corner::TopLeft)
+            };
+            let entering = crate::motion::enter(
+                div().child(list),
                 gpui::ElementId::NamedInteger(
                     "form-choices-in".into(),
                     u64::from(c.page) << 32 | u64::from(c.index),
@@ -490,25 +539,72 @@ impl Reader {
                 crate::motion::From::Above(4.0),
                 crate::motion::FAST,
                 std::time::Duration::ZERO,
-            ));
+            );
+            out.push(
+                div()
+                    .absolute()
+                    .left(px(r.x))
+                    .top(px(y))
+                    .child(
+                        gpui::deferred(
+                            gpui::anchored()
+                                .anchor(corner)
+                                .snap_to_window_with_margin(px(LIST_MARGIN))
+                                .child(entering),
+                        )
+                        .with_priority(1),
+                    )
+                    .into_any_element(),
+            );
         }
         out
     }
 
-    /// A list field's choices, under the field.
+    /// A row of the open list clicked. One answer closes the list; a list
+    /// that takes several adds or takes away that one and stays open.
+    fn pick(&mut self, value: &str, cx: &mut Context<Self>) {
+        let Some(field) = self.form.choosing.clone() else {
+            return;
+        };
+        let FieldKind::Choice { options, multi, .. } = &field.kind else {
+            return;
+        };
+        if *multi {
+            let chosen = toggled(options, &field.selected, value);
+            self.set_field(&field, FieldValue::Choices(chosen), cx);
+        } else {
+            self.form.choosing = None;
+            // The row wins over what's in the box.
+            self.form.typing = None;
+            if value != field.value {
+                self.set_field(&field, FieldValue::Choice(value.to_string()), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A list field's choices, `height` at most.
+    #[allow(clippy::too_many_arguments)]
     fn choices(
         &self,
         field: &FormField,
-        options: &[String],
-        r: kitab_core::RectPt,
+        options: &[ChoiceOption],
+        multi: bool,
+        width: f32,
+        height: f32,
         st: &Style,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = options.iter().enumerate().map(|(i, o)| {
-            let chosen = *o == field.value;
-            let (f, value) = (field.clone(), o.clone());
+            let chosen = if multi {
+                field.selected.contains(&o.value)
+            } else {
+                o.value == field.value
+            };
+            let value = o.value.clone();
             div()
                 .id(("form-choice", i))
+                .debug_selector(move || format!("form-choice-{i}"))
                 .px(px(10.0))
                 .py(px(5.0))
                 .rounded(px(6.0))
@@ -517,22 +613,15 @@ impl Reader {
                 .when(chosen, |d| d.bg(st.c(|c| c.accent).opacity(0.18)))
                 .hover(|d| d.bg(st.hover_bg()))
                 .cursor_pointer()
-                .child(SharedString::from(o.clone()))
-                .on_click(cx.listener(move |r, _, _, cx| {
-                    r.form.choosing = None;
-                    if value != f.value {
-                        r.set_field(&f, FieldValue::Choice(value.clone()), cx);
-                    }
-                    cx.notify();
-                }))
+                .child(SharedString::from(o.label.clone()))
+                .on_click(cx.listener(move |r, _, _, cx| r.pick(&value, cx)))
         });
         div()
             .id("form-choices")
-            .absolute()
-            .left(px(r.x))
-            .top(px(r.y + r.h + 2.0))
-            .min_w(px(r.w.max(140.0)))
-            .max_h(px(260.0))
+            // The page under it takes no clicks or wheel.
+            .occlude()
+            .min_w(px(width.max(140.0)))
+            .max_h(px(height))
             .overflow_y_scroll()
             .p(px(4.0))
             .flex()
@@ -558,6 +647,96 @@ impl Reader {
     }
 }
 
+/// The edit that takes `field` back to what it holds, before it gets `value`.
+/// `page` is what's known of the fields on its page.
+fn undo_of(field: &FormField, value: &FieldValue, page: Option<&Rc<Vec<FormField>>>) -> FieldEdit {
+    // A radio turned on: undo turns the one that was on before back on, on
+    // this page or another.
+    if field.kind == FieldKind::Radio && *value == FieldValue::Checked(true) {
+        let here = page.and_then(|all| {
+            all.iter()
+                .find(|f| f.name == field.name && f.on && f.index != field.index)
+        });
+        if let Some((page, index)) = here.map(|f| (f.page, f.index)).or(field.on_elsewhere) {
+            return FieldEdit {
+                page,
+                index,
+                value: FieldValue::Checked(true),
+            };
+        }
+    }
+    FieldEdit {
+        page: field.page,
+        index: field.index,
+        value: match &field.kind {
+            FieldKind::Check | FieldKind::Radio => FieldValue::Checked(field.on),
+            FieldKind::Choice { multi: true, .. } => FieldValue::Choices(field.selected.clone()),
+            FieldKind::Choice { .. } => FieldValue::Choice(field.value.clone()),
+            _ => FieldValue::Text(field.value.clone()),
+        },
+    }
+}
+
+/// `selected` with `value` added or taken away, in the options' order (ones
+/// that aren't among them stay, after).
+fn toggled(options: &[ChoiceOption], selected: &[String], value: &str) -> Vec<String> {
+    let mut chosen = selected.to_vec();
+    match chosen.iter().position(|v| v == value) {
+        Some(i) => {
+            chosen.remove(i);
+        }
+        None => chosen.push(value.to_string()),
+    }
+    chosen.sort_by_key(|v| {
+        options
+            .iter()
+            .position(|o| o.value == *v)
+            .unwrap_or(usize::MAX)
+    });
+    chosen
+}
+
+/// Field `f` as it reads once it has `value` (text and lists).
+fn put_value(f: &mut FormField, value: &FieldValue) {
+    match value {
+        FieldValue::Text(v) | FieldValue::Choice(v) => {
+            f.value.clone_from(v);
+            if let FieldKind::Choice { multi: true, .. } = f.kind {
+                f.selected = vec![v.clone()];
+            }
+        }
+        FieldValue::Choices(all) => {
+            f.value = all.first().cloned().unwrap_or_default();
+            f.selected.clone_from(all);
+        }
+        FieldValue::Checked(_) => {}
+    }
+}
+
+/// The list's tallest, and the room left around it in the window.
+const LIST_HEIGHT: f32 = 260.0;
+const LIST_MARGIN: f32 = 8.0;
+
+/// Whether an open list of `rows` options goes above its field, and how tall
+/// it may be, with `above` and `below` pixels of the reading area either side
+/// of the field. Below unless it doesn't fit there and there is more above.
+fn list_place(above: f32, below: f32, rows: usize) -> (bool, f32) {
+    let wanted = (rows as f32 * 30.0 + 10.0).min(LIST_HEIGHT);
+    let (above, below) = (above - LIST_MARGIN - 2.0, below - LIST_MARGIN - 2.0);
+    let up = below < wanted && above > below;
+    let room = if up { above } else { below };
+    // Never too short to show a couple of rows.
+    (up, room.clamp(64.0, LIST_HEIGHT))
+}
+
+/// What the list shows for `value`: its option's label, or itself.
+fn label_of(options: &[ChoiceOption], value: &str) -> String {
+    options
+        .iter()
+        .find(|o| o.value == value)
+        .map_or_else(|| value.to_string(), |o| o.label.clone())
+}
+
 /// A text or list value typed into widget `index` of `page` shows in every
 /// widget of the same name: they are one field (`FormField::name`).
 fn mirror_value(
@@ -566,9 +745,9 @@ fn mirror_value(
     index: u32,
     value: &FieldValue,
 ) {
-    let (FieldValue::Text(value) | FieldValue::Choice(value)) = value else {
+    if matches!(value, FieldValue::Checked(_)) {
         return;
-    };
+    }
     let Some(name) = fields
         .get(&page)
         .and_then(|all| all.iter().find(|f| f.index == index))
@@ -577,9 +756,9 @@ fn mirror_value(
         return;
     };
     for all in fields.values_mut() {
-        if all.iter().any(|f| f.name == name && f.value != *value) {
+        if all.iter().any(|f| f.name == name) {
             for f in Rc::make_mut(all).iter_mut().filter(|f| f.name == name) {
-                f.value.clone_from(value);
+                put_value(f, value);
             }
         }
     }
@@ -608,9 +787,24 @@ mod tests {
                 h: 20.0,
             },
             value: String::new(),
+            selected: Vec::new(),
             on: false,
+            on_elsewhere: None,
             read_only: false,
         }
+    }
+
+    #[test]
+    fn undo_turns_the_radio_on_another_page_back_on() {
+        let radio = FormField {
+            page: 1,
+            kind: FieldKind::Radio,
+            on_elsewhere: Some((0, 3)),
+            ..field(2, 0.0, 0.0)
+        };
+        let before = undo_of(&radio, &FieldValue::Checked(true), None);
+        assert_eq!((before.page, before.index), (0, 3));
+        assert_eq!(before.value, FieldValue::Checked(true));
     }
 
     #[test]
@@ -627,6 +821,27 @@ mod tests {
         assert_eq!(fields[&0][0].value, "Mint");
         assert_eq!(fields[&0][1].value, "");
         assert_eq!(fields[&1][0].value, "Mint");
+    }
+
+    #[test]
+    fn a_click_adds_to_a_multiple_choice_list_or_takes_away() {
+        let options: Vec<ChoiceOption> = ["Apple", "Pear", "Plum"]
+            .map(|s| ChoiceOption {
+                value: s.into(),
+                label: s.into(),
+            })
+            .into();
+        let two = vec!["Apple".to_string(), "Plum".to_string()];
+        assert_eq!(toggled(&options, &two, "Pear"), ["Apple", "Pear", "Plum"]);
+        assert_eq!(toggled(&options, &two, "Apple"), ["Plum"]);
+    }
+
+    #[test]
+    fn a_list_opens_upward_only_when_it_has_more_room_there() {
+        assert_eq!(list_place(600.0, 400.0, 4), (false, 260.0));
+        assert!(list_place(600.0, 40.0, 4).0);
+        // Little room below, less above: stays below, and scrolls.
+        assert!(!list_place(30.0, 100.0, 20).0);
     }
 
     #[test]

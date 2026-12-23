@@ -21,6 +21,9 @@ serde_json = { workspace = true }
 # The system's languages, for the interface's (i18n.rs). Already in kitab.exe
 # through GPUI, so it adds no size. MIT/Apache-2.0.
 sys-locale = "0.3"
+# Letters as seen, for the editor's caret (GitHub #178). Already in kitab.exe
+# through GPUI, so it adds no size. MIT/Apache-2.0.
+unicode-segmentation = "1"
 # gpui 0.2.2's own image and error types (same versions, no new code in the binary).
 # JPEG for Export as images: its encoder is already in through kitab-mupdf.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

@@ -61,14 +61,30 @@ pub(super) fn quote(chars: &[kitab_core::TextChar], rects: &[RectPt]) -> Option<
     let mut out = String::new();
     let mut line = None;
     for c in chars.iter().filter(|c| inside(c)) {
-        if line.is_some_and(|l| l != c.line) && !out.ends_with(' ') {
+        // A word broken at a soft hyphen goes on without a space.
+        if line.is_some_and(|l| l != c.line)
+            && !out.ends_with(' ')
+            && !out.ends_with(kitab_core::SOFT_HYPHEN)
+        {
             out.push(' ');
         }
         line = Some(c.line);
         out.push(c.ch);
     }
+    let out = kitab_core::join_soft_breaks(&out);
     let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
     (!out.is_empty()).then_some(out)
+}
+
+/// The text a file's own markup covers: what is under each of its boxes,
+/// not under the one box around them, which takes in the words before and
+/// after on the first and last lines (GitHub #183).
+fn file_quote(chars: &[kitab_core::TextChar], a: &kitab_core::FileAnnot) -> Option<String> {
+    if a.quads.is_empty() {
+        quote(chars, &[a.rect])
+    } else {
+        quote(chars, &a.quads)
+    }
 }
 
 impl Reader {
@@ -124,7 +140,7 @@ impl Reader {
                         self.layers
                             .chars
                             .get(&a.page)
-                            .and_then(|c| quote(c, &[a.rect]))
+                            .and_then(|c| file_quote(c, &a))
                     })
                     .flatten()
             });
@@ -247,6 +263,33 @@ mod tests {
             },
             line,
         }
+    }
+
+    #[test]
+    fn a_files_highlight_quotes_under_its_own_boxes() {
+        // "AB" over "CD": the end of the first line and the start of the next.
+        let chars = [
+            ch('A', 0.0, 0),
+            ch('B', 8.0, 0),
+            ch('C', 0.0, 1),
+            ch('D', 8.0, 1),
+        ];
+        let at = |x, y, w| RectPt { x, y, w, h: 12.0 };
+        let a = kitab_core::FileAnnot {
+            page: 0,
+            index: 0,
+            kind: "Highlight".into(),
+            text: None,
+            rect: RectPt {
+                x: 0.0,
+                y: 0.0,
+                w: 16.0,
+                h: 32.0,
+            },
+            quads: vec![at(8.0, 0.0, 8.0), at(0.0, 20.0, 8.0)],
+            color: None,
+        };
+        assert_eq!(file_quote(&chars, &a).as_deref(), Some("B C"));
     }
 
     #[test]

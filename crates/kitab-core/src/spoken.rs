@@ -48,6 +48,11 @@ pub fn sentences(chars: &[TextChar], from: usize) -> Vec<Spoken> {
     let mut line = None;
     let mut last: Option<&TextChar> = None;
     for (i, c) in chars.iter().enumerate().skip(from) {
+        // A soft hyphen says nothing, and the word it broke goes on.
+        let soft = run.last().is_some_and(|&(p, _)| p == crate::SOFT_HYPHEN);
+        if soft {
+            run.pop();
+        }
         if line.is_some_and(|l| l != c.line) {
             if let Some(p) = last
                 && !c.ch.is_whitespace()
@@ -62,7 +67,7 @@ pub fn sentences(chars: &[TextChar], from: usize) -> Vec<Spoken> {
                 && c.ch.is_lowercase();
             if broken {
                 run.pop();
-            } else if run.last().is_some_and(|&(p, _)| !p.is_whitespace()) {
+            } else if !soft && run.last().is_some_and(|&(p, _)| !p.is_whitespace()) {
                 run.push((' ', i.saturating_sub(1)));
             }
         }
@@ -187,6 +192,13 @@ mod tests {
             texts(&p, 0),
             ["The first one.", "And the second one!", "A third?"]
         );
+    }
+
+    /// GitHub #173: a soft hyphen says nothing, whatever follows it.
+    #[test]
+    fn a_word_broken_at_a_soft_hyphen_is_read_whole() {
+        let p = page(&["Read Co\u{ad}", "Op, then stop."]);
+        assert_eq!(texts(&p, 0), ["Read CoOp, then stop."]);
     }
 
     #[test]

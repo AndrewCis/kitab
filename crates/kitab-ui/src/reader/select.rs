@@ -598,7 +598,7 @@ impl Reader {
             }
             text_of(chars, a, b, &mut out);
         }
-        Some(out.trim().to_string()).filter(|t| !t.is_empty())
+        Some(kitab_core::join_soft_breaks(out.trim())).filter(|t| !t.is_empty())
     }
 
     /// Select all in Markdown: every block, shown as selected and copied whole.
@@ -732,7 +732,7 @@ impl Reader {
                         }
                         text_of(&chars, a, b, &mut out);
                     }
-                    out.trim().to_string()
+                    kitab_core::join_soft_breaks(out.trim())
                 })
                 .await;
             if !text.is_empty() {

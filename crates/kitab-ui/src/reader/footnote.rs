@@ -31,12 +31,14 @@ impl Reader {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(doc), LinkTarget::Page { page: to, y }) = (self.doc, link.target.clone()) else {
+        let (Some(doc), LinkTarget::Page { page: to, y, .. }) = (self.doc, link.target.clone())
+        else {
             self.follow(&link.target, cx);
             return;
         };
         let engine = self.engine.clone();
         let rect = link.rect;
+        let book = self.is_book();
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {
@@ -46,7 +48,7 @@ impl Reader {
                         return None;
                     }
                     let there = engine.page_chars(doc, to);
-                    let text = note_text(&there, y, Some(&mark), NOTE_MAX);
+                    let text = note_text(&there, y, Some(&mark), NOTE_MAX, book);
                     (!text.is_empty()).then(|| (mark.trim().to_string(), text))
                 })
                 .await;
@@ -77,7 +79,11 @@ impl Reader {
             mark: "1".into(),
             text: "A note.".into(),
             at,
-            target: LinkTarget::Page { page: 9, y: None },
+            target: LinkTarget::Page {
+                page: 9,
+                x: None,
+                y: None,
+            },
         });
         cx.notify();
     }
