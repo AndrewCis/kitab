@@ -23,6 +23,15 @@ pub use model::*;
 pub use ranges::parse_page_ranges;
 pub use signature::*;
 
+/// What a book's page text has where a line broke a word at a soft hyphen:
+/// drawn as "-", read as nothing.
+pub const SOFT_HYPHEN: char = '\u{ad}';
+
+/// Text without soft hyphens: a word one broke over two lines is whole again.
+pub fn join_soft_breaks(s: &str) -> String {
+    s.replace("\u{ad}\n", "").replace(SOFT_HYPHEN, "")
+}
+
 /// A file format Kitab can open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Format {

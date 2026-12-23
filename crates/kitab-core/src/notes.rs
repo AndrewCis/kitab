@@ -46,7 +46,13 @@ pub fn is_note_mark(text: &str) -> bool {
 /// mark, or `max` characters. `None` for `y` starts at the top. With the
 /// link's `mark` ("1"), a line opening with that mark near `y` is where the
 /// note starts: link targets often land a line or two above their note.
-pub fn note_text(chars: &[TextChar], y: Option<f32>, mark: Option<&str>, max: usize) -> String {
+pub fn note_text(
+    chars: &[TextChar],
+    y: Option<f32>,
+    mark: Option<&str>,
+    max: usize,
+    book: bool,
+) -> String {
     // The page's lines, in reading order, with their top, bottom and text.
     let mut lines: Vec<(f32, f32, String)> = Vec::new();
     let mut current: Option<u32> = None;
@@ -112,9 +118,19 @@ pub fn note_text(chars: &[TextChar], y: Option<f32>, mark: Option<&str>, max: us
             continue;
         }
         if !out.is_empty() {
-            // A word broken across lines joins without a space.
-            if out.ends_with('-') {
+            // A word broken across lines joins without a space. A book's
+            // soft breaks are marked, so its printed hyphens stay ("ABC-",
+            // "123", GitHub #145); a PDF's before a lowercase letter are
+            // taken to be the typesetter's.
+            if out.ends_with(crate::SOFT_HYPHEN) {
                 out.pop();
+            } else if out.ends_with('-') {
+                let typeset = !book
+                    && out.chars().rev().nth(1).is_some_and(char::is_alphabetic)
+                    && text.starts_with(char::is_lowercase);
+                if typeset {
+                    out.pop();
+                }
             } else {
                 out.push(' ');
             }
@@ -123,10 +139,10 @@ pub fn note_text(chars: &[TextChar], y: Option<f32>, mark: Option<&str>, max: us
         last_bottom = Some(*bottom);
         if out.chars().count() >= max {
             let cut: String = out.chars().take(max).collect();
-            return format!("{}…", cut.trim_end());
+            return format!("{}…", crate::join_soft_breaks(cut.trim_end()));
         }
     }
-    out
+    crate::join_soft_breaks(&out)
 }
 
 /// The first word of a line, up to a space or a full stop.
@@ -212,17 +228,17 @@ mod tests {
         );
         // y at the first note's line (100 + 14).
         assert_eq!(
-            note_text(&chars, Some(114.0), None, 500),
+            note_text(&chars, Some(114.0), None, 500, false),
             "1. The first footnote, shown as a popover."
         );
         assert_eq!(
-            note_text(&chars, Some(142.0), None, 500),
+            note_text(&chars, Some(142.0), None, 500, false),
             "2. The second footnote."
         );
 
         let gapped = page(&["Note one, line one", "line two", "Next section"], 2, 20.0);
         assert_eq!(
-            note_text(&gapped, None, None, 500),
+            note_text(&gapped, None, None, 500, false),
             "Note one, line one line two"
         );
     }
@@ -240,7 +256,7 @@ mod tests {
             0.0,
         );
         assert_eq!(
-            note_text(&chars, None, Some("[2]"), 500),
+            note_text(&chars, None, Some("[2]"), 500, false),
             "2. Follow both steps: 1. Turn the knob. 2. Check the result."
         );
         // Without a colon bringing a list in, a number is the next note,
@@ -251,7 +267,7 @@ mod tests {
             0.0,
         );
         assert_eq!(
-            note_text(&chars, None, Some("12"), 500),
+            note_text(&chars, None, Some("12"), 500, false),
             "12. Last of its chapter."
         );
     }
@@ -260,10 +276,34 @@ mod tests {
     fn long_notes_are_cut_and_hyphens_join() {
         let chars = page(&["A hyphen-", "ated word and more words"], 9, 0.0);
         assert_eq!(
-            note_text(&chars, None, None, 500),
+            note_text(&chars, None, None, 500, false),
             "A hyphenated word and more words"
         );
-        assert_eq!(note_text(&chars, None, None, 8), "A hyphen…");
-        assert_eq!(note_text(&chars, Some(900.0), None, 500), "");
+        assert_eq!(note_text(&chars, None, None, 8, false), "A hyphen…");
+        assert_eq!(note_text(&chars, Some(900.0), None, 500, false), "");
+    }
+
+    /// GitHub #145: a book's printed hyphen at a line end stays; a soft break
+    /// goes. A PDF's hyphen before a lowercase letter goes.
+    #[test]
+    fn a_printed_hyphen_stays_in_a_note() {
+        let chars = page(
+            &[
+                "1. Code ABC-",
+                "123, well-",
+                "known, co\u{ad}",
+                "operation.",
+            ],
+            9,
+            0.0,
+        );
+        assert_eq!(
+            note_text(&chars, None, None, 500, true),
+            "1. Code ABC-123, well-known, cooperation."
+        );
+        assert_eq!(
+            note_text(&chars, None, None, 500, false),
+            "1. Code ABC-123, wellknown, cooperation."
+        );
     }
 }

@@ -696,6 +696,7 @@ struct WindowInvalidatorInner {"""),
     mupdf_shared_store()
     mupdf_book_style()
     mupdf_combo_labels()
+    mupdf_soft_hyphen()
 
 
 def password_store_patch() -> None:
@@ -1857,6 +1858,23 @@ def mupdf_book_style() -> None:
         s = s.replace(old, new)
     path.write_text(s, encoding="utf8", newline="")
     print("patched MuPDF: a book's own style")
+
+
+def mupdf_soft_hyphen() -> None:
+    """A line broken at a soft hyphen is drawn with a "-", and the page's text
+    said "-" too: the word couldn't be found (GitHub #173) and nothing could
+    tell that hyphen from a printed one (GitHub #145). The glyph stays; the
+    character it stands for is U+00AD."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "html" / "html-layout.c"
+    s = path.read_text(encoding="utf8")
+    old = "						n = fz_chartorune(&c, walker.start + k);\n"
+    if s.count(old) != 1:
+        sys.exit(f"html-layout.c: patch anchor not found: {old!r}")
+    s = s.replace(old, old +
+        "						if (node->type == FLOW_SHYPHEN)\n"
+        "							c = 0xAD; /* Kitab: a soft break, not a printed hyphen. */\n")
+    path.write_text(s, encoding="utf8", newline="")
+    print("patched MuPDF: soft hyphens in page text")
 
 
 def mupdf_combo_labels() -> None:

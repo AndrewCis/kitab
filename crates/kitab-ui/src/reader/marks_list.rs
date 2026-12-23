@@ -61,12 +61,17 @@ pub(super) fn quote(chars: &[kitab_core::TextChar], rects: &[RectPt]) -> Option<
     let mut out = String::new();
     let mut line = None;
     for c in chars.iter().filter(|c| inside(c)) {
-        if line.is_some_and(|l| l != c.line) && !out.ends_with(' ') {
+        // A word broken at a soft hyphen goes on without a space.
+        if line.is_some_and(|l| l != c.line)
+            && !out.ends_with(' ')
+            && !out.ends_with(kitab_core::SOFT_HYPHEN)
+        {
             out.push(' ');
         }
         line = Some(c.line);
         out.push(c.ch);
     }
+    let out = kitab_core::join_soft_breaks(&out);
     let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
     (!out.is_empty()).then_some(out)
 }

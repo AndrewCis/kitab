@@ -648,9 +648,8 @@ impl Engine {
     /// A page's text in reading order, one line per line of text (Copy page text).
     pub fn page_plain_text(&self, doc: DocId, page: u32) -> Result<String, String> {
         self.with_doc(doc, move |d| {
-            Ok(doc::page_text(d, page)?.lines.join(
-                "
-",
+            Ok(kitab_core::join_soft_breaks(
+                &doc::page_text(d, page)?.lines.join("\n"),
             ))
         })
     }
@@ -721,7 +720,11 @@ impl Engine {
                 .map(|hit| FindHit {
                     page,
                     quads: hit.rects,
-                    context: text.lines.get(hit.line).cloned().unwrap_or_default(),
+                    context: text
+                        .lines
+                        .get(hit.line)
+                        .map(|l| l.replace(kitab_core::SOFT_HYPHEN, "-"))
+                        .unwrap_or_default(),
                 })
                 .collect())
         })

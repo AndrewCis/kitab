@@ -38,6 +38,7 @@ impl Reader {
         };
         let engine = self.engine.clone();
         let rect = link.rect;
+        let book = self.is_book();
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {
@@ -47,7 +48,7 @@ impl Reader {
                         return None;
                     }
                     let there = engine.page_chars(doc, to);
-                    let text = note_text(&there, y, Some(&mark), NOTE_MAX);
+                    let text = note_text(&there, y, Some(&mark), NOTE_MAX, book);
                     (!text.is_empty()).then(|| (mark.trim().to_string(), text))
                 })
                 .await;

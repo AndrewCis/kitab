@@ -110,7 +110,7 @@ pub fn to_text(
             .split('\n')
             .map(|l| l.trim_end_matches(|c: char| c.is_whitespace() || c == '\u{c}'))
             .collect();
-        let page_text = lines.join("\n");
+        let page_text = kitab_core::join_soft_breaks(&lines.join("\n"));
         let page_text = page_text.trim_matches('\n');
         if !page_text.is_empty() {
             parts.push(page_text.to_string());
@@ -721,8 +721,9 @@ fn render(pages: &[PageData], sizes: &HashMap<u16, usize>, markers: bool, prefix
                 // MuPDF splits a paragraph where a page ends or a picture
                 // floats beside it; a lowercase start after an unfinished
                 // sentence is the same paragraph going on.
-                let hyphen =
-                    out.ends_with('-') && out.chars().rev().nth(1).is_some_and(char::is_alphabetic);
+                let hyphen = out.ends_with(kitab_core::SOFT_HYPHEN)
+                    || out.ends_with('-')
+                        && out.chars().rev().nth(1).is_some_and(char::is_alphabetic);
                 if hyphen {
                     out.pop();
                 } else {

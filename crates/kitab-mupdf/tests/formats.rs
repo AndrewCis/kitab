@@ -645,7 +645,7 @@ fn footnote_links_lead_to_their_notes() {
             let target = engine().page_chars(id, to).unwrap();
             notes.push((
                 mark.trim().to_string(),
-                note_text(&target, y, Some(&mark), 600),
+                note_text(&target, y, Some(&mark), 600, true),
             ));
         }
     }
@@ -953,4 +953,89 @@ fn a_links_left_is_kept() {
             y: Some(50.0)
         }
     );
+}
+
+/// An EPUB 3 of `chapters` (file name, body), in reading order, with a
+/// contents entry each. `name` keeps parallel tests' files apart.
+fn epub_of(name: &str, chapters: &[(&str, &str)]) -> std::path::PathBuf {
+    // A file name as a URL writes it.
+    let href = |f: &str| f.replace(' ', "%20").replace('#', "%23");
+    let page = |body: &str| {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" \
+             xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>t</title></head><body>{body}</body></html>"
+        )
+    };
+    let mut entries = vec![
+        ("mimetype".to_string(), b"application/epub+zip".to_vec()),
+        (
+            "META-INF/container.xml".to_string(),
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.to_vec(),
+        ),
+    ];
+    let (mut manifest, mut spine, mut toc) = (String::new(), String::new(), String::new());
+    for (i, (file, body)) in chapters.iter().enumerate() {
+        let link = href(file);
+        manifest.push_str(&format!(
+            "<item id=\"c{i}\" href=\"{link}\" media-type=\"application/xhtml+xml\"/>"
+        ));
+        spine.push_str(&format!("<itemref idref=\"c{i}\"/>"));
+        toc.push_str(&format!("<li><a href=\"{link}\">Chapter {i}</a></li>"));
+        entries.push((format!("OEBPS/{file}"), page(body).into_bytes()));
+    }
+    entries.push((
+        "OEBPS/nav.xhtml".to_string(),
+        page(&format!("<nav epub:type=\"toc\"><ol>{toc}</ol></nav>")).into_bytes(),
+    ));
+    entries.push((
+        "OEBPS/content.opf".to_string(),
+        format!(
+            "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" \
+             unique-identifier=\"id\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+             <dc:identifier id=\"id\">kitab-{name}</dc:identifier><dc:title>{name}</dc:title>\
+             <dc:language>en</dc:language><meta property=\"dcterms:modified\">2026-01-01T00:00:00Z</meta>\
+             </metadata><manifest><item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" \
+             properties=\"nav\"/>{manifest}</manifest><spine>{spine}</spine></package>"
+        )
+        .into_bytes(),
+    ));
+    let dir = std::env::temp_dir().join(format!("kitab-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.epub"));
+    std::fs::write(&path, stored_zip(&entries)).unwrap();
+    path
+}
+
+/// GitHub #173 and #145: a soft hyphen a line breaks at is drawn as "-" but
+/// read as what it is, so the word stays one; a printed hyphen stays.
+#[test]
+fn a_word_broken_at_a_soft_hyphen_stays_one_word() {
+    let path = epub_of(
+        "soft-hyphen",
+        &[(
+            "a.xhtml",
+            "<p style=\"width:5em\">Airport co&#173;operation.</p><p>ABC-<br/>123</p>",
+        )],
+    );
+    let (id, _) = engine().open(&path, None).unwrap();
+    let text = engine().page_plain_text(id, 0).unwrap();
+    assert!(text.contains("cooperation."), "{text:?}");
+    assert!(text.contains("ABC-\n123"), "{text:?}");
+    let count = |needle| engine().find(id, needle, CASELESS, |_| true).unwrap();
+    assert_eq!(count("cooperation"), 1);
+    assert_eq!(count("co- operation"), 0);
+    // Pasted from the book's own source.
+    assert_eq!(count("co\u{ad}operation"), 1);
+    // The broken word is still drawn with its hyphen.
+    let chars = engine().page_chars(id, 0).unwrap();
+    assert!(
+        chars.iter().any(|c| c.ch == '\u{ad}' && c.rect.w > 1.0),
+        "{chars:?}"
+    );
+    engine().close(id);
+    let out = kitab_mupdf::export::to_text(&path, None, None)
+        .unwrap()
+        .text;
+    assert!(out.contains("cooperation."), "{out:?}");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }

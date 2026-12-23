@@ -205,6 +205,7 @@ impl Reader {
             generation: u64::MAX,
         };
         let look = self.page_look(cx);
+        let book = self.is_book();
         let engine = self.engine.clone();
         let pad = (6.0 * window_scale) as u32;
         cx.spawn(async move |this, cx| {
@@ -212,7 +213,8 @@ impl Reader {
                 .background_spawn(async move {
                     if citation {
                         let chars = engine.page_chars(doc, page);
-                        let text = kitab_core::notes::note_text(&chars, y, Some(&mark), TEXT_MAX);
+                        let text =
+                            kitab_core::notes::note_text(&chars, y, Some(&mark), TEXT_MAX, book);
                         if !text.trim().is_empty() {
                             return Some(Drawn::Text(text));
                         }

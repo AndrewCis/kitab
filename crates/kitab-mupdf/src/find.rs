@@ -15,7 +15,7 @@
 //! Cyrillic accents, Arabic harakat, Hebrew points). Vowel signs of Indic
 //! scripts are letters, not accents, and are kept.
 
-use kitab_core::{FindOptions, RectPt};
+use kitab_core::{FindOptions, RectPt, SOFT_HYPHEN};
 use unicode_normalization::char::{decompose_compatible, is_combining_mark};
 
 /// One character of page text with its box in page points.
@@ -68,6 +68,10 @@ fn is_diacritic(c: char) -> bool {
 
 /// Push the normalised form of `c` onto `out`, tagging each output char with `src`.
 fn push_normalised(c: char, src: usize, opts: FindOptions, out: &mut Vec<(char, usize)>) {
+    // Never typed, never part of a word (GitHub #173).
+    if c == SOFT_HYPHEN {
+        return;
+    }
     if c.is_whitespace() {
         if out.last().is_some_and(|&(p, _)| p != ' ') {
             out.push((' ', src));
@@ -126,11 +130,14 @@ pub(crate) fn find_in_page(text: &PageText, query: &str, opts: FindOptions) -> V
     // the character before it.
     let mut stream: Vec<(char, usize)> = Vec::with_capacity(text.chars.len() + text.lines.len());
     let mut last_line = None;
+    // The last character was a soft hyphen: the word goes on.
+    let mut broken = false;
     for (i, sc) in text.chars.iter().enumerate() {
-        if last_line.is_some_and(|l| l != sc.line) && !is_combining_mark(sc.ch) {
+        if last_line.is_some_and(|l| l != sc.line) && !broken && !is_combining_mark(sc.ch) {
             push_normalised(' ', i, opts, &mut stream);
         }
         last_line = Some(sc.line);
+        broken = sc.ch == SOFT_HYPHEN;
         push_normalised(sc.ch, i, opts, &mut stream);
     }
 
@@ -308,6 +315,15 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].rects.len(), 2);
         assert_eq!(hits[0].rects[0].w, 60.0);
+    }
+
+    #[test]
+    fn a_soft_hyphen_break_joins_the_word() {
+        let t = page(&["co\u{ad}", "operation"]);
+        let hits = find_in_page(&t, "cooperation", CASELESS);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rects.len(), 2, "both halves are marked");
+        assert!(find_in_page(&t, "co operation", CASELESS).is_empty());
     }
 
     #[test]
