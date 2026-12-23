@@ -24,6 +24,7 @@ tests/fixtures/tools/.venv/Scripts/python tests/fixtures/tools/fetch_real_world.
 | `02-mixed-page-sizes.pdf` | A4, A4 landscape, A5, Letter, 80 × 400 mm receipt, A4 with `/Rotate 90` | Every page keeps its own size at one zoom. Fit width fits each page to the width. The rotated page shows landscape. "TOP LEFT" is top-left on every page. Print rotates paper per page. |
 | `03-forms.pdf` | AcroForm: text, prefilled text (`Dhaka`), checkbox (checked), radio group, dropdown, list box | Fields render and show their values. v1 views forms; editing fields is later. |
 | `04a-encrypted-password-kitab.pdf` | AES-256, user password `kitab` | Password prompt (the "Password protected" placeholder). A wrong password shakes the field and says so. `kitab` opens it. The password is never stored unless the user asks. |
+| `04c-encrypted-object-streams.pdf` | AES-128, user password `kitab`, two pages kept in object streams | Prompts, and `kitab` opens it. The tests also rename its encryption filter, misstate its key length and break its cross-reference table. |
 | `04b-owner-restricted.pdf` | Opens without a password; print and copy denied | Opens. Print and Copy are disabled, with a tooltip explaining why. |
 | `05a-damaged-truncated.pdf` | First 60 % of 01 | MuPDF repairs it. Show a quiet "Repaired" notice, render what survives, and don't crash. |
 | `05b-damaged-bad-xref.pdf` | Wrong `startxref` | Opens through repair, all 40 pages. |

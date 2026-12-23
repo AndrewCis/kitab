@@ -665,3 +665,86 @@ fn existing_annotations_are_listed() {
     assert!(engine().annotations(plain).unwrap().is_empty());
     engine().close(plain);
 }
+
+/// A locked PDF asks for its password even when its encryption is described
+/// in a way MuPDF alone turns down (GitHub #222): a filter named something
+/// other than StdCF, which the PDF standard allows, or a key length that
+/// doesn't fit AES-128. It used to be called damaged, with no prompt.
+#[test]
+fn an_unusually_locked_pdf_asks_for_its_password() {
+    let aes128 = std::fs::read(pdf("04c-encrypted-object-streams.pdf")).unwrap();
+    let aes256 = std::fs::read(pdf("04a-encrypted-password-kitab.pdf")).unwrap();
+    let cases = [
+        ("filter-name-128", swap(&aes128, b"/StdCF", b"/MyFlt"), 2),
+        ("filter-name-256", swap(&aes256, b"/StdCF", b"/MyFlt"), 0),
+        (
+            "key-length",
+            swap(&aes128, b"/Length 128", b"/Length 256"),
+            2,
+        ),
+        (
+            "filter-length",
+            swap(&aes128, b"/Length 16 ", b"/Length 99 "),
+            2,
+        ),
+    ];
+    for (name, bytes, pages) in cases {
+        opens_with_its_password(name, &bytes, pages);
+    }
+}
+
+/// A locked PDF whose cross-reference table must be rebuilt opens with its
+/// password (GitHub #222). Its pages sit in encrypted object streams, which
+/// can't be read when the file is first repaired, so the right password used
+/// to end in "damaged".
+#[test]
+fn a_locked_pdf_in_need_of_repair_opens_with_its_password() {
+    let good = std::fs::read(pdf("04c-encrypted-object-streams.pdf")).unwrap();
+    let mut junk = good.clone();
+    junk.extend([0u8; 3000]);
+    opens_with_its_password("junk-after-the-end", &junk, 2);
+    let end = good.windows(9).rposition(|w| w == b"startxref").unwrap();
+    opens_with_its_password("no-startxref", &good[..end], 2);
+}
+
+/// `bytes` with every `from` replaced by `to`, of the same length so the
+/// file's offsets hold.
+fn swap(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let mut out = bytes.to_vec();
+    let mut n = 0;
+    for i in 0..=out.len() - from.len() {
+        if out[i..].starts_with(from) {
+            out[i..i + from.len()].copy_from_slice(to);
+            n += 1;
+        }
+    }
+    assert!(n > 0, "nothing to replace");
+    out
+}
+
+/// The PDF prompts, refuses a wrong password and opens with `kitab`, showing
+/// its text. `pages` 0: any number.
+fn opens_with_its_password(name: &str, bytes: &[u8], pages: u32) {
+    let path = std::env::temp_dir().join(format!("kitab-222-{}-{name}.pdf", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    let engine = engine();
+    let none = engine.open(&path, None).map(|r| r.1.page_count);
+    assert_eq!(none, Err(OpenError::NeedsPassword), "{name}");
+    let wrong = engine.open(&path, Some("nope")).map(|r| r.1.page_count);
+    assert_eq!(wrong, Err(OpenError::WrongPassword), "{name}");
+    let (id, info) = engine
+        .open(&path, Some("kitab"))
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    if pages > 0 {
+        assert_eq!(info.page_count, pages, "{name}");
+        let text = engine.page_plain_text(id, 1).unwrap();
+        assert!(text.contains("Locked page 2"), "{name}: {text:?}");
+    }
+    assert!(
+        engine.render(id, request(0, 1.0)).unwrap().is_some(),
+        "{name}"
+    );
+    engine.close(id);
+    let _ = std::fs::remove_file(&path);
+}

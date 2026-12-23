@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Shift+click in Arrange pages picks only the run** (GitHub #198), as in a list of files.
+
+### Fixed
+- **More locked PDFs ask for their password** (GitHub #222) instead of being called damaged: those whose encryption has a name or key length of its own, and those that need repair, which refused the right password.
+- **Page labels stay with their pages** (GitHub #193) when pages are moved, kept or deleted.
+- **Start with the last file works after quitting from Home** (GitHub #208).
+
 ## [1.60.0] - 2026-12-23
 
 More than 70 fixes: merging PDFs keeps notes, forms and Contents, Undo and saving are safer, and Find, collections, Markdown and page tools do what they say.

@@ -683,7 +683,8 @@ fn every_fixture_merges_and_looks_the_same() {
         if !file.ends_with(".pdf") {
             continue;
         }
-        let password = file.starts_with("04a").then(|| "kitab".to_string());
+        let locked = file.starts_with("04a") || file.starts_with("04c");
+        let password = locked.then(|| "kitab".to_string());
         let out = temp(&format!("all-{file}"));
         let inputs = [(path.clone(), password), (tail.clone(), None)];
         let done = kitab_mupdf::tools::merge(&inputs, &out);
@@ -697,7 +698,7 @@ fn every_fixture_merges_and_looks_the_same() {
             continue;
         }
         let mut source = open(&path);
-        if file.starts_with("04a") {
+        if locked {
             assert!(source.authenticate("kitab").expect("unlocks"));
         }
         let doc = open(&out);

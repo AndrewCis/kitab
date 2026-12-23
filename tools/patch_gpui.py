@@ -691,6 +691,7 @@ struct WindowInvalidatorInner {"""),
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
     mupdf_sys_arm64()
+    mupdf_locked_pdfs()
 
 
 def list_heights_patch() -> None:
@@ -1669,6 +1670,103 @@ def mupdf_sys_arm64() -> None:
         s = s.replace(old, new)
     rs.write_text(s, encoding="utf8", newline="")
     print(f"patched mupdf-sys copy: {dest}")
+
+
+def mupdf_locked_pdfs() -> None:
+    """MuPDF called some locked PDFs damaged (GitHub #222), with no password
+    prompt or after the right password. In the copy mupdf_sys_arm64 made:
+
+    - A crypt filter may have any name its /CF dictionary defines (ISO
+      32000-1, 7.6.5), not only StdCF.
+    - AES-128 has one key length. A /Length that can't be right for it no
+      longer refuses the file; lengths MuPDF accepted are used as before.
+    - A file repaired while still locked is repaired once more when its
+      password is accepted: the objects kept in encrypted object streams
+      (often the page list) couldn't be read the first time."""
+    src = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf"
+    for name, edits in {
+        "include/mupdf/pdf/document.h": [(
+            """	pdf_journal *journal;
+};""",
+            """	pdf_journal *journal;
+
+	/* Kitab: repaired before its password was given. */
+	int kitab_repaired_locked;
+};""",
+        )],
+        "source/pdf/pdf-xref.c": [(
+            """	(void)pdf_authenticate_password(ctx, doc, "");
+}""",
+            """	/* Kitab: a repair (which calls this halfway) can't read encrypted
+	 * object streams yet; pdf_authenticate_password repeats it. */
+	if (!pdf_authenticate_password(ctx, doc, ""))
+		doc->kitab_repaired_locked = doc->repair_attempted;
+}""",
+        )],
+        "source/pdf/pdf-crypt.c": [
+            (
+                "	if (!is_identity && !is_stdcf)\n",
+                """	/* Kitab: any name the CF dictionary defines will do. */
+	if (!is_identity && !is_stdcf && !pdf_is_dict(ctx, pdf_dict_get(ctx, crypt->cf, name)))
+""",
+            ),
+            (
+                """			crypt->length = crypt->length * 8;
+
+		if (crypt->length % 8 != 0)""",
+                """			crypt->length = crypt->length * 8;
+
+		/* Kitab: with V 4 the crypt filter says the length. */
+		if (crypt->v == 4 && (crypt->length % 8 != 0 || crypt->length < 40 || crypt->length > 128))
+			crypt->length = 128;
+
+		if (crypt->length % 8 != 0)""",
+            ),
+            (
+                """		cf->length = cf->length * 8;
+
+	if ((cf->length % 8) != 0)""",
+                """		cf->length = cf->length * 8;
+
+	/* Kitab: AESV2 is always 128 bits. */
+	if (cf->method == PDF_CRYPT_AESV2 && ((cf->length % 8) != 0 || cf->length < 40 || cf->length > 128))
+		cf->length = 128;
+
+	if ((cf->length % 8) != 0)""",
+            ),
+            (
+                """		doc->crypt->access = 0;
+
+	return doc->crypt->access;""",
+                """		doc->crypt->access = 0;
+
+	/* Kitab: repaired while locked, so do it again now that the object
+	 * streams can be read. Once only: it starts the file afresh. */
+	if (doc->crypt->access && doc->kitab_repaired_locked)
+	{
+		doc->kitab_repaired_locked = 0;
+		doc->repair_attempted = 0;
+		fz_try(ctx)
+			pdf_repair_xref(ctx, doc);
+		fz_catch(ctx)
+		{
+			fz_rethrow_if(ctx, FZ_ERROR_SYSTEM);
+			fz_report_error(ctx);
+		}
+	}
+
+	return doc->crypt->access;""",
+            ),
+        ],
+    }.items():
+        path = src / name
+        s = path.read_text(encoding="utf8")
+        for old, new in edits:
+            if s.count(old) != 1:
+                sys.exit(f"{name}: patch anchor not found: {old[:60]!r}")
+            s = s.replace(old, new)
+        path.write_text(s, encoding="utf8", newline="")
+    print("patched MuPDF: locked PDFs")
 
 
 def glyph_offsets_backport() -> None:
