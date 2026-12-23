@@ -268,6 +268,15 @@ pub use kitab_core::Spread;
 /// Jumps remembered for Alt+Left / Alt+Right.
 const HISTORY_MAX: usize = 100;
 
+/// A place Back and Forward return to: the page at the top of the view, and
+/// how far down it and across from centred the view was, in page points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Spot {
+    page: usize,
+    x: f32,
+    y: f32,
+}
+
 impl EventEmitter<ReaderEvent> for Reader {}
 
 pub struct Reader {
@@ -348,8 +357,8 @@ pub struct Reader {
     hand_drag: Option<Point<Pixels>>,
     /// Middle-click scrolling, and which run of it is current.
     autoscroll: Option<crate::autoscroll::AutoScroll>,
-    back: Vec<usize>,
-    forward: Vec<usize>,
+    back: Vec<Spot>,
+    forward: Vec<Spot>,
     _subs: Vec<Subscription>,
     /// First and last page on screen last frame (packed hi << 32 | lo), read by
     /// render workers to skip pages that scrolled away.
@@ -2185,15 +2194,40 @@ impl Reader {
     /// Go to `page` and remember where the reader was, for Alt+Left.
     pub fn jump(&mut self, page: usize, cx: &mut Context<Self>) {
         let page = page.min(self.page_count().saturating_sub(1));
-        let here = self.current_page();
-        if here != page {
-            self.back.push(here);
-            if self.back.len() > HISTORY_MAX {
-                self.back.remove(0);
-            }
-            self.forward.clear();
+        if self.current_page() != page {
+            self.remember(self.spot());
         }
         self.go_to_page(page, cx);
+    }
+
+    fn remember(&mut self, spot: Spot) {
+        self.back.push(spot);
+        if self.back.len() > HISTORY_MAX {
+            self.back.remove(0);
+        }
+        self.forward.clear();
+    }
+
+    /// Where the view is now.
+    fn spot(&self) -> Spot {
+        let top = self.list.logical_scroll_top();
+        let page = top.item_ix.min(self.page_count().saturating_sub(1));
+        let ppt = self.px_per_pt(page).max(0.01);
+        Spot {
+            page,
+            x: self.row_shift(self.row_lead(self.current_page())) / ppt,
+            y: f32::from(top.offset_in_item) / ppt,
+        }
+    }
+
+    fn go_to_spot(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        self.go_to_page(spot.page, cx);
+        let ppt = self.px_per_pt(spot.page);
+        self.list.scroll_to(ListOffset {
+            item_ix: spot.page,
+            offset_in_item: px(spot.y * ppt),
+        });
+        self.pan_x = spot.x * ppt;
     }
 
     pub fn jump_to(&mut self, page: u32, cx: &mut Context<Self>) {
@@ -2278,15 +2312,15 @@ impl Reader {
 
     pub fn history(&mut self, back: bool, cx: &mut Context<Self>) {
         self.back_hint = None;
-        let here = self.current_page();
+        let here = self.spot();
         let (from, to) = if back {
             (&mut self.back, &mut self.forward)
         } else {
             (&mut self.forward, &mut self.back)
         };
-        if let Some(page) = from.pop() {
+        if let Some(spot) = from.pop() {
             to.push(here);
-            self.go_to_page(page, cx);
+            self.go_to_spot(spot, cx);
         }
     }
 

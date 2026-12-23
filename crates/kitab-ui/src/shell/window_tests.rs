@@ -628,3 +628,38 @@ fn a_wide_pages_sideways_place_is_restored(cx: &mut TestAppContext) {
     let Locator::Fixed { x: at, .. } = again.locator;
     assert!((at - x).abs() < 0.5, "{at} was {x}");
 }
+
+/// GitHub #139: Back returns from a jump further down the same page.
+#[gpui::test]
+fn back_returns_from_a_jump_on_the_same_page(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, true, |_| {});
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| {
+        r.set_zoom_mode(kitab_core::ZoomMode::Custom(2.0), cx)
+    });
+    settle(cx);
+    let down = |r: &Entity<Reader>, cx: &mut VisualTestContext| {
+        let Locator::Fixed { page, y, .. } = r
+            .read_with(cx, |r, _| r.reading_state())
+            .expect("open")
+            .locator;
+        (page, y)
+    };
+    let start = down(&r, cx);
+    r.update(cx, |r, cx| r.jump_to_spot(0, Some(600.0), cx));
+    settle(cx);
+    let low = down(&r, cx);
+    assert!(low.0 == 0 && low.1 > start.1 + 300.0, "{low:?}");
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    let back = down(&r, cx);
+    assert!(back.0 == 0 && (back.1 - start.1).abs() < 1.0, "{back:?}");
+    cx.simulate_keystrokes("alt-right");
+    settle(cx);
+    assert!((down(&r, cx).1 - low.1).abs() < 1.0);
+    // Going where the view already is adds nothing.
+    r.update(cx, |r, cx| r.jump_to_spot(0, Some(600.0), cx));
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    assert!((down(&r, cx).1 - start.1).abs() < 1.0);
+}

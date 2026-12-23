@@ -182,12 +182,23 @@ impl Reader {
     /// down it, when known, just under the top of the view: a link's or a
     /// contents entry's heading, not only its page.
     pub fn jump_to_spot(&mut self, page: u32, y: Option<f32>, cx: &mut Context<Self>) {
-        let page = page as usize;
+        let page = (page as usize).min(self.page_count().saturating_sub(1));
+        let from = self.spot();
+        let turned = self.current_page() != page;
         self.jump(page, cx);
+        self.scroll_to_spot(page, y);
+        // Further along the same page is a jump to come back from too
+        // (GitHub #139); `jump` only remembers a change of page.
+        let to = self.spot();
+        if !turned && (to.page != from.page || (to.y - from.y).abs() > 4.0) {
+            self.remember(from);
+        }
+    }
+
+    fn scroll_to_spot(&mut self, page: usize, y: Option<f32>) {
         let Some(y) = y.filter(|_| self.md.is_none()) else {
             return;
         };
-        let page = page.min(self.page_count().saturating_sub(1));
         let ppt = self.px_per_pt(page);
         let size = self.raw_page_size(page);
         let at = kitab_core::RectPt {
