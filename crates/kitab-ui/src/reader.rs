@@ -1435,10 +1435,12 @@ impl Reader {
         let page = top.item_ix.min(self.page_count().saturating_sub(1));
         let ppt = self.px_per_pt(page).max(0.01);
         let count = self.page_count().max(1);
+        // How far a wide page is moved across, from centred (GitHub #217).
+        let across = self.row_shift(self.row_lead(self.current_page()));
         Some(ReadingState {
             locator: Locator::Fixed {
                 page: page as u32,
-                x: 0.0,
+                x: across / ppt,
                 y: f32::from(top.offset_in_item) / ppt,
             },
             zoom: self.zoom,
@@ -1898,6 +1900,7 @@ impl Reader {
             return false;
         }
         self.scrolled = true;
+        self.schedule_save(cx);
         cx.notify();
         true
     }
@@ -3951,7 +3954,7 @@ impl Reader {
         }
         if self.status == Status::Open && self.viewport.0 > 0.0 {
             if let Some(ReadingState {
-                locator: Locator::Fixed { page, y, .. },
+                locator: Locator::Fixed { page, x, y },
                 ..
             }) = self.restore.take()
             {
@@ -3961,6 +3964,7 @@ impl Reader {
                     item_ix: page,
                     offset_in_item: px(offset),
                 });
+                self.pan_x = x * self.px_per_pt(page);
                 self.last_page = page;
             }
             if let Some(page) = self.pending_page.take() {

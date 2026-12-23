@@ -8,7 +8,7 @@ use super::*;
 use crate::settings::Settings;
 use gpui::{Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, size};
 use kitab_core::{
-    Bitmap, DocInfo, FindHit, FindOptions, Format, Link, OpenError, Permissions, ReadingState,
+    Bitmap, DocInfo, FindHit, FindOptions, Format, Link, Locator, OpenError, Permissions, ReadingState,
     RenderRequest, SizePt, TextChar,
 };
 
@@ -174,6 +174,16 @@ fn window_on<'a>(
     file: Option<&str>,
     change: impl FnOnce(&mut Style),
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    window_over(cx, file, Arc::new(Shelves), change)
+}
+
+/// [`window_on`] with `library` behind it.
+fn window_over<'a>(
+    cx: &'a mut TestAppContext,
+    file: Option<&str>,
+    library: Arc<dyn Library>,
+    change: impl FnOnce(&mut Style),
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let mut settings = Settings::default();
     // Its end state at once.
     settings.animations = false;
@@ -188,7 +198,7 @@ fn window_on<'a>(
     });
     let files = file.map(in_crate).into_iter().collect();
     let (ws, cx) = cx.add_window_view(|window, cx| {
-        Workspace::new(Arc::new(Blank), Arc::new(Shelves), files, window, cx)
+        Workspace::new(Arc::new(Blank), library, files, window, cx)
     });
     cx.simulate_resize(size(px(1180.0), px(860.0)));
     settle(cx);
@@ -571,4 +581,50 @@ fn a_key_swapped_to_settings_works_on_the_page(cx: &mut TestAppContext) {
     });
     settle(cx);
     assert!(ws.read_with(cx, |ws, _| ws.settings.is_some()));
+}
+
+/// A library that has a reading place for whatever is opened.
+struct Saved(ReadingState);
+
+impl Library for Saved {
+    fn opened(&self, _: &std::path::Path, _: &DocInfo, _: bool) -> Option<ReadingState> {
+        Some(self.0)
+    }
+    fn mark_opened(&self, _: &std::path::Path) {}
+    fn save_state(&self, _: &std::path::Path, _: ReadingState) {}
+    fn recent(&self, _: usize) -> Vec<crate::RecentItem> {
+        Vec::new()
+    }
+    fn save_session(&self, _: Vec<SessionTab>) {}
+    fn end_session(&self) {}
+    fn last_session(&self) -> Vec<SessionTab> {
+        Vec::new()
+    }
+}
+
+/// GitHub #217: how far across a wide page was panned is kept and restored.
+#[gpui::test]
+fn a_wide_pages_sideways_place_is_restored(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, true, |_| {});
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| {
+        r.set_zoom_mode(kitab_core::ZoomMode::Custom(3.0), cx)
+    });
+    settle(cx);
+    cx.simulate_keystrokes("right right right");
+    settle(cx);
+    let saved = r.read_with(cx, |r, _| r.reading_state()).expect("open");
+    let Locator::Fixed { x, .. } = saved.locator;
+    assert!(x > 1.0, "panned: {x}");
+
+    let (ws, cx) = window_over(
+        &mut cx.cx,
+        Some("Cargo.toml.pdf"),
+        Arc::new(Saved(saved)),
+        |_| {},
+    );
+    let r = reader(&ws, cx);
+    let again = r.read_with(cx, |r, _| r.reading_state()).expect("open");
+    let Locator::Fixed { x: at, .. } = again.locator;
+    assert!((at - x).abs() < 0.5, "{at} was {x}");
 }
