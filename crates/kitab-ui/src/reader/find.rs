@@ -1024,6 +1024,18 @@ fn bar_button(
         .child(svg().path(icon(name)).size(px(16.0)).text_color(fg))
 }
 
+impl Reader {
+    /// Move row `lead` so that `at` (from the row's middle) shows near the
+    /// left of the window, unless it already does.
+    pub(super) fn pan_to(&mut self, lead: usize, at: f32) {
+        let (shift, view) = (self.row_shift(lead), self.viewport.0);
+        let overhang = self.row_overhang(lead);
+        if pan_to_show((at, at), shift, view, overhang).is_some() {
+            self.pan_x = (at + view / 2.0 - 24.0).clamp(-overhang, overhang);
+        }
+    }
+}
+
 /// The sideways move that shows `hit` (its ends, from the middle of the row)
 /// in a window `view` wide, the row now moved `shift` of at most `overhang`
 /// either way. `None` when it already shows, or the row can't move.

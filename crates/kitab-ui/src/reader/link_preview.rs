@@ -35,6 +35,7 @@ pub(super) struct LinkPreview {
     /// The link's own words ("[2]", "Figure 1"), the card's title.
     pub label: String,
     pub page: u32,
+    pub x: Option<f32>,
     pub y: Option<f32>,
     pub serial: u64,
     /// The band drawn: its top on the page, in points.
@@ -127,7 +128,7 @@ impl Reader {
         window_scale: f32,
         cx: &mut Context<Self>,
     ) {
-        let (Some(doc), LinkTarget::Page { page, y }) = (self.doc, link.target.clone()) else {
+        let (Some(doc), LinkTarget::Page { page, x, y }) = (self.doc, link.target.clone()) else {
             return;
         };
         if page as usize >= self.page_count() {
@@ -174,6 +175,7 @@ impl Reader {
             at,
             label,
             page,
+            x,
             y,
             serial,
             top,
@@ -340,6 +342,7 @@ impl Reader {
             self.follow(
                 &LinkTarget::Page {
                     page: p.page,
+                    x: p.x,
                     y: p.y,
                 },
                 cx,

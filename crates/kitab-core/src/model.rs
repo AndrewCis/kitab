@@ -240,6 +240,7 @@ pub enum LinkTarget {
     /// 0-based page, with an optional point on it.
     Page {
         page: u32,
+        x: Option<f32>,
         y: Option<f32>,
     },
     Uri(String),

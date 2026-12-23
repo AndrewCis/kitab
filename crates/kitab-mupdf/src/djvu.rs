@@ -284,7 +284,11 @@ pub(crate) fn page_links(doc: &DjVuDocument, index: usize, page_count: u32) -> V
     let mut out = Vec::new();
     for area in areas.iter().take(10_000) {
         let target = match target(&area.url, &names, page_count, from) {
-            (Some(page), _) => LinkTarget::Page { page, y: None },
+            (Some(page), _) => LinkTarget::Page {
+                page,
+                x: None,
+                y: None,
+            },
             (None, Some(uri)) => LinkTarget::Uri(uri),
             (None, None) => continue,
         };

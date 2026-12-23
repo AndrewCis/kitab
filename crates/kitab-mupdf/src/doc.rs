@@ -718,6 +718,16 @@ fn rect_of(r: Rect) -> RectPt {
     }
 }
 
+/// Where across the page a destination points, when it says.
+fn dest_x(kind: DestinationKind) -> Option<f32> {
+    match kind {
+        DestinationKind::XYZ { left, .. } | DestinationKind::FitV { left } => left,
+        DestinationKind::FitR { left, .. } => Some(left),
+        _ => None,
+    }
+    .filter(|x| x.is_finite())
+}
+
 fn dest_y(kind: DestinationKind) -> Option<f32> {
     match kind {
         DestinationKind::XYZ { top, .. }
@@ -801,6 +811,7 @@ pub(crate) fn links(doc: &OpenDoc, page: u32) -> Result<Vec<Link>, String> {
         let target = match link.dest {
             Some(d) if d.loc.page_number < doc.page_count => LinkTarget::Page {
                 page: d.loc.page_number,
+                x: dest_x(d.kind),
                 y: dest_y(d.kind),
             },
             Some(_) => continue,

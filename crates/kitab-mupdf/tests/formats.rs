@@ -633,7 +633,7 @@ fn footnote_links_lead_to_their_notes() {
         let chars = engine().page_chars(id, page).unwrap();
         for link in engine().links(id, page).unwrap() {
             let mark = text_in(&chars, link.rect);
-            let LinkTarget::Page { page: to, y } = link.target else {
+            let LinkTarget::Page { page: to, y, .. } = link.target else {
                 continue;
             };
             if !is_note_mark(&mark) {
@@ -899,7 +899,11 @@ fn djvu_links_go_to_pages_and_web_addresses() {
     // 129 px at 129 dpi is 72 pt.
     let near = |a: f32, b: f32| (a - b).abs() < 0.5;
     let r = links[0].rect;
-    assert_eq!(links[0].target, LinkTarget::Page { page: 2, y: None });
+    assert_eq!(links[0].target, LinkTarget::Page {
+        page: 2,
+        x: None,
+        y: None
+    });
     assert!(
         near(r.x, 72.0) && near(r.w, 144.0) && near(r.h, 72.0),
         "{r:?}"
@@ -918,4 +922,29 @@ fn djvu_links_go_to_pages_and_web_addresses() {
     assert!(engine().links(id, 1).unwrap().is_empty());
     engine().close(id);
     let _ = std::fs::remove_file(&path);
+}
+
+/// GitHub #179: a link's destination says where across the page, too.
+#[test]
+fn a_links_left_is_kept() {
+    let pdf = "%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n\
+        2 0 obj\n<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>\nendobj\n\
+        3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 600]/Annots[5 0 R]>>\nendobj\n\
+        4 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 2400 600]>>\nendobj\n\
+        5 0 obj\n<</Type/Annot/Subtype/Link/Rect[10 10 90 40]/Dest[4 0 R/XYZ 1840 550 0]>>\nendobj\n\
+        trailer\n<</Root 1 0 R>>\n%%EOF\n";
+    let path = std::env::temp_dir().join(format!("kitab-179-{}.pdf", std::process::id()));
+    std::fs::write(&path, pdf).unwrap();
+    let (id, _) = engine().open(&path, None).unwrap();
+    let links = engine().links(id, 0).unwrap();
+    engine().close(id);
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        links[0].target,
+        kitab_core::LinkTarget::Page {
+            page: 1,
+            x: Some(1840.0),
+            y: Some(50.0)
+        }
+    );
 }

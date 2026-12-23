@@ -2679,7 +2679,7 @@ impl Workspace {
             })
             .on_click(move |_, _, cx| {
                 if let Some(p) = target {
-                    reader.update(cx, |r, cx| r.jump_to_spot(p, spot, cx));
+                    reader.update(cx, |r, cx| r.jump_to_spot(p, None, spot, cx));
                 }
             })
             .child(if kids {

@@ -18,6 +18,15 @@ const PAGES: u32 = 12;
 /// "locked.pdf" needs the password "kitab", and has two attachments.
 struct Blank;
 
+/// "wide.pdf" has a second page four times as wide as the rest.
+fn page_sizes(path: &std::path::Path) -> Vec<SizePt> {
+    let mut sizes = vec![SizePt { w: 595.0, h: 842.0 }; PAGES as usize];
+    if path.ends_with("wide.pdf") {
+        sizes[1] = SizePt { w: 2400.0, h: 600.0 };
+    }
+    sizes
+}
+
 fn is_locked(path: &std::path::Path) -> bool {
     path.ends_with("locked.pdf")
 }
@@ -39,7 +48,7 @@ impl DocEngine for Blank {
             title: None,
             author: None,
             page_count: PAGES,
-            page_sizes: vec![SizePt { w: 595.0, h: 842.0 }; PAGES as usize],
+            page_sizes: page_sizes(path),
             outline: Vec::new(),
             permissions: Permissions {
                 print: true,
@@ -646,7 +655,7 @@ fn back_returns_from_a_jump_on_the_same_page(cx: &mut TestAppContext) {
         (page, y)
     };
     let start = down(&r, cx);
-    r.update(cx, |r, cx| r.jump_to_spot(0, Some(600.0), cx));
+    r.update(cx, |r, cx| r.jump_to_spot(0, None, Some(600.0), cx));
     settle(cx);
     let low = down(&r, cx);
     assert!(low.0 == 0 && low.1 > start.1 + 300.0, "{low:?}");
@@ -658,8 +667,41 @@ fn back_returns_from_a_jump_on_the_same_page(cx: &mut TestAppContext) {
     settle(cx);
     assert!((down(&r, cx).1 - low.1).abs() < 1.0);
     // Going where the view already is adds nothing.
-    r.update(cx, |r, cx| r.jump_to_spot(0, Some(600.0), cx));
+    r.update(cx, |r, cx| r.jump_to_spot(0, None, Some(600.0), cx));
     cx.simulate_keystrokes("alt-left");
     settle(cx);
     assert!((down(&r, cx).1 - start.1).abs() < 1.0);
+}
+
+/// GitHub #179: a link's place across a wide page is brought into view.
+#[gpui::test]
+fn a_link_across_a_wide_page_pans_to_it(cx: &mut TestAppContext) {
+    let (ws, cx) = window_on(cx, Some("wide.pdf"), |_| {});
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| {
+        r.set_zoom_mode(kitab_core::ZoomMode::ActualSize, cx)
+    });
+    settle(cx);
+    let across = |x: f32, cx: &mut VisualTestContext| {
+        r.update(cx, |r, cx| {
+            r.jump_to_spot(1, Some(x), Some(50.0), cx)
+        });
+        settle(cx);
+        let Locator::Fixed { x, .. } = r
+            .read_with(cx, |r, _| r.reading_state())
+            .expect("open")
+            .locator;
+        x
+    };
+    let left = across(70.0, cx);
+    let right = across(1840.0, cx);
+    assert!(left < -300.0 && right > 300.0, "{left} {right}");
+    // Already showing: not moved.
+    assert_eq!(across(1850.0, cx), right);
+    // And Back returns to the other side.
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    let back = r.read_with(cx, |r, _| r.reading_state()).expect("open");
+    let Locator::Fixed { x, .. } = back.locator;
+    assert!((x - left).abs() < 1.0, "{x} was {left}");
 }
