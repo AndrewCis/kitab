@@ -313,6 +313,9 @@ fn a_book_of_thousands_of_chapters_opens_promptly() {
             assert_eq!(pages[i], pages[i - 1] + 1, "chapter {}", i - 1);
         }
     }
+    // Where a place is kept by chapter (GitHub #194): one start per spine
+    // document, the pages the contents points at.
+    assert_eq!(info.chapter_starts, pages);
     // The last chapter is one page, and it's the book's last.
     assert_eq!(pages[CHAPTERS - 1] + 1, info.page_count);
     // Every page is the size the book was laid out at.

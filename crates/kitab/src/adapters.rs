@@ -1710,6 +1710,7 @@ mod tests {
             rotation: 0,
             progress: 0.1,
             spread: None,
+            book: None,
         };
         lib.save_state(&path, state);
         lib.end_session();

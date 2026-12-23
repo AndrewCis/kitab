@@ -7,7 +7,7 @@
 //! Floats use Rust's shortest round-trip formatting, so `decode(encode(v)) == v`.
 //! SQLite stores NaN as NULL, so non-finite floats are replaced before writing.
 
-use kitab_core::{Format, Locator, ReadingState, Spread, ZoomMode};
+use kitab_core::{BookPlace, Format, Locator, ReadingState, Spread, ZoomMode};
 
 use crate::{Error, Result};
 
@@ -153,6 +153,35 @@ fn decode_zoom(s: &str) -> Result<ZoomMode> {
     }
 }
 
+/// A book's place for `reading_state.view_mode`, a column no version had
+/// used, so no new schema that an older Kitab would refuse to open:
+/// `place:<chapter or ->:<fraction>:<progress>`. An older Kitab saves over
+/// the progress and leaves this column, so the place counts only while the
+/// progress is still the one saved with it. More fields may follow.
+pub(crate) fn encode_place(p: &BookPlace, progress: f32) -> String {
+    let chapter = p.chapter.map_or("-".into(), |c| c.to_string());
+    format!(
+        "place:{chapter}:{}:{}",
+        clamp_progress(p.fraction),
+        clamp_progress(progress)
+    )
+}
+
+/// `None` for anything but a place saved with `progress`.
+pub(crate) fn decode_place(s: &str, progress: f32) -> Option<BookPlace> {
+    let mut parts = s.strip_prefix("place:")?.split(':');
+    let chapter = match parts.next()? {
+        "-" => None,
+        c => Some(c.parse().ok()?),
+    };
+    let fraction: f32 = parts.next()?.parse().ok()?;
+    let at: f32 = parts.next()?.parse().ok()?;
+    (at == progress).then_some(BookPlace {
+        chapter,
+        fraction: clamp_progress(fraction),
+    })
+}
+
 /// A whole reading state in one column (tab scroll snapshots):
 /// `v1;<locator>;<zoom>;<rotation>;<progress>`, then `;<spread>` when the
 /// view mode is known (GitHub #68).
@@ -191,6 +220,8 @@ pub(crate) fn decode_state(s: &str) -> Result<ReadingState> {
         rotation,
         progress: clamp_progress(progress),
         spread,
+        // Tab snapshots are not where a book is restored from.
+        book: None,
     })
 }
 
@@ -242,6 +273,7 @@ mod tests {
                 rotation: 270,
                 progress: 0.333_333_34,
                 spread: None,
+                book: None,
             };
             assert_eq!(decode_state(&encode_state(&s)).unwrap(), s);
         }
@@ -256,6 +288,7 @@ mod tests {
                 rotation: 0,
                 progress: 0.5,
                 spread: Some(spread),
+                book: None,
             };
             assert_eq!(decode_state(&encode_state(&s)).unwrap(), s);
         }
@@ -293,6 +326,7 @@ mod tests {
             rotation: 0,
             progress: f32::NAN,
             spread: None,
+            book: None,
         };
         let back = decode_state(&encode_state(&s)).unwrap();
         assert_eq!(

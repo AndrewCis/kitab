@@ -1115,6 +1115,7 @@ impl Reader {
                         reflowable: false,
                         right_to_left: false,
                         page_labels: None,
+                        chapter_starts: Vec::new(),
                     };
                     Ok((doc, info, text, lf, mtime))
                 })
@@ -1302,6 +1303,7 @@ impl Reader {
                         reflowable: false,
                         right_to_left: false,
                         page_labels: None,
+                        chapter_starts: Vec::new(),
                     };
                     let saved = library.opened(&path, &info, mark);
                     Ok((doc, info, saved, text.into_owned(), mtime))
@@ -1461,6 +1463,11 @@ impl Reader {
             },
             // Markdown has no pages to set side by side.
             spread: self.md.is_none().then_some(self.spread),
+            book: self
+                .info
+                .as_ref()
+                .filter(|_| self.is_book())
+                .map(|i| book::place_of(page, i)),
         })
     }
 
@@ -5637,6 +5644,7 @@ mod cleared_place_tests {
             rotation: 0,
             progress: 0.0,
             spread: None,
+            book: None,
         };
         assert!(same_place(&at(3, 10.0), &at(3, 10.4)));
         assert!(!same_place(&at(3, 10.0), &at(4, 10.0)));

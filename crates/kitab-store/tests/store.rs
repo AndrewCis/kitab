@@ -40,6 +40,7 @@ fn state(page: u32, zoom: ZoomMode) -> ReadingState {
         rotation: 0,
         progress: 0.5,
         spread: None,
+        book: None,
     }
 }
 
@@ -265,6 +266,7 @@ fn reading_state_round_trips_every_zoom_mode() {
             rotation: [0, 90, 180, 270][i % 4],
             progress: 0.1 + 0.2,
             spread: None,
+            book: None,
         };
         store.save_reading_state(id, &s).unwrap();
         assert_eq!(store.reading_state(id).unwrap(), Some(s), "{zoom:?}");
@@ -294,6 +296,35 @@ fn the_view_mode_is_kept_and_not_wiped_by_a_save_without_one() {
     );
 }
 
+/// GitHub #192: a book's chapter place is kept beside its page, and only
+/// while the progress is the one saved with it: an older Kitab saves over
+/// the progress and leaves the place behind.
+#[test]
+fn a_books_chapter_place_is_kept_until_the_progress_moves_without_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let mut store = Store::open(&path).unwrap();
+    let id = store
+        .upsert_document(&fake_ident(1), Path::new("/a.epub"), &pdf_meta("A"))
+        .unwrap();
+    let mut s = state(4, ZoomMode::FitWidth);
+    for chapter in [Some(7), None] {
+        s.book = Some(kitab_core::BookPlace {
+            chapter,
+            fraction: 0.375,
+        });
+        store.save_reading_state(id, &s).unwrap();
+        assert_eq!(store.reading_state(id).unwrap(), Some(s));
+    }
+    // What an older Kitab's save does.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE reading_state SET progress = 0.9", [])
+        .unwrap();
+    let back = store.reading_state(id).unwrap().unwrap();
+    assert_eq!((back.progress, back.book), (0.9, None));
+}
+
 #[test]
 fn hostile_reading_state_values_are_sanitised() {
     let mut store = Store::open_in_memory().unwrap();
@@ -310,6 +341,7 @@ fn hostile_reading_state_values_are_sanitised() {
         rotation: 0,
         progress: 7.0,
         spread: None,
+        book: None,
     };
     store.save_reading_state(id, &s).unwrap();
     let back = store.reading_state(id).unwrap().unwrap();
@@ -631,6 +663,7 @@ fn clearing_history_keeps_marks_and_bookmarks() {
                 rotation: 0,
                 progress: 0.5,
                 spread: None,
+                book: None,
             },
         )
         .unwrap();

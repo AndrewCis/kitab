@@ -310,6 +310,10 @@ fn describe(handle: &Handle, format: Format, page_count: u32, reflowable: bool) 
         }
         Handle::Other(doc) => (0..page_count).map(|i| page_size(doc, i)).collect(),
     };
+    let chapter_starts = match handle {
+        Handle::Other(doc) if reflowable => chapter_starts(doc),
+        _ => Vec::new(),
+    };
     let (outline, permissions, encryption, repaired) = match handle {
         Handle::Pdf(pdf) => (
             load_outline(pdf, page_count),
@@ -318,7 +322,7 @@ fn describe(handle: &Handle, format: Format, page_count: u32, reflowable: bool) 
             ffi::was_repaired(pdf).unwrap_or(false),
         ),
         Handle::Other(doc) => {
-            let items = book_outline(doc);
+            let items = book_outline(doc, &chapter_starts);
             let mut budget = MAX_OUTLINE_ITEMS;
             (
                 convert_outline(items, &[], page_count, 0, &mut budget),
@@ -347,6 +351,12 @@ fn describe(handle: &Handle, format: Format, page_count: u32, reflowable: bool) 
         page_labels: match handle {
             Handle::Pdf(pdf) => crate::page_labels::page_labels(pdf, page_count),
             Handle::Other(_) => None,
+        },
+        // One part says nothing about where a place is.
+        chapter_starts: if chapter_starts.len() > 1 {
+            chapter_starts
+        } else {
+            Vec::new()
         },
     }
 }
@@ -543,23 +553,27 @@ fn load_outline(pdf: &PdfDocument, page_count: u32) -> Vec<OutlineItem> {
     convert_outline(items, &flags, page_count, 0, &mut budget)
 }
 
+/// The first page of each chapter (empty when MuPDF's counts can't be
+/// read). Call it straight after the page count, as `ffi::chapter_pages` asks.
+fn chapter_starts(doc: &Document) -> Vec<u32> {
+    ffi::chapter_pages(doc)
+        .unwrap_or_default()
+        .iter()
+        .scan(0u32, |next, &n| {
+            let start = *next;
+            *next = next.saturating_add(n);
+            Some(start)
+        })
+        .collect()
+}
+
 /// The outline of a document that isn't a PDF, each entry's page worked out
-/// from a table of where each chapter starts. Call it straight after the page
-/// count, as `ffi::chapter_pages` asks. The `mupdf` crate's own walk, which
-/// asks MuPDF for every entry's page (a walk over all the chapters before it,
-/// each found from the start of MuPDF's chapter list), is kept for when the
-/// pointers can't be read.
-fn book_outline(doc: &Document) -> Vec<mupdf::Outline> {
-    let starts: Option<Vec<u32>> = ffi::chapter_pages(doc).map(|pages| {
-        pages
-            .iter()
-            .scan(0u32, |next, &n| {
-                let start = *next;
-                *next = next.saturating_add(n);
-                Some(start)
-            })
-            .collect()
-    });
+/// from where each chapter starts ([`chapter_starts`]). The `mupdf` crate's
+/// own walk, which asks MuPDF for every entry's page (a walk over all the
+/// chapters before it, each found from the start of MuPDF's chapter list), is
+/// kept for when the pointers can't be read.
+fn book_outline(doc: &Document, starts: &[u32]) -> Vec<mupdf::Outline> {
+    let starts = (!starts.is_empty()).then_some(starts);
     starts
         .and_then(|starts| {
             let page_of = |chapter: u32, page: u32| starts.get(chapter as usize)?.checked_add(page);

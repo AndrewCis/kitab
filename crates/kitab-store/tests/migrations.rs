@@ -206,6 +206,7 @@ fn check_seed(store: &mut Store) {
             rotation: 90,
             progress: 0.25,
             spread: None,
+            book: None,
         })
     );
 

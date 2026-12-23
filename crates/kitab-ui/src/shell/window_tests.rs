@@ -49,6 +49,9 @@ impl DocEngine for Blank {
             Some("kitab") => {}
             Some(_) => return Err(OpenError::WrongPassword),
         }
+        if is_book(path) {
+            return Ok((1, book(false)));
+        }
         let info = DocInfo {
             format: Format::Pdf,
             title: None,
@@ -69,8 +72,16 @@ impl DocEngine for Blank {
             reflowable: false,
             right_to_left: false,
             page_labels: None,
+            chapter_starts: Vec::new(),
         };
         Ok((1, info))
+    }
+    fn relayout(
+        &self,
+        _: crate::DocHandle,
+        layout: kitab_core::BookLayout,
+    ) -> Result<DocInfo, String> {
+        Ok(book(layout.width < 600.0))
     }
     fn render(&self, _: crate::DocHandle, _: RenderRequest) -> Result<Option<Bitmap>, String> {
         // Fields are read once their page has a picture.
@@ -251,16 +262,60 @@ fn an_editable_drop_down_takes_a_typed_answer(cx: &mut TestAppContext) {
     assert_eq!(filled(&ws, cx), typed);
 }
 
+fn is_book(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e == "epub")
+}
+
+/// A book of 16 one-page plates, a long chapter and a one-page appendix,
+/// with only two contents entries. Narrow, the long chapter takes 23 pages
+/// instead of 9, so the appendix moves from page 26 to page 40.
+fn book(narrow: bool) -> DocInfo {
+    let prose = if narrow { 23 } else { 9 };
+    let count = 16 + prose + 1;
+    let entry = |page| kitab_core::OutlineItem {
+        title: "Part".into(),
+        page: Some(page),
+        y: None,
+        uri: None,
+        open: false,
+        children: Vec::new(),
+    };
+    DocInfo {
+        format: Format::Epub,
+        title: None,
+        author: None,
+        page_count: count,
+        page_sizes: vec![SizePt { w: 400.0, h: 600.0 }; count as usize],
+        outline: vec![entry(0), entry(count - 1)],
+        permissions: Default::default(),
+        encryption: None,
+        repaired: false,
+        reflowable: true,
+        right_to_left: false,
+        page_labels: None,
+        chapter_starts: (0..=16).chain([count - 1]).collect(),
+    }
+}
+
+/// What the fake library was last told to remember, by file.
+type Saved = std::collections::HashMap<PathBuf, ReadingState>;
+
+thread_local! {
+    static SAVED: std::cell::RefCell<Saved> = Default::default();
+}
+
 /// A library with the collections Work and Home, which refuses to give one
 /// the other's name.
 struct Shelves;
 
 impl Library for Shelves {
-    fn opened(&self, _: &std::path::Path, _: &DocInfo, _: bool) -> Option<ReadingState> {
-        None
+    fn opened(&self, path: &std::path::Path, _: &DocInfo, _: bool) -> Option<ReadingState> {
+        SAVED.with_borrow(|s| s.get(path).copied())
     }
     fn mark_opened(&self, _: &std::path::Path) {}
-    fn save_state(&self, _: &std::path::Path, _: ReadingState) {}
+    fn save_state(&self, path: &std::path::Path, state: ReadingState) {
+        SAVED.with_borrow_mut(|s| s.insert(path.to_path_buf(), state));
+    }
     fn recent(&self, _: usize) -> Vec<crate::RecentItem> {
         // Enough for Home to show its list.
         vec![crate::RecentItem {
@@ -710,9 +765,9 @@ fn a_key_swapped_to_settings_works_on_the_page(cx: &mut TestAppContext) {
 }
 
 /// A library that has a reading place for whatever is opened.
-struct Saved(ReadingState);
+struct SavedPlace(ReadingState);
 
-impl Library for Saved {
+impl Library for SavedPlace {
     fn opened(&self, _: &std::path::Path, _: &DocInfo, _: bool) -> Option<ReadingState> {
         Some(self.0)
     }
@@ -746,7 +801,7 @@ fn a_wide_pages_sideways_place_is_restored(cx: &mut TestAppContext) {
     let (ws, cx) = window_over(
         &mut cx.cx,
         Some("Cargo.toml.pdf"),
-        Arc::new(Saved(saved)),
+        Arc::new(SavedPlace(saved)),
         |_| {},
     );
     let r = reader(&ws, cx);
@@ -843,4 +898,66 @@ fn highlighting_a_select_all_reaches_every_page(cx: &mut TestAppContext) {
         settle(cx);
         assert_eq!(marked(cx).len(), pages);
     }
+}
+
+/// The book window at `width`, once it has been laid out there.
+fn resize_book(width: f32, cx: &mut VisualTestContext) {
+    cx.simulate_resize(size(px(width), px(860.0)));
+    settle(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    settle(cx);
+}
+
+fn shown(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (usize, usize) {
+    let r = reader(ws, cx);
+    r.read_with(cx, |r, _| (r.current_page(), r.page_count()))
+}
+
+/// GitHub #194: a resize keeps the chapter being read, however much the
+/// chapters around it grow.
+#[gpui::test]
+fn a_resized_book_stays_in_its_chapter(cx: &mut TestAppContext) {
+    let (ws, cx) = window_on(cx, Some("a.epub"), |_| {});
+    reader(&ws, cx).update(cx, |r, cx| r.jump(12, cx));
+    settle(cx);
+    resize_book(600.0, cx);
+    assert_eq!(shown(&ws, cx), (12, 40));
+}
+
+/// GitHub #150: Back goes to the passage that was left, not to its old page
+/// number in the new layout.
+#[gpui::test]
+fn back_finds_its_passage_after_a_resize(cx: &mut TestAppContext) {
+    let (ws, cx) = window_on(cx, Some("a.epub"), |_| {});
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| r.jump(25, cx));
+    settle(cx);
+    r.update(cx, |r, cx| r.jump(2, cx));
+    settle(cx);
+    resize_book(600.0, cx);
+    r.update(cx, |r, cx| r.history(true, cx));
+    settle(cx);
+    assert_eq!(shown(&ws, cx), (39, 40));
+}
+
+/// GitHub #192: a book closed and reopened at another width comes back to
+/// the chapter it was closed in.
+#[gpui::test]
+fn a_reopened_book_finds_its_chapter_at_another_width(cx: &mut TestAppContext) {
+    let (ws, cx) = window_on(cx, Some("b.epub"), |_| {});
+    // A second tab, so closing the book doesn't go to Home.
+    for file in ["Cargo.toml.pdf", "b.epub"] {
+        ws.update_in(cx, |ws, window, cx| ws.open_tab(in_crate(file), window, cx));
+        settle(cx);
+    }
+    resize_book(600.0, cx);
+    reader(&ws, cx).update(cx, |r, cx| r.jump(12, cx));
+    settle(cx);
+    cx.simulate_keystrokes("secondary-w");
+    settle(cx);
+    resize_book(1180.0, cx);
+    cx.simulate_keystrokes("secondary-shift-t");
+    resize_book(1180.0, cx);
+    assert_eq!(shown(&ws, cx), (12, 26));
 }

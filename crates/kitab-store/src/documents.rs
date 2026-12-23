@@ -8,8 +8,8 @@ use kitab_core::{DocInfo, Format, Locator, ReadingState};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::codec::{
-    clamp_progress, finite, format_from_str, format_to_str, spread_from_str, spread_to_str,
-    zoom_from_columns, zoom_to_columns,
+    clamp_progress, decode_place, encode_place, finite, format_from_str, format_to_str,
+    spread_from_str, spread_to_str, zoom_from_columns, zoom_to_columns,
 };
 use crate::store::b;
 use crate::{Error, FileIdentity, MAX_META_CHARS, MAX_RECENT, Result, Store};
@@ -413,11 +413,13 @@ impl Store {
             Option<f64>,
             i64,
             Option<String>,
+            Option<String>,
         );
         let row: Option<Row> = self
             .conn
             .prepare_cached(
-                "SELECT locator_kind, page, x, y, progress, zoom_mode, zoom, rotation, spread
+                "SELECT locator_kind, page, x, y, progress, zoom_mode, zoom, rotation, spread,
+                     view_mode
                  FROM reading_state WHERE document_id = ?1",
             )?
             .query_row([id.0], |r| {
@@ -431,10 +433,12 @@ impl Store {
                     r.get(6)?,
                     r.get(7)?,
                     r.get(8)?,
+                    r.get(9)?,
                 ))
             })
             .optional()?;
-        let Some((kind, page, x, y, progress, zoom_mode, zoom, rotation, spread)) = row else {
+        let Some((kind, page, x, y, progress, zoom_mode, zoom, rotation, spread, place)) = row
+        else {
             return Ok(None);
         };
         let locator = match kind.as_str() {
@@ -451,6 +455,7 @@ impl Store {
             rotation: u16::try_from(rotation).map_err(|_| Error::Corrupt("rotation"))?,
             progress: clamp_progress(progress as f32),
             spread: spread.as_deref().and_then(spread_from_str),
+            book: place.and_then(|p| decode_place(&p, clamp_progress(progress as f32))),
         }))
     }
 
@@ -465,14 +470,15 @@ impl Store {
         self.conn
             .prepare_cached(
                 "INSERT INTO reading_state (document_id, locator_kind, page, x, y, progress,
-                     zoom_mode, zoom, rotation, updated_at, spread)
-                 VALUES (?1, 'fixed', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     zoom_mode, zoom, rotation, updated_at, spread, view_mode)
+                 VALUES (?1, 'fixed', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT (document_id) DO UPDATE SET
                      locator_kind = excluded.locator_kind, page = excluded.page,
                      x = excluded.x, y = excluded.y, progress = excluded.progress,
                      zoom_mode = excluded.zoom_mode, zoom = excluded.zoom,
                      rotation = excluded.rotation, updated_at = excluded.updated_at,
-                     spread = COALESCE(excluded.spread, reading_state.spread)",
+                     spread = COALESCE(excluded.spread, reading_state.spread),
+                     view_mode = excluded.view_mode",
             )?
             .execute(params![
                 id.0,
@@ -484,7 +490,10 @@ impl Store {
                 zoom,
                 i64::from(state.rotation),
                 now,
-                state.spread.map(spread_to_str)
+                state.spread.map(spread_to_str),
+                state
+                    .book
+                    .map(|p| encode_place(&p, clamp_progress(state.progress)))
             ])?;
         Ok(())
     }
