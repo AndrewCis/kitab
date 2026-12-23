@@ -155,6 +155,12 @@ impl Reader {
         // The field's other boxes read the same at once, before the engine
         // answers: Tab goes to the next one straight away.
         mirror_value(&mut self.form.fields, page, index, &edit.value);
+        // The open list of choices too.
+        if let Some(c) = self.form.choosing.as_mut()
+            && (c.page, c.index) == (page, index)
+        {
+            put_value(c, &edit.value);
+        }
         let engine = self.engine.clone();
         let sent = edit.clone();
         cx.spawn(async move |this, cx| {
@@ -450,10 +456,10 @@ impl Reader {
             );
         }
         if let Some(c) = self.form.choosing.as_ref().filter(|c| c.page == page)
-            && let FieldKind::Choice { options, .. } = &c.kind
+            && let FieldKind::Choice { options, multi, .. } = &c.kind
         {
             let r = rect_to_view(c.rect, size, self.rotation, ppt);
-            let list = self.choices(c, options, r, st, cx);
+            let list = self.choices(c, options, *multi, r, st, cx);
             out.push(crate::motion::enter(
                 div().absolute().size_full().child(list),
                 gpui::ElementId::NamedInteger(
@@ -469,18 +475,44 @@ impl Reader {
         out
     }
 
+    /// A row of the open list clicked. One answer closes the list; a list
+    /// that takes several adds or takes away that one and stays open.
+    fn pick(&mut self, value: &str, cx: &mut Context<Self>) {
+        let Some(field) = self.form.choosing.clone() else {
+            return;
+        };
+        let FieldKind::Choice { options, multi, .. } = &field.kind else {
+            return;
+        };
+        if *multi {
+            let chosen = toggled(options, &field.selected, value);
+            self.set_field(&field, FieldValue::Choices(chosen), cx);
+        } else {
+            self.form.choosing = None;
+            if value != field.value {
+                self.set_field(&field, FieldValue::Choice(value.to_string()), cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// A list field's choices, under the field.
     fn choices(
         &self,
         field: &FormField,
         options: &[ChoiceOption],
+        multi: bool,
         r: kitab_core::RectPt,
         st: &Style,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = options.iter().enumerate().map(|(i, o)| {
-            let chosen = o.value == field.value;
-            let (f, value) = (field.clone(), o.value.clone());
+            let chosen = if multi {
+                field.selected.contains(&o.value)
+            } else {
+                o.value == field.value
+            };
+            let value = o.value.clone();
             div()
                 .id(("form-choice", i))
                 .px(px(10.0))
@@ -492,13 +524,7 @@ impl Reader {
                 .hover(|d| d.bg(st.hover_bg()))
                 .cursor_pointer()
                 .child(SharedString::from(o.label.clone()))
-                .on_click(cx.listener(move |r, _, _, cx| {
-                    r.form.choosing = None;
-                    if value != f.value {
-                        r.set_field(&f, FieldValue::Choice(value.clone()), cx);
-                    }
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |r, _, _, cx| r.pick(&value, cx)))
         });
         div()
             .id("form-choices")
@@ -555,9 +581,46 @@ fn undo_of(field: &FormField, value: &FieldValue, page: Option<&Rc<Vec<FormField
         index: field.index,
         value: match &field.kind {
             FieldKind::Check | FieldKind::Radio => FieldValue::Checked(field.on),
+            FieldKind::Choice { multi: true, .. } => FieldValue::Choices(field.selected.clone()),
             FieldKind::Choice { .. } => FieldValue::Choice(field.value.clone()),
             _ => FieldValue::Text(field.value.clone()),
         },
+    }
+}
+
+/// `selected` with `value` added or taken away, in the options' order (ones
+/// that aren't among them stay, after).
+fn toggled(options: &[ChoiceOption], selected: &[String], value: &str) -> Vec<String> {
+    let mut chosen = selected.to_vec();
+    match chosen.iter().position(|v| v == value) {
+        Some(i) => {
+            chosen.remove(i);
+        }
+        None => chosen.push(value.to_string()),
+    }
+    chosen.sort_by_key(|v| {
+        options
+            .iter()
+            .position(|o| o.value == *v)
+            .unwrap_or(usize::MAX)
+    });
+    chosen
+}
+
+/// Field `f` as it reads once it has `value` (text and lists).
+fn put_value(f: &mut FormField, value: &FieldValue) {
+    match value {
+        FieldValue::Text(v) | FieldValue::Choice(v) => {
+            f.value.clone_from(v);
+            if let FieldKind::Choice { multi: true, .. } = f.kind {
+                f.selected = vec![v.clone()];
+            }
+        }
+        FieldValue::Choices(all) => {
+            f.value = all.first().cloned().unwrap_or_default();
+            f.selected.clone_from(all);
+        }
+        FieldValue::Checked(_) => {}
     }
 }
 
@@ -569,9 +632,9 @@ fn mirror_value(
     index: u32,
     value: &FieldValue,
 ) {
-    let (FieldValue::Text(value) | FieldValue::Choice(value)) = value else {
+    if matches!(value, FieldValue::Checked(_)) {
         return;
-    };
+    }
     let Some(name) = fields
         .get(&page)
         .and_then(|all| all.iter().find(|f| f.index == index))
@@ -580,9 +643,9 @@ fn mirror_value(
         return;
     };
     for all in fields.values_mut() {
-        if all.iter().any(|f| f.name == name && f.value != *value) {
+        if all.iter().any(|f| f.name == name) {
             for f in Rc::make_mut(all).iter_mut().filter(|f| f.name == name) {
-                f.value.clone_from(value);
+                put_value(f, value);
             }
         }
     }
@@ -611,6 +674,7 @@ mod tests {
                 h: 20.0,
             },
             value: String::new(),
+            selected: Vec::new(),
             on: false,
             on_elsewhere: None,
             read_only: false,
@@ -644,6 +708,19 @@ mod tests {
         assert_eq!(fields[&0][0].value, "Mint");
         assert_eq!(fields[&0][1].value, "");
         assert_eq!(fields[&1][0].value, "Mint");
+    }
+
+    #[test]
+    fn a_click_adds_to_a_multiple_choice_list_or_takes_away() {
+        let options: Vec<ChoiceOption> = ["Apple", "Pear", "Plum"]
+            .map(|s| ChoiceOption {
+                value: s.into(),
+                label: s.into(),
+            })
+            .into();
+        let two = vec!["Apple".to_string(), "Plum".to_string()];
+        assert_eq!(toggled(&options, &two, "Pear"), ["Apple", "Pear", "Plum"]);
+        assert_eq!(toggled(&options, &two, "Apple"), ["Plum"]);
     }
 
     #[test]

@@ -97,7 +97,7 @@ fn options(obj: &PdfObject) -> Vec<ChoiceOption> {
     let Some(opt) = inheritable(obj, "Opt") else {
         return Vec::new();
     };
-    let n = opt.len().unwrap_or(0).min(500);
+    let n = opt.len().unwrap_or(0).min(kitab_core::MAX_CHOICES);
     (0..n)
         .filter_map(|i| {
             let item = opt.get_array(i as i32).ok()??;
@@ -137,23 +137,89 @@ fn describe(page_ix: u32, index: u32, w: &PdfWidget) -> Option<FormField> {
         WidgetType::Combobox | WidgetType::Listbox => FieldKind::Choice {
             options: options(&obj),
             edit: flags.contains(FieldFlags::EDIT),
+            multi: kind == WidgetType::Listbox && flags.contains(FieldFlags::MULTI_SELECT),
         },
         WidgetType::Signature => FieldKind::Signature,
         WidgetType::Button => FieldKind::Button,
         WidgetType::Unknown => return None,
     };
     let on = matches!(kind, FieldKind::Check | FieldKind::Radio) && is_on(w);
+    let selected = match kind {
+        FieldKind::Choice { multi: true, .. } => selected(&obj),
+        _ => Vec::new(),
+    };
+    // MuPDF reads an array of answers as no value at all.
+    let value = match selected.first() {
+        Some(first) => first.clone(),
+        None => w.value().ok().flatten().unwrap_or_default(),
+    };
     Some(FormField {
         page: page_ix,
         index,
         name: w.name().ok().flatten().unwrap_or_default(),
         kind,
         rect: rect_of(w),
-        value: w.value().ok().flatten().unwrap_or_default(),
+        value,
+        selected,
         on,
         on_elsewhere: None,
         read_only: w.is_readonly().unwrap_or(false) || flags.contains(FieldFlags::READ_ONLY),
     })
+}
+
+/// The answers a multiple-choice list holds: its /V, an array or one string.
+fn selected(obj: &PdfObject) -> Vec<String> {
+    let Some(v) = inheritable(obj, "V") else {
+        return Vec::new();
+    };
+    if !v.is_array().unwrap_or(false) {
+        return v.as_string().ok().filter(|s| !s.is_empty()).into_iter().collect();
+    }
+    let n = v.len().unwrap_or(0).min(kitab_core::MAX_CHOICES);
+    (0..n)
+        .filter_map(|i| v.get_array(i as i32).ok().flatten()?.as_string().ok())
+        .collect()
+}
+
+/// Give a multiple-choice list its answers: /V (MuPDF only writes one
+/// string) on the field, and /I, their places among the options, which the
+/// PDF standard asks for beside it. A list draws all its options whatever is
+/// chosen, so its look stays.
+fn set_choices(pdf: &PdfDocument, widget: &PdfObject, chosen: &[String]) -> Result<(), String> {
+    let err = |e: mupdf::Error| e.to_string();
+    let mut field = field_of(widget);
+    // No old value nearer the widget may hide the field's.
+    let mut at = Some(widget.clone());
+    for _ in 0..32 {
+        let Some(mut obj) = at.take() else { break };
+        obj.dict_delete("I").map_err(err)?;
+        if obj.as_indirect().ok() == field.as_indirect().ok() {
+            break;
+        }
+        obj.dict_delete("V").map_err(err)?;
+        at = obj.get_dict("Parent").map_err(err)?;
+    }
+    let text = |s: &str| crate::page_labels::text(pdf, s).map_err(err);
+    let value = match chosen {
+        [one] => text(one)?,
+        all => {
+            let mut array = pdf.new_array().map_err(err)?;
+            for s in all {
+                array.array_push(text(s)?).map_err(err)?;
+            }
+            array
+        }
+    };
+    field.dict_put("V", value).map_err(err)?;
+    let mut places = pdf.new_array().map_err(err)?;
+    for (i, o) in options(widget).iter().enumerate() {
+        if chosen.contains(&o.value) {
+            places
+                .array_push(pdf.new_int(i as i32).map_err(err)?)
+                .map_err(err)?;
+        }
+    }
+    field.dict_put("I", places).map_err(err)
 }
 
 /// The form fields on one page (0-based), in file order. Runs on a worker.
@@ -354,6 +420,22 @@ pub(crate) fn apply(
     }
     let kind = w.r#type().map_err(|e| e.to_string())?;
     let button = matches!(kind, WidgetType::Checkbox | WidgetType::RadioButton);
+    if let FieldValue::Choices(chosen) = &edit.value {
+        let flags = w.field_flags().unwrap_or(FieldFlags::empty());
+        if kind != WidgetType::Listbox || !flags.contains(FieldFlags::MULTI_SELECT) {
+            return Err("that value doesn't fit this kind of field".into());
+        }
+        let obj = w.annotation().object();
+        set_choices(pdf, &obj, chosen)?;
+        let boxes = widgets_of(&field_of(&obj));
+        let mut changed = vec![edit.page];
+        if boxes.len() > 1 {
+            changed.extend(pages_listing(pdf, boxes.into_iter().map(|(n, _)| n).collect()));
+            changed.sort_unstable();
+            changed.dedup();
+        }
+        return Ok(changed);
+    }
     let value = match (&edit.value, kind) {
         (FieldValue::Checked(on), WidgetType::Checkbox | WidgetType::RadioButton) => {
             if *on {
@@ -934,6 +1016,28 @@ mod tests {
         assert_eq!(find(&again, 0, "meal").value, "BETA");
         let drawn = look(&again, 0, 0);
         assert!(drawn.contains("(Lunch)") && !drawn.contains("BETA"), "{drawn}");
+    }
+
+    #[test]
+    fn a_multiple_choice_list_keeps_all_its_answers() {
+        let list = "<< /Type /Annot /Subtype /Widget /Rect [20 100 220 200] /FT /Ch /Ff 2097152 \
+                    /T (fruit) /Opt [(Apple) (Pear) (Plum)] /V [(Apple) (Pear)] /I [0 1] >>";
+        let bytes = form_pdf(1, "4 0 R", &[(0, list)], &[]);
+        let pdf = PdfDocument::from_bytes(&bytes).expect("opens");
+        let f = find(&pdf, 0, "fruit");
+        assert!(matches!(f.kind, FieldKind::Choice { multi: true, .. }));
+        assert_eq!(f.selected, ["Apple", "Pear"]);
+        let all: Vec<String> = ["Apple", "Pear", "Plum"].map(String::from).into();
+        let again = saved("fruit", &bytes, &[edit(&f, FieldValue::Choices(all.clone()))]);
+        assert_eq!(find(&again, 0, "fruit").selected, all);
+        let none = saved("fruit-none", &bytes, &[edit(&f, FieldValue::Choices(Vec::new()))]);
+        assert!(find(&none, 0, "fruit").selected.is_empty());
+        let one = saved(
+            "fruit-one",
+            &bytes,
+            &[edit(&f, FieldValue::Choices(vec!["বরই".into()]))],
+        );
+        assert_eq!(find(&one, 0, "fruit").selected, ["বরই"]);
     }
 
     #[test]

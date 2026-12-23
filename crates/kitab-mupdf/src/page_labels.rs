@@ -81,7 +81,7 @@ pub(crate) fn rewrite(
 
 /// A text string: MuPDF writes the bytes as given, so anything but ASCII
 /// goes as UTF-16, which every reader knows by its mark.
-fn text(pdf: &PdfDocument, s: &str) -> Result<PdfObject, mupdf::Error> {
+pub(crate) fn text(pdf: &PdfDocument, s: &str) -> Result<PdfObject, mupdf::Error> {
     if s.is_ascii() && !s.contains('\0') {
         return pdf.new_string(s);
     }

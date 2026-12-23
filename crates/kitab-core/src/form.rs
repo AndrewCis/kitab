@@ -10,6 +10,8 @@ use crate::RectPt;
 
 /// The longest value Kitab writes into one field.
 pub const MAX_FIELD_CHARS: usize = 20_000;
+/// The most options read from one list, and so the most answers it holds.
+pub const MAX_CHOICES: usize = 500;
 
 /// What kind of field a widget is.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +31,8 @@ pub enum FieldKind {
     Choice {
         options: Vec<ChoiceOption>,
         edit: bool,
+        /// A list box that holds several answers at once.
+        multi: bool,
     },
     /// Signed with Sign…, not typed into.
     Signature,
@@ -61,6 +65,8 @@ pub struct FormField {
     pub rect: RectPt,
     /// The text, or a list's choice. Empty when unset.
     pub value: String,
+    /// The answers of a list that takes several.
+    pub selected: Vec<String>,
     /// A checkbox or radio button that is on.
     pub on: bool,
     /// For a radio button whose group is answered on another page: the
@@ -91,6 +97,8 @@ pub enum FieldValue {
     Checked(bool),
     /// One of a list's options (or typed, if it allows that).
     Choice(String),
+    /// All the answers of a list that takes several.
+    Choices(Vec<String>),
 }
 
 /// A field filled in, by its widget.
@@ -104,10 +112,10 @@ pub struct FieldEdit {
 impl FieldEdit {
     /// Values Kitab will write: not too long, no NULs (MuPDF takes C strings).
     pub fn is_valid(&self) -> bool {
+        let fits = |t: &str| t.chars().count() <= MAX_FIELD_CHARS && !t.contains('\0');
         match &self.value {
-            FieldValue::Text(t) | FieldValue::Choice(t) => {
-                t.chars().count() <= MAX_FIELD_CHARS && !t.contains('\0')
-            }
+            FieldValue::Text(t) | FieldValue::Choice(t) => fits(t),
+            FieldValue::Choices(all) => all.len() <= MAX_CHOICES && all.iter().all(|t| fits(t)),
             FieldValue::Checked(_) => true,
         }
     }
