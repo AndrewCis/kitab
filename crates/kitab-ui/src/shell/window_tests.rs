@@ -262,6 +262,18 @@ fn an_editable_drop_down_takes_a_typed_answer(cx: &mut TestAppContext) {
     assert_eq!(filled(&ws, cx), typed);
 }
 
+/// Esc closes a field's list: a click where a row was picks nothing.
+#[gpui::test]
+fn esc_closes_a_drop_down(cx: &mut TestAppContext) {
+    let (ws, cx) = form_window(cx);
+    press("form-field-0", cx);
+    let row = cx.debug_bounds("form-choice-3").expect("the last row");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    click(row.center(), cx);
+    assert!(filled(&ws, cx).is_empty());
+}
+
 fn is_book(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|e| e == "epub")
 }

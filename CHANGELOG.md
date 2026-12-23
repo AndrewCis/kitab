@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 **PDF forms and saving**
-- **A list that takes several answers keeps them** (GitHub #100): a click adds or removes one.
+- **A list that takes several answers keeps them** (GitHub #100): a click adds or removes one, and Esc closes the list.
 - **A field repeated far apart in a long PDF shows the new value everywhere** (GitHub #116), not only on the page you typed it on.
 - **Undo brings back a radio button chosen on another page** (GitHub #121) instead of clearing the group.
 - **A drop-down shows its option names** (GitHub #134), not the codes the form stores, shows all of them near the foot of a page (GitHub #133), and takes your own answer where the form allows it (GitHub #142).

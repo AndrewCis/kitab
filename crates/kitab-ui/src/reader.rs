@@ -4184,12 +4184,15 @@ impl Reader {
             .on_action(cx.listener(|r, _: &Cut, window, cx| r.editor_cut(window, cx)))
             .on_action(cx.listener(|r, _: &Paste, window, cx| r.editor_paste(window, cx)))
             .on_action(cx.listener(|r, _: &ClearSelection, _, cx| {
-                // Esc closes a link's preview or a footnote, then puts the pen
-                // down, then clears the selection, then stops reading aloud;
-                // with nothing left here it goes on to the window (which
-                // leaves Focus mode).
+                // Esc closes a link's preview, a footnote or a field's list,
+                // then puts the pen down, then clears the selection, then
+                // stops reading aloud; with nothing left here it goes on to
+                // the window (which leaves Focus mode).
                 let selected = r.select.range().is_some() || r.md_sel.range().is_some();
                 if r.close_diagram_box(cx) || r.close_link_preview(cx) || r.close_note(cx) {
+                } else if r.form.typing.is_none() && r.form.choosing.take().is_some() {
+                    // A field's list of choices. One typed into closes its own.
+                    cx.notify()
                 } else if r.markup.open {
                     r.toggle_markup(cx)
                 } else if selected {
