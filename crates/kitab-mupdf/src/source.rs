@@ -34,10 +34,11 @@ use mupdf_sys::{
     FZ_ERROR_ARGUMENT, FZ_ERROR_UNSUPPORTED, fz_archive, fz_box_type, fz_context, fz_cookie,
     fz_default_color_params, fz_device, fz_device_rgb, fz_document, fz_document_handler,
     fz_document_recognize_state_free_fn, fz_drop_buffer, fz_drop_image, fz_drop_pixmap, fz_image,
-    fz_image_resolution, fz_matrix, fz_new_buffer_from_shared_data, fz_new_document_of_size,
-    fz_new_page_of_size, fz_page, fz_pixmap_samples, fz_pixmap_stride, fz_rect,
-    fz_register_document_handler, fz_stream, fz_strlcpy, fz_throw, mupdf_drop_error, mupdf_error_t,
-    mupdf_fill_image, mupdf_new_image_from_buffer, mupdf_new_image_from_pixmap, mupdf_new_pixmap,
+    fz_image_orientation, fz_image_orientation_matrix, fz_image_resolution, fz_matrix,
+    fz_new_buffer_from_shared_data, fz_new_document_of_size, fz_new_page_of_size, fz_page,
+    fz_pixmap_samples, fz_pixmap_stride, fz_rect, fz_register_document_handler, fz_stream,
+    fz_strlcpy, fz_throw, mupdf_drop_error, mupdf_error_t, mupdf_fill_image,
+    mupdf_new_image_from_buffer, mupdf_new_image_from_pixmap, mupdf_new_pixmap,
 };
 
 use crate::comic::Comic;
@@ -418,12 +419,15 @@ unsafe fn comic_page(ctx: *mut fz_context, data: &[u8]) -> (f32, f32, *mut fz_im
         if xres > 0 { xres } else { 96 },
         if yres > 0 { yres } else { 96 },
     );
-    (
-        w as f32 * 72.0 / xres as f32,
-        h as f32 * 72.0 / yres as f32,
-        image,
-        u32::try_from(w).unwrap_or(0),
-    )
+    let (mut pt_w, mut pt_h) = (w as f32 * 72.0 / xres as f32, h as f32 * 72.0 / yres as f32);
+    // A camera's picture stored on its side (EXIF) shows turned, as in
+    // MuPDF's comic reader (GitHub #138): the even orientations swap sides.
+    // SAFETY: a valid image; never throws.
+    let orientation = unsafe { fz_image_orientation(ctx, image) };
+    if orientation != 0 && orientation % 2 == 0 {
+        (pt_w, pt_h) = (pt_h, pt_w);
+    }
+    (pt_w, pt_h, image, u32::try_from(w).unwrap_or(0))
 }
 
 unsafe extern "C" fn drop_page(ctx: *mut fz_context, page: *mut fz_page) {
@@ -521,13 +525,19 @@ unsafe fn fill(
     w: f32,
     h: f32,
 ) {
+    // The picture's own turn (none for those Kitab drew), then the page's
+    // size, then where the page goes.
+    // SAFETY: a valid image; never throws.
+    let turn = unsafe { fz_image_orientation_matrix(ctx, image) };
+    let (a, b, c, d) = (turn.a * w, turn.b * h, turn.c * w, turn.d * h);
+    let (e, f) = (turn.e * w, turn.f * h);
     let m = fz_matrix {
-        a: w * ctm.a,
-        b: w * ctm.b,
-        c: h * ctm.c,
-        d: h * ctm.d,
-        e: ctm.e,
-        f: ctm.f,
+        a: a * ctm.a + b * ctm.c,
+        b: a * ctm.b + b * ctm.d,
+        c: c * ctm.a + d * ctm.c,
+        d: c * ctm.b + d * ctm.d,
+        e: e * ctm.a + f * ctm.c + ctm.e,
+        f: e * ctm.b + f * ctm.d + ctm.f,
     };
     let mut err: *mut mupdf_error_t = null_mut();
     // SAFETY: valid pointers; the wrapper catches and reports through `err`.
