@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **More locked PDFs ask for their password** (GitHub #222) instead of being called damaged: those whose encryption has a name or key length of its own, and those that need repair, which refused the right password.
+- **Reading several PDFs at once no longer crashes Kitab now and then**: files that spell out their fonts on each page could trip over each other.
 - **Page labels stay with their pages** (GitHub #193) when pages are moved, kept or deleted.
 - **Start with the last file works after quitting from Home** (GitHub #208).
 

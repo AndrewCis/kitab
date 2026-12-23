@@ -692,6 +692,7 @@ struct WindowInvalidatorInner {"""),
     xim_ctext_fix()
     mupdf_sys_arm64()
     mupdf_locked_pdfs()
+    mupdf_shared_store()
 
 
 def list_heights_patch() -> None:
@@ -1767,6 +1768,26 @@ def mupdf_locked_pdfs() -> None:
             s = s.replace(old, new)
         path.write_text(s, encoding="utf8", newline="")
     print("patched MuPDF: locked PDFs")
+
+
+def mupdf_shared_store() -> None:
+    """MuPDF's store (fonts, colour spaces, images) is shared by every thread,
+    and a font written out on its page is looked up by comparing dictionaries.
+    To tell a stream from a dictionary that comparison reads the other
+    document's object table, which that document's own thread may be changing
+    or freeing: an access violation. Keys of two documents never match now.
+    Indirect keys, the usual kind, are found by document and number as before."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "pdf" / "pdf-store.c"
+    s = path.read_text(encoding="utf8")
+    old = "	return pdf_objcmp(ctx, (pdf_obj *)k0, (pdf_obj *)k1);\n"
+    if s.count(old) != 1:
+        sys.exit("pdf-store.c: patch anchor not found: pdf_cmp_key")
+    new = """	/* Kitab: never look into another document; its thread may be using it. */
+	if (pdf_get_bound_document(ctx, (pdf_obj *)k0) != pdf_get_bound_document(ctx, (pdf_obj *)k1))
+		return 1;
+"""
+    path.write_text(s.replace(old, new + old), encoding="utf8", newline="")
+    print("patched MuPDF: shared store")
 
 
 def glyph_offsets_backport() -> None:

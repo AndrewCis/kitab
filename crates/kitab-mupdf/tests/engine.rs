@@ -748,3 +748,48 @@ fn opens_with_its_password(name: &str, bytes: &[u8], pages: u32) {
     engine.close(id);
     let _ = std::fs::remove_file(&path);
 }
+
+/// PDFs with the same font written out on their pages, read at the same time
+/// on several threads. MuPDF's shared cache compared the font of one with
+/// another's by looking into that other file while its own thread was
+/// changing or closing it, which could end the program.
+#[test]
+fn pdfs_with_the_same_inline_font_are_read_side_by_side() {
+    let page = |parent: u32, n: u32| {
+        format!(
+            "<</Type/Page/Parent {parent} 0 R/MediaBox[0 0 200 200]/Contents {} 0 R/Resources\
+             <</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>>>",
+            n + 1
+        )
+    };
+    let text = "BT /F1 12 Tf 20 100 Td (Side by side) Tj ET";
+    let mut body = String::from("%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n");
+    let kids: Vec<String> = (0..12).map(|i| format!("{} 0 R", 3 + i * 2)).collect();
+    body += &format!(
+        "2 0 obj\n<</Type/Pages/Kids[{}]/Count 12>>\nendobj\n",
+        kids.join(" ")
+    );
+    for i in 0..12 {
+        let n = 3 + i * 2;
+        body += &format!("{n} 0 obj\n{}\nendobj\n", page(2, n));
+        body += &format!(
+            "{} 0 obj\n<</Length {}>>\nstream\n{text}\nendstream\nendobj\n",
+            n + 1,
+            text.len()
+        );
+    }
+    body += "trailer\n<</Root 1 0 R/Size 27>>\n%%EOF\n";
+    let path = std::env::temp_dir().join(format!("kitab-inline-font-{}.pdf", std::process::id()));
+    std::fs::write(&path, body).unwrap();
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..60 {
+                    let text = kitab_mupdf::export::to_text(&path, None, None).unwrap();
+                    assert_eq!(text.text.matches("Side by side").count(), 12);
+                }
+            });
+        }
+    });
+    let _ = std::fs::remove_file(&path);
+}
