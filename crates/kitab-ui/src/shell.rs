@@ -762,12 +762,24 @@ impl Workspace {
         self.restore_staging = true;
         let library = self.library.clone();
         let handle = window.window_handle();
+        let started_with = extra.clone();
         cx.spawn(async move |this, cx| {
             // Off the UI thread: the session, and a look at each file (a
             // dead network share can take seconds to answer).
             let tabs = cx
                 .background_spawn(async move {
-                    let tabs = library.last_session();
+                    let mut tabs = library.last_session();
+                    // A pinned tab whose file Kitab was started with under a
+                    // new name keeps its pin and place.
+                    for t in tabs.iter_mut().filter(|t| t.pinned) {
+                        if matches!(session_file(&t.path), SessionFile::Gone)
+                            && let Some(new) = started_with
+                                .iter()
+                                .find(|new| library.renamed(&t.path, new))
+                        {
+                            t.path = new.clone();
+                        }
+                    }
                     let keep = |t: &crate::library::SessionTab| match session_file(&t.path) {
                         SessionFile::Here | SessionFile::Away => true,
                         SessionFile::Gone => false,

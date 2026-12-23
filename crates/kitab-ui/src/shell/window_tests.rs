@@ -496,3 +496,55 @@ fn attachments_are_saved(cx: &mut TestAppContext) {
     assert_eq!(read("figures.csv").as_deref(), Some("figures.csv"));
     std::fs::remove_dir_all(&dir).expect("removed");
 }
+
+/// The last session held a pinned file that has since been renamed.
+struct Renamed;
+
+impl Library for Renamed {
+    fn opened(&self, _: &std::path::Path, _: &DocInfo, _: bool) -> Option<ReadingState> {
+        None
+    }
+    fn mark_opened(&self, _: &std::path::Path) {}
+    fn save_state(&self, _: &std::path::Path, _: ReadingState) {}
+    fn recent(&self, _: usize) -> Vec<crate::RecentItem> {
+        Vec::new()
+    }
+    fn save_session(&self, _: Vec<SessionTab>) {}
+    fn end_session(&self) {}
+    fn last_session(&self) -> Vec<SessionTab> {
+        let tab = |name: &str, pinned: bool| SessionTab {
+            path: in_crate(name),
+            active: !pinned,
+            pinned,
+        };
+        vec![tab("Orchard.pdf", true), tab("src/lib.rs", false)]
+    }
+    fn renamed(&self, old: &std::path::Path, new: &std::path::Path) -> bool {
+        old.ends_with("Orchard.pdf") && new.ends_with("Cargo.toml")
+    }
+}
+
+#[gpui::test]
+fn a_renamed_file_keeps_its_pin(cx: &mut TestAppContext) {
+    let mut settings = Settings::default();
+    settings.animations = false;
+    settings.startup = crate::settings::Startup::Restore;
+    let theme = kitab_theme::builtin("dark").expect("the dark theme");
+    cx.update(|cx| {
+        cx.set_global(Style::from_settings(theme, &settings));
+        cx.set_global(SettingsSink(Arc::new(|_| {})));
+        crate::actions::bind_default_keys(cx);
+    });
+    // Restored tabs are looked for on disk: these two files are there.
+    let renamed = in_crate("Cargo.toml");
+    let files = vec![renamed.clone()];
+    let (ws, cx) = cx.add_window_view(|window, cx| {
+        Workspace::new(Arc::new(Blank), Arc::new(Renamed), files, window, cx)
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    ws.read_with(cx, |ws, cx| {
+        assert_eq!(ws.tabs[0].read(cx).path, renamed);
+        assert_eq!(ws.pinned_n, 1);
+    });
+}
