@@ -694,6 +694,7 @@ struct WindowInvalidatorInner {"""),
     mupdf_sys_arm64()
     mupdf_locked_pdfs()
     mupdf_shared_store()
+    mupdf_book_style()
 
 
 def password_store_patch() -> None:
@@ -1828,6 +1829,33 @@ def mupdf_shared_store() -> None:
 """
     path.write_text(s.replace(old, new + old), encoding="utf8", newline="")
     print("patched MuPDF: shared store")
+
+
+def mupdf_book_style() -> None:
+    """An EPUB's chapters are parsed when first needed, and again after the
+    store let go of them, with the user style sheet of that moment. It is
+    shared by every thread, so with two books open in different styles one
+    got the other's: pages moved, and the last ones were out of reach. Each
+    book now keeps the style sheet it was opened with."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "html" / "epub-doc.c"
+    s = path.read_text(encoding="utf8")
+    for old, new in [
+        ("	uint32_t css_sum;\n\n	/* A common pattern",
+         "	uint32_t css_sum;\n	char *user_css; /* Kitab: this book's own. */\n\n	/* A common pattern"),
+        ("	uint32_t css_sum = user_css_sum(ctx);\n	int use_doc_css",
+         "	uint32_t css_sum = doc->css_sum; /* Kitab */\n	int use_doc_css"),
+        ("base_uri, buf, fz_user_css(ctx), 1, 1, 0)", "base_uri, buf, doc->user_css, 1, 1, 0)"),
+        ("	fz_free(ctx, doc->dc_title);\n",
+         "	fz_free(ctx, doc->user_css);\n	fz_free(ctx, doc->dc_title);\n"),
+        ("		doc->css_sum = user_css_sum(ctx);\n",
+         "		doc->css_sum = user_css_sum(ctx);\n"
+         "		if (fz_user_css(ctx))\n			doc->user_css = fz_strdup(ctx, fz_user_css(ctx));\n"),
+    ]:
+        if s.count(old) != 1:
+            sys.exit(f"epub-doc.c: patch anchor not found: {old!r}")
+        s = s.replace(old, new)
+    path.write_text(s, encoding="utf8", newline="")
+    print("patched MuPDF: a book's own style")
 
 
 def glyph_offsets_backport() -> None:

@@ -827,3 +827,43 @@ impl Engine {
         lock(&self.docs).len()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use kitab_core::{BookLayout, BookStyle};
+
+    /// A book keeps its own style while another is open in a different one:
+    /// chapters that left memory are parsed again, and took the other's
+    /// spacing, so the last pages moved out of reach of Find.
+    #[test]
+    fn a_book_keeps_its_style_beside_another() {
+        let epub = |name: &str| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/epub")
+                .join(name)
+        };
+        let engine = Engine::new(1);
+        let long = epub("06-large-300-chapters.epub");
+        let (long, _) = engine.open(&long, None).unwrap();
+        let (short, _) = engine.open(&epub("01-epub3-basic.epub"), None).unwrap();
+        let roomy = BookLayout {
+            style: BookStyle {
+                line_spacing: Some(2.4),
+                margin: Some(4.0),
+                ..BookStyle::DEFAULT
+            },
+            ..BookLayout::DEFAULT
+        };
+        engine.relayout(short, roomy).unwrap();
+        engine
+            .with_doc(short, |_| Ok(ffi::shrink_store(0)))
+            .unwrap();
+        let any = FindOptions::default();
+        let n = engine
+            .find(long, "kitab-epub-large-needle-300", any, |_| true)
+            .unwrap();
+        assert_eq!(n, 1, "the last chapter's needle");
+    }
+}
