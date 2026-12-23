@@ -19,7 +19,7 @@ use gpui::{
     MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled, Subscription,
     Window, div, prelude::FluentBuilder, px,
 };
-use kitab_core::{FieldEdit, FieldKind, FieldValue, FormField};
+use kitab_core::{ChoiceOption, FieldEdit, FieldKind, FieldValue, FormField};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -473,14 +473,14 @@ impl Reader {
     fn choices(
         &self,
         field: &FormField,
-        options: &[String],
+        options: &[ChoiceOption],
         r: kitab_core::RectPt,
         st: &Style,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = options.iter().enumerate().map(|(i, o)| {
-            let chosen = *o == field.value;
-            let (f, value) = (field.clone(), o.clone());
+            let chosen = o.value == field.value;
+            let (f, value) = (field.clone(), o.value.clone());
             div()
                 .id(("form-choice", i))
                 .px(px(10.0))
@@ -491,7 +491,7 @@ impl Reader {
                 .when(chosen, |d| d.bg(st.c(|c| c.accent).opacity(0.18)))
                 .hover(|d| d.bg(st.hover_bg()))
                 .cursor_pointer()
-                .child(SharedString::from(o.clone()))
+                .child(SharedString::from(o.label.clone()))
                 .on_click(cx.listener(move |r, _, _, cx| {
                     r.form.choosing = None;
                     if value != f.value {

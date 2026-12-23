@@ -27,13 +27,23 @@ pub enum FieldKind {
     Radio,
     /// A drop-down (combo) or list box; `edit` takes typed values too.
     Choice {
-        options: Vec<String>,
+        options: Vec<ChoiceOption>,
         edit: bool,
     },
     /// Signed with Sign…, not typed into.
     Signature,
     /// A push button: it runs scripts, which Kitab doesn't.
     Button,
+}
+
+/// One of a list's options. A PDF may show one thing and store another
+/// (its export value); usually the two are the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChoiceOption {
+    /// What the field is set to.
+    pub value: String,
+    /// What the reader is shown.
+    pub label: String,
 }
 
 /// One widget of a field, on one page.

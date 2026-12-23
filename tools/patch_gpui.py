@@ -695,6 +695,7 @@ struct WindowInvalidatorInner {"""),
     mupdf_locked_pdfs()
     mupdf_shared_store()
     mupdf_book_style()
+    mupdf_combo_labels()
 
 
 def password_store_patch() -> None:
@@ -1856,6 +1857,40 @@ def mupdf_book_style() -> None:
         s = s.replace(old, new)
     path.write_text(s, encoding="utf8", newline="")
     print("patched MuPDF: a book's own style")
+
+
+def mupdf_combo_labels() -> None:
+    """A drop-down whose options are [export, shown] pairs was drawn as its
+    export code ("BETA", not "Lunch") once MuPDF drew it: after filling it
+    in, and on every load of a form that asks for its looks to be redrawn
+    (GitHub #134). The list box beside it already draws what is shown."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "pdf" / "pdf-appearance.c"
+    s = path.read_text(encoding="utf8")
+    old = """		/* TODO: Pop-down arrow */
+		pdf_write_tx_widget_appearance(ctx, annot, buf, rect, bbox, matrix, res,
+			pdf_field_value(ctx, annot->obj), 0);
+"""
+    new = """		/* TODO: Pop-down arrow */
+		/* Kitab: an [export, shown] option draws what it shows. */
+		const char *value = pdf_field_value(ctx, annot->obj);
+		pdf_obj *opt = pdf_dict_get_inheritable(ctx, annot->obj, PDF_NAME(Opt));
+		int i, n = pdf_array_len(ctx, opt);
+		for (i = 0; i < n; ++i)
+		{
+			pdf_obj *pair = pdf_array_get(ctx, opt, i);
+			if (pdf_array_len(ctx, pair) == 2 &&
+				!strcmp(value, pdf_array_get_text_string(ctx, pair, 0)))
+			{
+				value = pdf_array_get_text_string(ctx, pair, 1);
+				break;
+			}
+		}
+		pdf_write_tx_widget_appearance(ctx, annot, buf, rect, bbox, matrix, res, value, 0);
+"""
+    if s.count(old) != 1:
+        sys.exit("pdf-appearance.c: patch anchor not found (combo box text)")
+    path.write_text(s.replace(old, new), encoding="utf8", newline="")
+    print("patched MuPDF: a drop-down shows its labels")
 
 
 def glyph_offsets_backport() -> None:

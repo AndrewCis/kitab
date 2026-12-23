@@ -8,7 +8,7 @@
 //! Field scripts (format, validate, calculate) are not run: Kitab runs no
 //! JavaScript (AGENTS.md rule 11), so values go in as typed.
 
-use kitab_core::{FieldEdit, FieldKind, FieldValue, FormField, RectPt};
+use kitab_core::{ChoiceOption, FieldEdit, FieldKind, FieldValue, FormField, RectPt};
 use mupdf::pdf::{FieldFlags, PdfDocument, PdfObject, PdfPage, PdfWidget, WidgetType};
 use std::collections::HashSet;
 
@@ -91,8 +91,9 @@ pub(crate) fn font_size(obj: &PdfObject) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// A list's options: the value each one sets (an [export, shown] pair sets its export value).
-fn options(obj: &PdfObject) -> Vec<String> {
+/// A list's options: the value each one sets and what it shows (the two
+/// halves of an [export, shown] pair).
+fn options(obj: &PdfObject) -> Vec<ChoiceOption> {
     let Some(opt) = inheritable(obj, "Opt") else {
         return Vec::new();
     };
@@ -100,12 +101,19 @@ fn options(obj: &PdfObject) -> Vec<String> {
     (0..n)
         .filter_map(|i| {
             let item = opt.get_array(i as i32).ok()??;
-            let item = if item.is_array().unwrap_or(false) {
-                item.get_array(0).ok()??
-            } else {
-                item
-            };
-            item.as_string().ok()
+            if !item.is_array().unwrap_or(false) {
+                let value = item.as_string().ok()?;
+                let label = value.clone();
+                return Some(ChoiceOption { value, label });
+            }
+            let value = item.get_array(0).ok()??.as_string().ok()?;
+            let label = item
+                .get_array(1)
+                .ok()
+                .flatten()
+                .and_then(|l| l.as_string().ok())
+                .unwrap_or_else(|| value.clone());
+            Some(ChoiceOption { value, label })
         })
         .collect()
 }
@@ -419,10 +427,18 @@ pub(crate) fn apply(
     }
     w.update().map_err(|e| e.to_string())?;
     p.update().map_err(|e| e.to_string())?;
+    // A drop-down draws what its option shows, not the value it stores.
+    let drawn = match kind {
+        WidgetType::Combobox => options(&w.annotation().object())
+            .into_iter()
+            .find(|o| o.value == value)
+            .map_or_else(|| value.clone(), |o| o.label),
+        _ => value.clone(),
+    };
     // Bangla, Hindi, Arabic, Thai…: MuPDF drew "?", so Kitab draws the
     // text itself, on this widget and the field's others (script_ap.rs).
     if matches!(kind, WidgetType::Text | WidgetType::Combobox)
-        && !crate::script_ap::mupdf_draws(&value)
+        && !crate::script_ap::mupdf_draws(&drawn)
     {
         crate::script_ap::settle_form(pdf, page_count, MAX_LINKED_PAGES);
         match name.as_deref() {
@@ -431,14 +447,14 @@ pub(crate) fn apply(
                     for ow in pg.widgets().take(MAX_WIDGETS) {
                         if ow.name().ok().flatten().as_deref() == Some(name) {
                             let mut obj = ow.annotation().object();
-                            crate::script_ap::draw_widget(pdf, &mut obj, &value)?;
+                            crate::script_ap::draw_widget(pdf, &mut obj, &drawn)?;
                         }
                     }
                 }
             }
             None => {
                 let mut obj = w.annotation().object();
-                crate::script_ap::draw_widget(pdf, &mut obj, &value)?;
+                crate::script_ap::draw_widget(pdf, &mut obj, &drawn)?;
             }
         }
     }
@@ -501,7 +517,8 @@ mod tests {
             [true, false]
         );
         assert!(matches!(&kind("branch").kind,
-            FieldKind::Choice { options, .. } if options == &["Central", "North", "South"]));
+            FieldKind::Choice { options, .. }
+                if options.iter().map(|o| o.label.as_str()).eq(["Central", "North", "South"])));
         assert!(
             matches!(&kind("interests").kind, FieldKind::Choice { options, .. } if options.len() == 4)
         );
@@ -889,6 +906,34 @@ mod tests {
         assert!(find(&again, 0, "choice").on);
         assert!(!find(&again, 2, "choice").on);
         assert_eq!(find(&again, 0, "choice").value, "Apple");
+    }
+
+    #[test]
+    fn a_drop_down_shows_its_labels_and_stores_their_values() {
+        let widget = |extra: &str| {
+            format!(
+                "<< /Type /Annot /Subtype /Widget /Rect [20 200 220 230] /FT /Ch /Ff 131072 \
+                 /Opt [[(ALPHA) (Breakfast)] [(BETA) (Lunch)]] /V (ALPHA) {extra} >>"
+            )
+        };
+        let meal = widget("/T (meal)");
+        let bytes = form_pdf(1, "4 0 R", &[(0, &meal)], &[]);
+        let pdf = PdfDocument::from_bytes(&bytes).expect("opens");
+        let f = find(&pdf, 0, "meal");
+        let FieldKind::Choice { options, .. } = &f.kind else {
+            panic!("a list")
+        };
+        assert_eq!(
+            options
+                .iter()
+                .map(|o| (o.value.as_str(), o.label.as_str()))
+                .collect::<Vec<_>>(),
+            [("ALPHA", "Breakfast"), ("BETA", "Lunch")]
+        );
+        let again = saved("meal", &bytes, &[edit(&f, FieldValue::Choice("BETA".into()))]);
+        assert_eq!(find(&again, 0, "meal").value, "BETA");
+        let drawn = look(&again, 0, 0);
+        assert!(drawn.contains("(Lunch)") && !drawn.contains("BETA"), "{drawn}");
     }
 
     #[test]
