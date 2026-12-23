@@ -697,6 +697,7 @@ struct WindowInvalidatorInner {"""),
     mupdf_book_style()
     mupdf_combo_labels()
     mupdf_soft_hyphen()
+    mupdf_epub_hash_names()
 
 
 def password_store_patch() -> None:
@@ -1909,6 +1910,39 @@ def mupdf_combo_labels() -> None:
         sys.exit("pdf-appearance.c: patch anchor not found (combo box text)")
     path.write_text(s.replace(old, new), encoding="utf8", newline="")
     print("patched MuPDF: a drop-down shows its labels")
+
+
+def mupdf_epub_hash_names() -> None:
+    """A chapter's path arrives URL-decoded, so splitting a link at its first
+    "#" cut "C# guide.xhtml" in two (GitHub #144). The chapter is the longest
+    path the link starts with; the fragment follows it."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "html" / "epub-doc.c"
+    s = path.read_text(encoding="utf8")
+    old = ("""	const char *s = strchr(dest, '#');
+	size_t n = s ? (size_t)(s - dest) : strlen(dest);
+	if (s && s[1] == 0)
+		s = NULL;
+""")
+    new = ("""	/* Kitab: a chapter's own name may hold "#". */
+	const char *s = NULL;
+	size_t n = 0;
+	for (ch = doc->spine; ch; ch = ch->next)
+	{
+		size_t len = 0;
+		while (ch->path[len] && ch->path[len] == dest[len])
+			++len;
+		if (!ch->path[len] && len > n && (dest[len] == 0 || dest[len] == '#'))
+			n = len;
+	}
+	if (n == 0)
+		return fz_make_link_dest_none();
+	if (dest[n] == '#' && dest[n + 1])
+		s = dest + n;
+""")
+    if s.count(old) != 1:
+        sys.exit("epub-doc.c: patch anchor not found: epub_resolve_link")
+    path.write_text(s.replace(old, new), encoding="utf8", newline="")
+    print("patched MuPDF: '#' in an EPUB chapter's name")
 
 
 def glyph_offsets_backport() -> None:

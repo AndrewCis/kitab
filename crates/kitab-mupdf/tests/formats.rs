@@ -1039,3 +1039,40 @@ fn a_word_broken_at_a_soft_hyphen_stays_one_word() {
     assert!(out.contains("cooperation."), "{out:?}");
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// GitHub #144: a "#" in a chapter's file name (written %23 in a link) is
+/// part of the name; only the one after it starts the fragment.
+#[test]
+fn a_chapter_with_a_hash_in_its_name_is_linked_to() {
+    let path = epub_of(
+        "hash-name",
+        &[
+            (
+                "index.xhtml",
+                "<p><a href=\"C%23%20guide.xhtml#sample\">Sample code</a></p>\
+                 <p><a href=\"C%23%20guide.xhtml\">Guide</a></p>",
+            ),
+            (
+                "C# guide.xhtml",
+                "<p id=\"sample\">Diagram.</p><p><a href=\"#sample\">Here</a></p>",
+            ),
+        ],
+    );
+    let (id, info) = engine().open(&path, None).unwrap();
+    let pages = |page| {
+        engine()
+            .links(id, page)
+            .unwrap()
+            .into_iter()
+            .map(|l| match l.target {
+                kitab_core::LinkTarget::Page { page, .. } => Some(page),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pages(0), [Some(1), Some(1)]);
+    assert_eq!(pages(1), [Some(1)]);
+    assert_eq!(info.outline[1].page, Some(1));
+    engine().close(id);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
