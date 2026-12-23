@@ -777,6 +777,15 @@ pub(crate) fn annotations(doc: &OpenDoc) -> Result<Vec<kitab_core::FileAnnot>, S
                 continue;
             }
             let rect = a.bounds().map(rect_of).unwrap_or_default();
+            let quads = if matches!(
+                kind.as_str(),
+                "Highlight" | "Underline" | "StrikeOut" | "Squiggly"
+            ) {
+                let points = a.quad_points().unwrap_or_default();
+                points.iter().map(quad_rect).collect()
+            } else {
+                Vec::new()
+            };
             let text = a
                 .contents()
                 .ok()
@@ -800,6 +809,7 @@ pub(crate) fn annotations(doc: &OpenDoc) -> Result<Vec<kitab_core::FileAnnot>, S
                 kind,
                 text,
                 rect,
+                quads,
                 color,
             });
             if out.len() >= MAX_ANNOTS {

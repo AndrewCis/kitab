@@ -76,6 +76,17 @@ pub(super) fn quote(chars: &[kitab_core::TextChar], rects: &[RectPt]) -> Option<
     (!out.is_empty()).then_some(out)
 }
 
+/// The text a file's own markup covers: what is under each of its boxes,
+/// not under the one box around them, which takes in the words before and
+/// after on the first and last lines (GitHub #183).
+fn file_quote(chars: &[kitab_core::TextChar], a: &kitab_core::FileAnnot) -> Option<String> {
+    if a.quads.is_empty() {
+        quote(chars, &[a.rect])
+    } else {
+        quote(chars, &a.quads)
+    }
+}
+
 impl Reader {
     /// Load the file's own annotations for the panel (once; again after a save).
     pub fn load_file_annots(&mut self, cx: &mut Context<Self>) {
@@ -129,7 +140,7 @@ impl Reader {
                         self.layers
                             .chars
                             .get(&a.page)
-                            .and_then(|c| quote(c, &[a.rect]))
+                            .and_then(|c| file_quote(c, &a))
                     })
                     .flatten()
             });
@@ -252,6 +263,33 @@ mod tests {
             },
             line,
         }
+    }
+
+    #[test]
+    fn a_files_highlight_quotes_under_its_own_boxes() {
+        // "AB" over "CD": the end of the first line and the start of the next.
+        let chars = [
+            ch('A', 0.0, 0),
+            ch('B', 8.0, 0),
+            ch('C', 0.0, 1),
+            ch('D', 8.0, 1),
+        ];
+        let at = |x, y, w| RectPt { x, y, w, h: 12.0 };
+        let a = kitab_core::FileAnnot {
+            page: 0,
+            index: 0,
+            kind: "Highlight".into(),
+            text: None,
+            rect: RectPt {
+                x: 0.0,
+                y: 0.0,
+                w: 16.0,
+                h: 32.0,
+            },
+            quads: vec![at(8.0, 0.0, 8.0), at(0.0, 20.0, 8.0)],
+            color: None,
+        };
+        assert_eq!(file_quote(&chars, &a).as_deref(), Some("B C"));
     }
 
     #[test]
