@@ -230,6 +230,27 @@ fn a_drop_down_at_the_foot_of_the_page_offers_every_option(cx: &mut TestAppConte
     );
 }
 
+/// GitHub #142: a drop-down that allows typing took only its own options.
+#[gpui::test]
+fn an_editable_drop_down_takes_a_typed_answer(cx: &mut TestAppContext) {
+    let (ws, cx) = form_window(cx);
+    press("form-field-1", cx);
+    assert!(
+        cx.debug_bounds("form-choice-3").is_some(),
+        "its options too"
+    );
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("Valley");
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    // The list closed with it: a click where a row was picks nothing.
+    let row = cx.debug_bounds("form-choice-3").expect("as last drawn");
+    let typed = [crate::recovery::Value::Choice("Valley".into())];
+    assert_eq!(filled(&ws, cx), typed);
+    click(row.center(), cx);
+    assert_eq!(filled(&ws, cx), typed);
+}
+
 /// A library with the collections Work and Home, which refuses to give one
 /// the other's name.
 struct Shelves;

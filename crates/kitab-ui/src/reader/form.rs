@@ -260,7 +260,11 @@ impl Reader {
             FieldKind::Radio if !field.on => self.set_field(&field, FieldValue::Checked(true), cx),
             FieldKind::Radio => {}
             FieldKind::Text { .. } => self.start_typing(field, window, cx),
-            FieldKind::Choice { .. } => {
+            // One that takes typed answers is typed into, its list below.
+            FieldKind::Choice { edit, .. } => {
+                if *edit {
+                    self.start_typing(field.clone(), window, cx);
+                }
                 self.form.side = self.list_side(&field);
                 self.form.choosing = Some(field);
                 cx.notify();
@@ -300,16 +304,20 @@ impl Reader {
         {
             field.value.clone_from(&now.value);
         }
-        let FieldKind::Text {
-            multiline,
-            password,
-            ..
-        } = field.kind
-        else {
-            return;
+        let (multiline, password, value) = match &field.kind {
+            FieldKind::Text {
+                multiline,
+                password,
+                ..
+            } => (*multiline, *password, field.value.clone()),
+            FieldKind::Choice {
+                options,
+                edit: true,
+                ..
+            } => (false, false, label_of(options, &field.value)),
+            _ => return,
         };
         let size = text_size(&field) * self.px_per_pt(field.page as usize);
-        let value = field.value.clone();
         let input = cx.new(|cx| {
             let mut t = TextField::new(&value, multiline, "", cx);
             t.set_font_size(size);
@@ -327,6 +335,7 @@ impl Reader {
             FieldEvent::Submit => r.finish_typing(cx),
             FieldEvent::Cancel => {
                 r.form.typing = None;
+                r.form.choosing = None;
                 cx.notify();
             }
             FieldEvent::Changed => cx.notify(),
@@ -354,8 +363,25 @@ impl Reader {
         {
             text = text.chars().take(n as usize).collect();
         }
-        if text != t.field.value {
-            self.set_field(&t.field, FieldValue::Text(text), cx);
+        let value = match &t.field.kind {
+            // Its list closes with it. An option's label typed out is that
+            // option.
+            FieldKind::Choice { options, .. } => {
+                self.form.choosing = None;
+                if text == label_of(options, &t.field.value) {
+                    None
+                } else {
+                    let value = options
+                        .iter()
+                        .find(|o| o.label == text)
+                        .map_or(text, |o| o.value.clone());
+                    Some(FieldValue::Choice(value))
+                }
+            }
+            _ => (text != t.field.value).then_some(FieldValue::Text(text)),
+        };
+        if let Some(value) = value {
+            self.set_field(&t.field, value, cx);
         }
         cx.notify();
     }
@@ -371,7 +397,13 @@ impl Reader {
         };
         let texts: Vec<&FormField> = reading_order(&fields)
             .into_iter()
-            .filter(|f| f.fillable() && matches!(f.kind, FieldKind::Text { .. }))
+            .filter(|f| {
+                f.fillable()
+                    && matches!(
+                        f.kind,
+                        FieldKind::Text { .. } | FieldKind::Choice { edit: true, .. }
+                    )
+            })
             .collect();
         let at = texts.iter().position(|f| f.index == current.index);
         let next = match (at, back) {
@@ -540,6 +572,8 @@ impl Reader {
             self.set_field(&field, FieldValue::Choices(chosen), cx);
         } else {
             self.form.choosing = None;
+            // The row wins over what's in the box.
+            self.form.typing = None;
             if value != field.value {
                 self.set_field(&field, FieldValue::Choice(value.to_string()), cx);
             }
@@ -691,6 +725,14 @@ fn list_place(above: f32, below: f32, rows: usize) -> (bool, f32) {
     let room = if up { above } else { below };
     // Never too short to show a couple of rows.
     (up, room.clamp(64.0, LIST_HEIGHT))
+}
+
+/// What the list shows for `value`: its option's label, or itself.
+fn label_of(options: &[ChoiceOption], value: &str) -> String {
+    options
+        .iter()
+        .find(|o| o.value == value)
+        .map_or_else(|| value.to_string(), |o| o.label.clone())
 }
 
 /// A text or list value typed into widget `index` of `page` shows in every
