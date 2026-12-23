@@ -46,9 +46,10 @@ pub enum Need {
     ChineseTraditional,
     Japanese,
     Korean,
-    /// Anything else (symbols, Greek and Cyrillic the base fonts lack).
+    /// Anything else (symbols).
     General,
-    /// Latin text Kitab draws itself (a bold or italic text box).
+    /// Latin, Greek and Cyrillic: letters the base fonts lack, and text
+    /// Kitab draws itself (a bold or italic text box).
     Latin,
 }
 
@@ -78,6 +79,9 @@ pub fn need_for(script: u32, language: fz_text_language) -> Need {
         UCDN_SCRIPT_GEORGIAN => Need::Georgian,
         UCDN_SCRIPT_HIRAGANA | UCDN_SCRIPT_KATAKANA => Need::Japanese,
         UCDN_SCRIPT_HANGUL => Need::Korean,
+        // Asked only for a glyph the built-in fonts lack: they stop short of
+        // "ẞ" and much else (GitHub #202).
+        UCDN_SCRIPT_LATIN | UCDN_SCRIPT_GREEK | UCDN_SCRIPT_CYRILLIC => Need::Latin,
         // MuPDF's language constants are lower case (`FZ_LANG_ja`), so compare
         // rather than match on them.
         UCDN_SCRIPT_HAN | UCDN_SCRIPT_BOPOMOFO => {
@@ -239,13 +243,6 @@ impl FontLoader for SystemFallback {
     }
 
     fn load_fallback_font(&self, script: u32, language: u32, _hints: FontHints) -> Option<Font> {
-        // Latin, Greek and Cyrillic are in MuPDF's built-in fonts.
-        if matches!(
-            script,
-            UCDN_SCRIPT_LATIN | UCDN_SCRIPT_GREEK | UCDN_SCRIPT_CYRILLIC
-        ) {
-            return None;
-        }
         let (path, index) = file_for(need_for(script, language as fz_text_language))?;
         load(&path, index)
     }

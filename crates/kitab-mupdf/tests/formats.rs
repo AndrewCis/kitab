@@ -1076,3 +1076,17 @@ fn a_chapter_with_a_hash_in_its_name_is_linked_to() {
     engine().close(id);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// GitHub #202: a Latin letter the book typeface lacks is drawn from a
+/// system font, not left blank.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn latin_letters_the_book_face_lacks_are_drawn() {
+    for (name, letter) in [("sharp-s", "\u{1E9E}"), ("z-circumflex", "\u{1E90}")] {
+        let path = epub_of(name, &[("a.xhtml", &format!("<p>{letter}</p>"))]);
+        let (id, _) = engine().open(&path, None).unwrap();
+        assert!(ink_ratio(&page_one(id)) > 0.0, "{name} is blank");
+        engine().close(id);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+}
