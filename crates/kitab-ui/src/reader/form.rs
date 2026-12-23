@@ -37,6 +37,8 @@ pub(super) struct FormState {
     pub typing: Option<Typing>,
     /// A list field showing its choices.
     pub choosing: Option<FormField>,
+    /// Where that list opens: above its field or below, and its most height.
+    side: (bool, f32),
     /// Any field seen yet: the document has a form.
     pub any: bool,
 }
@@ -259,11 +261,33 @@ impl Reader {
             FieldKind::Radio => {}
             FieldKind::Text { .. } => self.start_typing(field, window, cx),
             FieldKind::Choice { .. } => {
+                self.form.side = self.list_side(&field);
                 self.form.choosing = Some(field);
                 cx.notify();
             }
             FieldKind::Signature | FieldKind::Button => {}
         }
+    }
+
+    /// Where `field`'s list opens, from where the field is in the window.
+    /// Asked on the click, not while drawing (the page list is busy then).
+    fn list_side(&self, field: &FormField) -> (bool, f32) {
+        let ix = field.page as usize;
+        let FieldKind::Choice { options, .. } = &field.kind else {
+            return (false, LIST_HEIGHT);
+        };
+        let Some(sheet) = self.sheet_bounds(ix) else {
+            return (false, LIST_HEIGHT);
+        };
+        let view = self.list.viewport_bounds();
+        let size = self.raw_page_size(ix);
+        let r = rect_to_view(field.rect, size, self.rotation, self.px_per_pt(ix));
+        let top = sheet.top() + px(r.y);
+        list_place(
+            f32::from(top - view.top()),
+            f32::from(view.bottom() - top) - r.h,
+            options.len(),
+        )
     }
 
     fn start_typing(&mut self, mut field: FormField, window: &mut Window, cx: &mut Context<Self>) {
@@ -371,9 +395,8 @@ impl Reader {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let page = ix as u32;
-        let Some(fields) = self.form.fields.get(&page).cloned() else {
-            return Vec::new();
-        };
+        // None yet, or being read again after a change: an open list stays.
+        let fields = self.form.fields.get(&page).cloned().unwrap_or_default();
         if !self.form_takes_clicks() {
             return Vec::new();
         }
@@ -390,6 +413,10 @@ impl Reader {
                 let text = matches!(f.kind, FieldKind::Text { .. });
                 div()
                     .id(("form-field", ix * 10_000 + f.index as usize))
+                    .debug_selector({
+                        let index = f.index;
+                        move || format!("form-field-{index}")
+                    })
                     .absolute()
                     .left(px(r.x))
                     .top(px(r.y))
@@ -459,9 +486,17 @@ impl Reader {
             && let FieldKind::Choice { options, multi, .. } = &c.kind
         {
             let r = rect_to_view(c.rect, size, self.rotation, ppt);
-            let list = self.choices(c, options, *multi, r, st, cx);
-            out.push(crate::motion::enter(
-                div().absolute().size_full().child(list),
+            // Over the window, not on the sheet, which would cut it off at
+            // the paper's edge.
+            let (up, height) = self.form.side;
+            let list = self.choices(c, options, *multi, r.w, height, st, cx);
+            let (y, corner) = if up {
+                (r.y - 2.0, gpui::Corner::BottomLeft)
+            } else {
+                (r.y + r.h + 2.0, gpui::Corner::TopLeft)
+            };
+            let entering = crate::motion::enter(
+                div().child(list),
                 gpui::ElementId::NamedInteger(
                     "form-choices-in".into(),
                     u64::from(c.page) << 32 | u64::from(c.index),
@@ -470,7 +505,23 @@ impl Reader {
                 crate::motion::From::Above(4.0),
                 crate::motion::FAST,
                 std::time::Duration::ZERO,
-            ));
+            );
+            out.push(
+                div()
+                    .absolute()
+                    .left(px(r.x))
+                    .top(px(y))
+                    .child(
+                        gpui::deferred(
+                            gpui::anchored()
+                                .anchor(corner)
+                                .snap_to_window_with_margin(px(LIST_MARGIN))
+                                .child(entering),
+                        )
+                        .with_priority(1),
+                    )
+                    .into_any_element(),
+            );
         }
         out
     }
@@ -496,13 +547,15 @@ impl Reader {
         cx.notify();
     }
 
-    /// A list field's choices, under the field.
+    /// A list field's choices, `height` at most.
+    #[allow(clippy::too_many_arguments)]
     fn choices(
         &self,
         field: &FormField,
         options: &[ChoiceOption],
         multi: bool,
-        r: kitab_core::RectPt,
+        width: f32,
+        height: f32,
         st: &Style,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -515,6 +568,7 @@ impl Reader {
             let value = o.value.clone();
             div()
                 .id(("form-choice", i))
+                .debug_selector(move || format!("form-choice-{i}"))
                 .px(px(10.0))
                 .py(px(5.0))
                 .rounded(px(6.0))
@@ -528,11 +582,10 @@ impl Reader {
         });
         div()
             .id("form-choices")
-            .absolute()
-            .left(px(r.x))
-            .top(px(r.y + r.h + 2.0))
-            .min_w(px(r.w.max(140.0)))
-            .max_h(px(260.0))
+            // The page under it takes no clicks or wheel.
+            .occlude()
+            .min_w(px(width.max(140.0)))
+            .max_h(px(height))
             .overflow_y_scroll()
             .p(px(4.0))
             .flex()
@@ -622,6 +675,22 @@ fn put_value(f: &mut FormField, value: &FieldValue) {
         }
         FieldValue::Checked(_) => {}
     }
+}
+
+/// The list's tallest, and the room left around it in the window.
+const LIST_HEIGHT: f32 = 260.0;
+const LIST_MARGIN: f32 = 8.0;
+
+/// Whether an open list of `rows` options goes above its field, and how tall
+/// it may be, with `above` and `below` pixels of the reading area either side
+/// of the field. Below unless it doesn't fit there and there is more above.
+fn list_place(above: f32, below: f32, rows: usize) -> (bool, f32) {
+    let wanted = (rows as f32 * 30.0 + 10.0).min(LIST_HEIGHT);
+    let (above, below) = (above - LIST_MARGIN - 2.0, below - LIST_MARGIN - 2.0);
+    let up = below < wanted && above > below;
+    let room = if up { above } else { below };
+    // Never too short to show a couple of rows.
+    (up, room.clamp(64.0, LIST_HEIGHT))
 }
 
 /// A text or list value typed into widget `index` of `page` shows in every
@@ -721,6 +790,14 @@ mod tests {
         let two = vec!["Apple".to_string(), "Plum".to_string()];
         assert_eq!(toggled(&options, &two, "Pear"), ["Apple", "Pear", "Plum"]);
         assert_eq!(toggled(&options, &two, "Apple"), ["Plum"]);
+    }
+
+    #[test]
+    fn a_list_opens_upward_only_when_it_has_more_room_there() {
+        assert_eq!(list_place(600.0, 400.0, 4), (false, 260.0));
+        assert!(list_place(600.0, 40.0, 4).0);
+        // Little room below, less above: stays below, and scrolls.
+        assert!(!list_place(30.0, 100.0, 20).0);
     }
 
     #[test]

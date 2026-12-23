@@ -73,9 +73,20 @@ impl DocEngine for Blank {
         Ok((1, info))
     }
     fn render(&self, _: crate::DocHandle, _: RenderRequest) -> Result<Option<Bitmap>, String> {
-        Ok(None)
+        // Fields are read once their page has a picture.
+        Ok(Some(Bitmap {
+            width: 1,
+            height: 1,
+            bgra: vec![255; 4],
+        }))
     }
     fn close(&self, _: crate::DocHandle) {}
+    fn form_fields(&self, _: crate::DocHandle, page: u32) -> Vec<kitab_core::FormField> {
+        if page == 0 { form() } else { Vec::new() }
+    }
+    fn set_field(&self, _: crate::DocHandle, _: kitab_core::FieldEdit) -> Result<Vec<u32>, String> {
+        Ok(Vec::new())
+    }
     fn set_generation(&self, _: crate::DocHandle, _: u64) {}
     fn links(&self, _: crate::DocHandle, _: u32) -> Vec<Link> {
         Vec::new()
@@ -147,6 +158,76 @@ impl DocEngine for Blank {
     fn merge(&self, _: &[(PathBuf, Option<String>)], _: &std::path::Path) -> Result<u32, String> {
         Err("blank".into())
     }
+}
+
+/// Page one's form: drop-downs at the foot of the paper, the second taking
+/// typed answers too.
+fn form() -> Vec<kitab_core::FormField> {
+    let drop_down = |index: u32, x: f32, edit: bool| kitab_core::FormField {
+        page: 0,
+        index,
+        name: format!("number{index}"),
+        kind: kitab_core::FieldKind::Choice {
+            options: ["One", "Two", "Three", "Four"]
+                .map(|s| kitab_core::ChoiceOption {
+                    value: s.into(),
+                    label: s.into(),
+                })
+                .into(),
+            edit,
+            multi: false,
+        },
+        rect: kitab_core::RectPt {
+            x,
+            y: 814.0,
+            w: 200.0,
+            h: 25.0,
+        },
+        value: "One".into(),
+        selected: Vec::new(),
+        on: false,
+        on_elsewhere: None,
+        read_only: false,
+    };
+    vec![drop_down(0, 60.0, false), drop_down(1, 320.0, true)]
+}
+
+/// The window on the first page of the form, all of it showing.
+fn form_window(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = window(cx, true, |_| {});
+    let r = reader(&ws, cx);
+    r.update(cx, |r, cx| {
+        r.set_zoom_mode(kitab_core::ZoomMode::Custom(0.6), cx)
+    });
+    settle(cx);
+    (ws, cx)
+}
+
+/// The values filled in and not saved yet.
+fn filled(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<crate::recovery::Value> {
+    reader(ws, cx)
+        .read_with(cx, |r, _| r.unsaved_work())
+        .map(|w| w.fields.into_iter().map(|f| f.value).collect())
+        .unwrap_or_default()
+}
+
+/// GitHub #133: a drop-down at the foot of the paper showed only the rows
+/// that fit on the sheet.
+#[gpui::test]
+fn a_drop_down_at_the_foot_of_the_page_offers_every_option(cx: &mut TestAppContext) {
+    let (ws, cx) = form_window(cx);
+    press("form-field-0", cx);
+    let field = cx.debug_bounds("form-field-0").expect("the field");
+    let last = cx.debug_bounds("form-choice-3").expect("the last row");
+    assert!(
+        last.bottom() <= field.top() || last.top() >= field.bottom(),
+        "beside the field: {last:?} {field:?}"
+    );
+    press("form-choice-3", cx);
+    assert_eq!(
+        filled(&ws, cx),
+        [crate::recovery::Value::Choice("Four".into())]
+    );
 }
 
 /// A library with the collections Work and Home, which refuses to give one
