@@ -665,8 +665,24 @@ impl JsonCheck<'_> {
                     self.i += 1;
                     return true;
                 }
-                b'\\' => self.i += 2,
+                b'\\' => {
+                    self.i += 1;
+                    match self.b.get(self.i) {
+                        Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => self.i += 1,
+                        Some(b'u') => {
+                            self.i += 1;
+                            for _ in 0..4 {
+                                if !self.b.get(self.i).is_some_and(u8::is_ascii_hexdigit) {
+                                    return self.fail("a Unicode escape needs four hex digits");
+                                }
+                                self.i += 1;
+                            }
+                        }
+                        _ => return self.fail("not a valid escape"),
+                    }
+                }
                 b'\n' => return self.fail("a closing \" is missing"),
+                0..=0x1f => return self.fail("escape the control character"),
                 _ => self.i += 1,
             }
         }
@@ -682,18 +698,33 @@ impl JsonCheck<'_> {
         }
     }
 
-    fn number(&mut self) -> bool {
+    fn digits(&mut self) -> bool {
         let start = self.i;
-        self.eat(b'-');
-        while self.i < self.b.len()
-            && matches!(
-                self.b[self.i],
-                b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-'
-            )
-        {
+        while self.b.get(self.i).is_some_and(u8::is_ascii_digit) {
             self.i += 1;
         }
-        (self.i > start && self.b[self.i - 1].is_ascii_digit()) || self.fail("not a number")
+        self.i > start || self.fail("not a number")
+    }
+
+    fn number(&mut self) -> bool {
+        self.eat(b'-');
+        if self.eat(b'0') {
+            if self.b.get(self.i).is_some_and(u8::is_ascii_digit) {
+                return self.fail("a number cannot start with a leading zero");
+            }
+        } else if !self.digits() {
+            return false;
+        }
+        if self.eat(b'.') && !self.digits() {
+            return false;
+        }
+        if self.eat(b'e') || self.eat(b'E') {
+            if !self.eat(b'-') {
+                self.eat(b'+');
+            }
+            return self.digits();
+        }
+        true
     }
 }
 
@@ -997,6 +1028,30 @@ mod tests {
         assert_eq!(
             json_folds("[\n// ]\n/* ]\n */\n]"),
             [Fold { start: 0, end: 4 }]
+        );
+    }
+
+    #[test]
+    fn json_checks_number_parts_without_converting_the_value() {
+        assert_eq!(json_error(r#"{"price":1.2.3,"next":2}"#), Some((1, 13)));
+        for bad in [
+            "01", "-01", "-.1", "1.", "1.e3", "1-2", "1e", "1e+", "1e2e3",
+        ] {
+            assert!(json_error(bad).is_some(), "{bad}");
+        }
+        assert_eq!(json_error("[-0, 1.23e-4, 0E+12, 1e9999, /* ok */]"), None);
+    }
+
+    #[test]
+    fn json_checks_escapes_in_both_names_and_values() {
+        assert_eq!(json_error(r#"{"label":"test\q","next":2}"#), Some((1, 16)));
+        assert_eq!(json_error("{\n\"é\\u01x0\":1}"), Some((2, 7)));
+        for bad in [r#""\u123""#, r#""\x00""#, "\"a\tb\"", "\"a\\"] {
+            assert!(json_error(bad).is_some(), "{bad:?}");
+        }
+        assert_eq!(
+            json_error(r#"{"a\"b":"\\\/\b\f\n\r\t\u00E9\uD83D\uDE00",}"#),
+            None
         );
     }
 

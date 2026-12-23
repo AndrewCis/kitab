@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The JSON editor flags malformed numbers and string escapes** (GitHub #203). Go to the error now points to the problem before formatting.
+
 ## [1.61.0] - 2026-12-23
 
 Kitab can remember a locked PDF's password, shows the files inside a PDF, and is more careful with what it saves.
