@@ -155,3 +155,24 @@ fn timestamp_named_pages_keep_their_order() {
     // By number: …000000 (wide), …000001, …400000 (both tall).
     assert_eq!(wide, [true, false, false]);
 }
+
+/// GitHub #175: Finder's sidecars have picture names but are not pages.
+#[test]
+fn finder_sidecars_are_not_pages() {
+    let jpg = jpeg(1);
+    let path = zip(
+        "finder.cbz",
+        &[
+            ("01.jpg", &jpg),
+            ("02.jpg", &jpg),
+            ("__MACOSX/._01.jpg", b"\0\x05\x16\x07"),
+            ("__MACOSX/._02.jpg", b"\0\x05\x16\x07"),
+            ("Vol/__MACOSX/02.jpg", b"\0"),
+            ("Vol/._03.png", b"\0"),
+        ],
+    );
+    let (id, info) = engine().open(&path, None).unwrap();
+    engine().close(id);
+    let _ = std::fs::remove_file(path);
+    assert_eq!(info.page_count, 2);
+}

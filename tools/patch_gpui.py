@@ -72,7 +72,9 @@ an environment switch to turn it off so it can still be benchmarked:
           had, and the index panicked, which took Kitab down (GitHub #77). It
           goes on at its last step instead.
   Comics  MuPDF's comic reader (ZIP and TAR) added up a run of digits in an
-          int, so timestamp names came out of order (GitHub #135).
+          int, so timestamp names came out of order (GitHub #135), and counted
+          Finder's `__MACOSX/` and `._` files as pages, which drew blank
+          (GitHub #175).
   Rigid   Text shook while a list scrolled: each line of text is drawn at a
           whole pixel, rounded on its own, so when the list had moved by part
           of a pixel some lines stepped a frame before their neighbours. A
@@ -1949,10 +1951,14 @@ def mupdf_epub_hash_names() -> None:
 
 
 def mupdf_comic_pages() -> None:
-    """MuPDF's comic reader (ZIP and TAR comics) added up a run of digits in
-    an int, so 13-digit timestamps overflowed and pages came out of order
-    (GitHub #135). Runs are now compared by length, then digit by digit, as
-    Kitab's own reader does (comic.rs, `natural_cmp`)."""
+    """MuPDF's comic reader (ZIP and TAR comics) made its page list two ways
+    Kitab's own reader (comic.rs, `is_page` and `natural_cmp`) doesn't:
+
+    - A run of digits was added up in an int, so 13-digit timestamps
+      overflowed and pages came out of order (GitHub #135). Runs are now
+      compared by length, then digit by digit.
+    - macOS's `__MACOSX/` and `._name` files have picture extensions, and
+      were counted as pages that drew blank (GitHub #175)."""
     path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "cbz" / "mucbz.c"
     s = path.read_text(encoding="utf8")
     for old, new in [
@@ -1983,6 +1989,18 @@ def mupdf_comic_pages() -> None:
 				return order < 0 ? -1 : 1;
 			continue;
 		}"""),
+        ("""		const char *ext = name ? strrchr(name, '.') : NULL;
+		for (k = 0;""",
+         """		const char *ext = name ? strrchr(name, '.') : NULL;
+		/* Kitab: macOS's resource forks are not pages. */
+		if (name)
+		{
+			const char *file = strrchr(name, '/');
+			file = file ? file + 1 : name;
+			if (!strncmp(file, "._", 2) || !strncmp(name, "__MACOSX/", 9) || strstr(name, "/__MACOSX/"))
+				continue;
+		}
+		for (k = 0;"""),
     ]:
         if s.count(old) != 1:
             sys.exit(f"mucbz.c: patch anchor not found: {old[:60]!r}")
