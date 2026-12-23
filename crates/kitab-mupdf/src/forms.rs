@@ -10,11 +10,12 @@
 
 use kitab_core::{FieldEdit, FieldKind, FieldValue, FormField, RectPt};
 use mupdf::pdf::{FieldFlags, PdfDocument, PdfObject, PdfPage, PdfWidget, WidgetType};
+use std::collections::HashSet;
 
 /// The most widgets read from one page (a hostile file could have millions).
 const MAX_WIDGETS: usize = 2_000;
-/// Pages searched for other widgets of an edited field. Past this, only the
-/// page it was edited on is redrawn at once (the rest catch up on save).
+/// Pages searched by field name for other widgets of an edited field. A
+/// field's own widgets ([`widgets_of`]) are found however long the file is.
 const MAX_LINKED_PAGES: u32 = 400;
 
 fn page(pdf: &PdfDocument, index: u32) -> Result<PdfPage, String> {
@@ -156,6 +157,82 @@ pub(crate) fn fields(pdf: &PdfDocument, page_ix: u32) -> Result<Vec<FormField>, 
         .collect())
 }
 
+/// The object widget `obj` takes its field from: itself, or the first
+/// parent with a name of its own.
+fn field_of(obj: &PdfObject) -> PdfObject {
+    let mut at = obj.clone();
+    // A hostile file could link parents in a circle.
+    for _ in 0..32 {
+        if at.get_dict("T").ok().flatten().is_some() {
+            break;
+        }
+        match at.get_dict("Parent").ok().flatten() {
+            Some(parent) => at = parent,
+            None => break,
+        }
+    }
+    at
+}
+
+/// The object numbers of every widget under `field`.
+fn widgets_of(field: &PdfObject) -> Vec<(i32, PdfObject)> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut queue = vec![field.clone()];
+    while let Some(obj) = queue.pop() {
+        if seen.len() >= MAX_WIDGETS {
+            break;
+        }
+        let Some(number) = obj.as_indirect().ok().filter(|&n| n > 0) else {
+            continue;
+        };
+        if !seen.insert(number) {
+            continue;
+        }
+        match obj.get_dict("Kids").ok().flatten() {
+            Some(kids) => {
+                let len = kids.len().unwrap_or(0).min(MAX_WIDGETS);
+                queue.extend((0..len).filter_map(|i| kids.get_array(i as i32).ok().flatten()));
+            }
+            None => out.push((number, obj)),
+        }
+    }
+    out
+}
+
+/// The pages listing any of the annotations `wanted`. Only each page's
+/// /Annots is read (no page is loaded), and only until all are found, so
+/// this works on a file of any length, with or without the widgets' /P.
+fn pages_listing(pdf: &PdfDocument, mut wanted: HashSet<i32>) -> Vec<u32> {
+    let mut out = Vec::new();
+    let count = pdf.page_count().unwrap_or(0);
+    for i in 0..count {
+        if wanted.is_empty() {
+            break;
+        }
+        let Some(annots) = pdf
+            .find_page(i)
+            .ok()
+            .and_then(|p| p.get_dict("Annots").ok().flatten())
+        else {
+            continue;
+        };
+        let mut here = false;
+        for j in 0..annots.len().unwrap_or(0) {
+            let number = annots
+                .get_array(j as i32)
+                .ok()
+                .flatten()
+                .and_then(|a| a.as_indirect().ok());
+            here |= number.is_some_and(|n| wanted.remove(&n));
+        }
+        if here {
+            out.push(i as u32);
+        }
+    }
+    out
+}
+
 /// Finish what MuPDF's `set_value` leaves wrong for other readers, on the
 /// widget and on the parents it takes the field from: a button's `/V` is a
 /// name (MuPDF writes a string, so Poppler reads it as unticked), and a
@@ -228,10 +305,23 @@ pub(crate) fn apply(
     // header, a radio group) take the value too. MuPDF redraws them only on
     // pages open when it updates, so open those pages first.
     let mut linked: Vec<(u32, PdfPage)> = Vec::new();
+    // The field's own widgets, wherever they are.
+    let boxes = widgets_of(&field_of(&w.annotation().object()));
+    let own = if boxes.len() > 1 {
+        pages_listing(pdf, boxes.into_iter().map(|(n, _)| n).collect())
+    } else {
+        Vec::new()
+    };
+    for other in own.iter().copied().filter(|&i| i != edit.page) {
+        if let Ok(op) = page(pdf, other) {
+            linked.push((other, op));
+        }
+    }
+    // And, in a file not too long to load, any other field of the same name.
     if let Some(name) = name.as_deref()
         && page_count <= MAX_LINKED_PAGES
     {
-        for other in (0..page_count).filter(|&i| i != edit.page) {
+        for other in (0..page_count).filter(|&i| i != edit.page && !own.contains(&i)) {
             let Ok(op) = page(pdf, other) else {
                 continue;
             };
@@ -243,6 +333,7 @@ pub(crate) fn apply(
                 linked.push((other, op));
             }
         }
+        linked.sort_by_key(|(n, _)| *n);
     }
     // No scripts run (ignore trigger events): the value goes in as given.
     w.set_value(pdf, &value, true)
@@ -587,6 +678,113 @@ mod tests {
         assert_eq!(find(&pdf, 1, "address").value, "1 Main St");
         // The second page draws the new value, not only stores it.
         assert_ne!(pixels(&pdf, 1), before, "page two shows the address");
+    }
+
+    /// A PDF of `pages` pages with `widgets` (the page, and the object's
+    /// text) numbered from `3 + pages` on, then `others`. `fields` is the
+    /// form's /Fields.
+    fn form_pdf(pages: usize, fields: &str, widgets: &[(usize, &str)], others: &[&str]) -> Vec<u8> {
+        let first = 3 + pages;
+        let kids: String = (0..pages).map(|i| format!("{} 0 R ", 3 + i)).collect();
+        let mut objects = vec![
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{fields}] \
+                 /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv << /Type /Font /Subtype /Type1 \
+                 /BaseFont /Helvetica >> >> >> >> >>"
+            ),
+            format!("<< /Type /Pages /Count {pages} /Kids [{kids}] >>"),
+        ];
+        for p in 0..pages {
+            let annots: String = widgets
+                .iter()
+                .enumerate()
+                .filter(|(_, (on, _))| *on == p)
+                .map(|(i, _)| format!("{} 0 R ", first + i))
+                .collect();
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [{annots}] >>"
+            ));
+        }
+        objects.extend(widgets.iter().map(|(_, o)| (*o).to_string()));
+        objects.extend(others.iter().map(|o| (*o).to_string()));
+        let refs: Vec<&str> = objects.iter().map(String::as_str).collect();
+        crate::test_pdf::build(&refs)
+    }
+
+    /// Fill `edits` into the PDF `bytes` as Save does, and reopen the file.
+    fn saved(name: &str, bytes: &[u8], edits: &[FieldEdit]) -> PdfDocument {
+        let dir = std::env::temp_dir().join(format!("kitab-forms-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let (src, out) = (
+            dir.join(format!("{name}.pdf")),
+            dir.join(format!("{name}-out.pdf")),
+        );
+        std::fs::write(&src, bytes).expect("writes");
+        let edits: Vec<_> = edits
+            .iter()
+            .map(|e| kitab_core::AnnotEdit::Field(e.clone()))
+            .collect();
+        crate::marks::write_marks(&src, None, &[], &edits, &out).expect("saves");
+        let again = std::fs::read(&out).expect("reads");
+        assert_eq!(&again[..bytes.len()], bytes, "the original bytes are kept");
+        PdfDocument::from_bytes(&again).expect("reopens")
+    }
+
+    /// Widget `index` of page `n`'s normal appearance, as text.
+    fn look(pdf: &PdfDocument, n: i32, index: usize) -> String {
+        let annot = pdf
+            .find_page(n)
+            .expect("page")
+            .get_dict("Annots")
+            .expect("annots")
+            .expect("annots")
+            .get_array(index as i32)
+            .expect("annot")
+            .expect("annot");
+        let ap = annot
+            .get_dict("AP")
+            .expect("AP")
+            .expect("AP")
+            .get_dict("N")
+            .expect("N")
+            .expect("N");
+        String::from_utf8_lossy(&ap.read_stream().expect("stream")).into_owned()
+    }
+
+    #[test]
+    fn a_repeated_field_in_a_long_file_is_redrawn_on_every_page() {
+        const PAGES: usize = 401;
+        let parent = 3 + PAGES + 2;
+        let ap = parent + 1;
+        let widget = format!(
+            "<< /Type /Annot /Subtype /Widget /Parent {parent} 0 R /Rect [20 200 220 230] \
+             /AP << /N {ap} 0 R >> >>"
+        );
+        let field = format!(
+            "<< /T (reference) /FT /Tx /V (Seed) /Kids [{} 0 R {} 0 R] >>",
+            3 + PAGES,
+            4 + PAGES
+        );
+        let stream = crate::test_pdf::stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 30] /Resources << >>",
+            "/Tx BMC BT (Seed) Tj ET EMC",
+        );
+        let bytes = form_pdf(
+            PAGES,
+            &format!("{parent} 0 R"),
+            &[(0, &widget), (1, &widget)],
+            &[&field, &stream],
+        );
+        let edit = FieldEdit {
+            page: 0,
+            index: 0,
+            value: FieldValue::Text("Mint".into()),
+        };
+        let pdf = saved("long-repeated", &bytes, &[edit]);
+        for n in [0, 1] {
+            let drawn = look(&pdf, n, 0);
+            assert!(drawn.contains("(Mint)"), "page {n}: {drawn}");
+        }
     }
 
     #[test]
