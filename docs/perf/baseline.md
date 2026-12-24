@@ -330,3 +330,17 @@ Smooth scrolling was most of it: each step asked for the next display refresh, s
 
 - The contents-list snapshot (so the cached list stops reading the reader and isn't redrawn each frame) showed no clear gain on top and was not kept.
 - On a 60 Hz screen nothing changes: the glide already stepped at 60 Hz there. On 120–165 Hz screens scrolling animates at 60 frames a second instead of the screen's rate.
+
+## Scrolling Markdown with many documents open (24 December 2026)
+
+38 tabs (Markdown, AsciiDoc and PDF, each one visited), then 140 wheel notches in 7 s through docs/PLAN.md, 2980×1300, a 160 Hz screen. One release build (LTO off) with switches for the old behaviour; two runs each, in turn.
+
+| | Frames later than 9 ms | Building a frame, median (p95) | Draw calls, median (most) |
+|---|---|---|---|
+| Before | 44, 18 | 4.10, 3.89 ms (6.1, 5.5) | 161, 155 (404) |
+| After | 7, 2 | 2.62, 2.44 ms (4.4, 3.9) | 33, 32 (42) |
+| One tab, after | 0, 4 | 2.17, 2.21 ms (3.4, 3.6) | 29 (40) |
+
+- **Tabs:** the title bar and the sidebar's list of tabs are their own cached views. A glide's `request_animation_frame`, called while the document renders, notifies the view *around* it, so the workspace counted as changed on every frame and nothing was reused: `Reader::next_frame` instead (tools/check_source.py keeps it so). Reused in 98 % of frames.
+- **Draw calls:** letters are sorted by the texture they're on (tools/patch_gpui.py, "Batches").
+- To measure again: portable test copies keep their session in `data/` beside the exe, so clear that between runs, and check which tab is in front.

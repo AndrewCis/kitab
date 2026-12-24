@@ -5,6 +5,10 @@
    (a shebang or encoding line may come first).
 2. No colour literals in Rust outside `crates/kitab-theme`: colours come from
    theme tokens only.
+3. A document (`crates/kitab-ui/src/reader.rs`) asks for its next frame with
+   `Reader::next_frame`. `request_animation_frame` in its render redraws the
+   whole workspace, tabs and all, on every frame of a scroll; the tests can't
+   see it, as their windows have no screen frames.
 
 Usage: python tools/check_source.py   (exit code 1 on any finding)
 """
@@ -57,8 +61,17 @@ def colour_literals(path: Path) -> list[str]:
     return hits
 
 
+def whole_window_frames() -> list[str]:
+    path = ROOT / "crates" / "kitab-ui" / "src" / "reader.rs"
+    return [
+        f"{path.relative_to(ROOT)}:{n}: use Reader::next_frame, not request_animation_frame"
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if "request_animation_frame(" in line.split("//", 1)[0]
+    ]
+
+
 def main() -> int:
-    problems = []
+    problems = whole_window_frames()
     for path in source_files():
         if not has_spdx(path):
             problems.append(f"{path.relative_to(ROOT)}: missing '{SPDX}' in the first lines")

@@ -71,6 +71,19 @@ impl Workspace {
         out
     }
 
+    /// All that the actions show, for reusing the title bar while it's the same.
+    pub(super) fn hash_title_buttons(
+        &self,
+        st: &Style,
+        h: &mut impl std::hash::Hasher,
+        cx: &gpui::App,
+    ) {
+        use std::hash::Hash;
+        for (_, b) in self.title_buttons(st, false, cx) {
+            (&b.id, b.icon, &b.text, &b.tip, b.on, b.enabled).hash(h);
+        }
+    }
+
     /// Width the actions take, for the tab strip's arithmetic.
     pub(super) fn title_actions_width(&self, st: &Style, crowded: bool, cx: &gpui::App) -> f32 {
         let buttons = self.title_buttons(st, crowded, cx);

@@ -53,6 +53,9 @@ an environment switch to turn it off so it can still be benchmarked:
           next page) the menu could take the letter while it is being typed.
   Align   Centred and right-aligned text is hit-tested where it's drawn
           (TextLayout::index_for_position undoes each row's shift).
+  Batches Letters are sorted by the texture they're on, not by a tile number that
+          repeats across textures: with many documents opened there are several
+          textures, and nearly every letter became a draw call of its own.
   Pixels  RenderImage::kitab_husk: an image that is only on the GPU. Once a page
           has been uploaded its pixels in RAM are let go and a husk (same id and
           size, no bytes) stands in for it. Painting a husk whose texture is
@@ -709,6 +712,7 @@ struct WindowInvalidatorInner {"""),
     mupdf_list_highlights()
     mupdf_soft_hyphen()
     mupdf_epub_hash_names()
+    mupdf_link_margins()
     mupdf_comic_pages()
 
 
@@ -1465,11 +1469,14 @@ def scene_backport() -> None:
         kitab_sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
         self.paths.sort_by_key(|path| path.order);
         kitab_sort_in_place(&mut self.underlines, keys, |underline| (underline.order, 0));
+        // Kitab: by texture, not by tile. A tile's number is its place in its
+        // own texture, so text spread over several came out interleaved, and
+        // each change of texture is a draw call: hundreds a frame.
         kitab_sort_in_place(&mut self.monochrome_sprites, keys, |sprite| {
-            (sprite.order, sprite.tile.tile_id.0)
+            (sprite.order, sprite.tile.texture_id.index)
         });
         kitab_sort_in_place(&mut self.polychrome_sprites, keys, |sprite| {
-            (sprite.order, sprite.tile.tile_id.0)
+            (sprite.order, sprite.tile.texture_id.index)
         });
         self.surfaces.sort_by_key(|surface| surface.order);
     }
@@ -1537,6 +1544,37 @@ mod kitab_sort_tests {
             kitab_sort_in_place(&mut v, keys, |p| (p.0, p.1));
             assert_eq!(v, expected, "len {len}");
         }
+    }
+
+    /// Text spread over three atlas textures draws in three calls.
+    #[test]
+    fn letters_batch_by_texture() {
+        use super::*;
+        use crate::{AtlasTextureKind, TileId, point, size};
+        let mut scene = Scene::default();
+        for i in 0..900u32 {
+            let at = point(ScaledPixels((i % 30) as f32 * 20.0), ScaledPixels((i / 30) as f32 * 20.0));
+            let bounds = Bounds::new(at, size(ScaledPixels(10.0), ScaledPixels(10.0)));
+            scene.insert_primitive(MonochromeSprite {
+                order: 0,
+                pad: 0,
+                bounds,
+                content_mask: ContentMask { bounds },
+                color: Hsla::default(),
+                tile: AtlasTile {
+                    texture_id: AtlasTextureId {
+                        index: i % 3,
+                        kind: AtlasTextureKind::Monochrome,
+                    },
+                    tile_id: TileId(i / 3),
+                    padding: 0,
+                    bounds: Default::default(),
+                },
+                transformation: TransformationMatrix::unit(),
+            });
+        }
+        scene.finish();
+        assert_eq!(scene.batches().count(), 3);
     }
 }
 """
@@ -2132,6 +2170,38 @@ def mupdf_epub_hash_names() -> None:
         sys.exit("epub-doc.c: patch anchor not found: epub_resolve_link")
     path.write_text(s.replace(old, new), encoding="utf8", newline="")
     print("patched MuPDF: '#' in an EPUB chapter's name")
+
+
+def mupdf_link_margins() -> None:
+    """A link into a book is resolved to its element's place in the text, but
+    not down by the page's top margin, so it lands a line or two (more with
+    wide margins) above it. That suits a jump, and every place kept so far,
+    but a note's preview then took the wrong note (GitHub #101). The margin
+    goes with the target as its zoom, which books don't use; doc.rs adds it
+    for the note alone."""
+    html = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "html"
+    files = {
+        "epub-doc.c": [
+            ('\t\t\t\t\treturn fz_make_link_dest_xyz(i, page, 0, y - page * ph, 0);\n',
+             '\t\t\t\t\treturn fz_make_link_dest_xyz(i, page, 0, y - page * ph, margin);\n'),
+            ('\t\t\t\tfz_drop_html(ctx, html);\n\t\t\t\tif (y >= 0)\n',
+             '\t\t\t\tmargin = html->page_margin[T];\n\t\t\t\tfz_drop_html(ctx, html);\n\t\t\t\tif (y >= 0)\n'),
+            ('\t\t\t\tfloat y;\n\t\t\t\tfz_html *html = epub_get_laid_out_html(ctx, doc, ch);\n',
+             '\t\t\t\tfloat y, margin; /* Kitab: see mupdf_link_margins in tools/patch_gpui.py */\n\t\t\t\tfz_html *html = epub_get_laid_out_html(ctx, doc, ch);\n'),
+        ],
+        "html-doc.c": [
+            ('\t\t\treturn fz_make_link_dest_xyz(0, page, 0, y - page * doc->html->page_h, 0);\n',
+             '\t\t\t/* Kitab: see mupdf_link_margins in tools/patch_gpui.py */\n\t\t\treturn fz_make_link_dest_xyz(0, page, 0, y - page * doc->html->page_h, doc->html->page_margin[T]);\n'),
+        ],
+    }
+    for name, edits in files.items():
+        s = (html / name).read_text(encoding="utf8")
+        for old, new in edits:
+            if s.count(old) != 1:
+                sys.exit(f"{name}: patch anchor not found (link margins): {old[:60]!r}")
+            s = s.replace(old, new)
+        (html / name).write_text(s, encoding="utf8", newline="")
+    print("patched MuPDF: a book's links carry the page margin")
 
 
 def mupdf_comic_pages() -> None:

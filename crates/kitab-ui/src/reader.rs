@@ -2773,6 +2773,13 @@ impl Reader {
         cx.notify();
     }
 
+    /// Move by `dy` as one frame of a glide does (window_tests.rs).
+    #[cfg(test)]
+    pub(crate) fn bench_scroll(&mut self, dy: f32, cx: &mut Context<Self>) {
+        self.list.scroll_by(px(dy));
+        cx.notify();
+    }
+
     /// One frame of smooth scrolling: cover a share of what is left that
     /// depends only on the time gone by (the same glide at 60 and 144 Hz),
     /// fast at first and easing out; about 250 ms in all. The time is
@@ -2801,8 +2808,16 @@ impl Reader {
             // Settings › Reading: 60 steps a second, to save CPU.
             self.glide_next_frame(cx);
         } else {
-            window.request_animation_frame();
+            self.next_frame(window, cx);
         }
+    }
+
+    /// Draw this document again at the screen's next frame. Not
+    /// `Window::request_animation_frame`: while a view is being rendered, that
+    /// asks for the view around it, and the whole workspace was marked changed
+    /// on every frame of a scroll, so its tabs were drawn again too.
+    fn next_frame(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, |_, _, cx| cx.notify());
     }
 
     /// The glide's next step, a 60 Hz frame from now (Settings › Reading ›
@@ -2882,7 +2897,7 @@ impl Reader {
         if Style::get(cx).scroll_60hz {
             self.glide_next_frame(cx);
         } else {
-            window.request_animation_frame();
+            self.next_frame(window, cx);
         }
     }
 

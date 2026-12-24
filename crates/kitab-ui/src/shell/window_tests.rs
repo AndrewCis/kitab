@@ -339,6 +339,7 @@ impl Library for Shelves {
             last_opened_ms: 1,
             missing: false,
             favourite: false,
+            finished: false,
         }]
     }
     fn save_session(&self, _: Vec<SessionTab>) {}
@@ -1123,4 +1124,114 @@ fn the_status_bar_says_how_much_is_read(cx: &mut TestAppContext) {
     assert_eq!(right.len(), 3, "{right:?}");
     assert_eq!(right[1], format!("{read} % read"));
     assert_eq!(right[2], format!("{zoom} %"));
+}
+
+/// Scrolling a page leaves the tabs alone, wherever they're listed: drawing
+/// each of them again made every frame dearer the more were open. What they
+/// show still follows the documents.
+#[gpui::test]
+fn scrolling_doesnt_draw_the_tabs_again(cx: &mut TestAppContext) {
+    for at in [TabsAt::Top, TabsAt::Sidebar] {
+        let mut own = cx.clone();
+        let (ws, cx) = window(&mut own, true, |st| st.tabs = at);
+        // Enough for the strip along the top to run past its room.
+        for path in (0..12).map(|i| in_crate(&format!("Notes {i}.pdf"))) {
+            ws.update_in(cx, |ws, window, cx| ws.open_tab(path, window, cx));
+            settle(cx);
+        }
+        let draws = |cx: &mut VisualTestContext| {
+            ws.read_with(cx, |ws, _| ws.title_part.draws + ws.vtabs_part.draws)
+        };
+        let r = reader(&ws, cx);
+        let scroll = |dy: f32, cx: &mut VisualTestContext| {
+            r.update(cx, |r, cx| r.bench_scroll(dy, cx));
+        };
+        scroll(1.0, cx);
+        scroll(1.0, cx);
+        let before = draws(cx);
+        for _ in 0..20 {
+            scroll(1.0, cx);
+        }
+        assert_eq!(draws(cx), before, "{at:?}: a few pixels on the same page");
+        if at == TabsAt::Top {
+            let strip = ws.read_with(cx, |ws, _| ws.tab_scroll.bounds());
+            assert!(strip.right() < px(1180.0), "within the window: {strip:?}");
+        }
+
+        // Another page: the sidebar's list says which.
+        r.update(cx, |r, cx| r.jump(3, cx));
+        settle(cx);
+        if at == TabsAt::Sidebar {
+            assert!(draws(cx) > before, "its page number");
+            let (list, room) = (cx.debug_bounds("vtabs"), cx.debug_bounds("vtabs-room"));
+            let (list, room) = (list.expect("the list"), room.expect("its room"));
+            assert_eq!(list.size.height + px(VTABS_FOOT), room.size.height);
+        }
+        // Another tab in front, another theme's look, a tab gone.
+        type Change<'a> = &'a dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+        let changes: [Change; 3] = [
+            &|ws, window, cx| ws.activate(0, window, cx),
+            &|ws, _, cx| ws.change_style(&|s: &mut Style| s.tab_count = !s.tab_count, cx),
+            &|ws, window, cx| ws.close_tab(1, window, cx),
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let before = draws(cx);
+            ws.update_in(cx, |ws, window, cx| change(ws, window, cx));
+            cx.run_until_parked();
+            assert!(draws(cx) > before, "{at:?}: change {i}");
+        }
+    }
+}
+
+/// What one frame of scrolling costs as tabs pile up. Not a check, a
+/// measurement (docs/perf):
+/// `cargo test --release -p kitab-ui frame_cost -- --ignored --nocapture`
+#[gpui::test]
+#[ignore = "a measurement"]
+fn frame_cost_by_open_tabs(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("kitab-frame-cost-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let prose = "Some *plain* words, a [link](https://example.com) and `code`, for a few lines of text that wrap in the page.\n\n- one\n- two\n\n## A heading\n\n".repeat(200);
+    let file = |i: usize| {
+        let ext = if i.is_multiple_of(2) { "md" } else { "pdf" };
+        let path = dir.join(format!("Quarterly planning notes {i}.{ext}"));
+        std::fs::write(&path, &prose).expect("written");
+        path
+    };
+    for at in [TabsAt::Top, TabsAt::Sidebar] {
+        for tabs in [1usize, 2, 10, 20, 40] {
+            let mut own = cx.clone();
+            let (ws, cx) = window(&mut own, false, |st| st.tabs = at);
+            // The Markdown file last, so it is the one shown.
+            for i in (0..tabs).rev() {
+                let path = file(i);
+                ws.update_in(cx, |ws, window, cx| ws.open_tab(path, window, cx));
+                settle(cx);
+            }
+            let r = reader(&ws, cx);
+            let mut costs = Vec::new();
+            for afresh in [true, false] {
+                ws.update(cx, |ws, cx| {
+                    ws.title_part.afresh = afresh;
+                    ws.vtabs_part.afresh = afresh;
+                    cx.notify();
+                });
+                let mut took: Vec<f64> = (0..600)
+                    .map(|i| {
+                        let t = std::time::Instant::now();
+                        let dy = if i % 100 < 50 { 7.0 } else { -7.0 };
+                        r.update(cx, |r, cx| r.bench_scroll(dy, cx));
+                        t.elapsed().as_secs_f64() * 1000.0
+                    })
+                    .collect();
+                took.sort_by(f64::total_cmp);
+                costs.push((took[300], took[570]));
+            }
+            eprintln!(
+                "{at:?} {tabs:>2} tabs: drawn each frame {:.2} ms (95 % {:.2}), reused {:.2} ms (95 % {:.2})",
+                costs[0].0, costs[0].1, costs[1].0, costs[1].1,
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

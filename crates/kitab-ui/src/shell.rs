@@ -168,7 +168,15 @@ pub struct Workspace {
     /// the page (smooth scrolling draws at the display's rate, 160 frames a
     /// second on some screens) reuses it instead of building every row
     /// again: that was nearly half of each frame.
-    toc_view: Option<Entity<TocView>>,
+    toc_view: Option<Entity<PartView>>,
+    /// The title bar and the sidebar's list of tabs, for the same reason:
+    /// each open tab made every frame of a scroll dearer, though nothing in
+    /// them changes as a page moves.
+    title_part: Part,
+    vtabs_part: Part,
+    /// Bumped whenever the workspace itself says it changed.
+    changes: u64,
+    _change_watch: Subscription,
     /// The contents list's scroll, and the sidebar pane's (Marks, Bookmarks,
     /// Signatures): the wheel moves them further than the page (see
     /// [`Workspace::wheel_sidebar`]).
@@ -417,6 +425,10 @@ impl Workspace {
             side_peek: side_peek::SidePeek::default(),
             toc_stagger_from: (0, 0),
             toc_view: None,
+            title_part: Part::default(),
+            vtabs_part: Part::default(),
+            changes: 0,
+            _change_watch: cx.observe_self(|ws, _| ws.changes += 1),
             toc_scroll: gpui::UniformListScrollHandle::new(),
             side_scroll: gpui::ScrollHandle::new(),
             toc_key: None,
@@ -1735,6 +1747,11 @@ impl Workspace {
     }
 }
 
+/// The most the sidebar's list of tabs takes before it scrolls, and the room
+/// under it.
+const VTABS_MAX: f32 = 300.0;
+const VTABS_FOOT: f32 = 4.0;
+
 /// The title bar's empty stretch that is always kept to drag the window by,
 /// however many tabs are open.
 const DRAG_MIN: f32 = 56.0;
@@ -1808,6 +1825,72 @@ fn drag_area(d: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
 }
 
 impl Workspace {
+    /// What the tabs show, wherever they're listed. Anything the workspace
+    /// changes itself is in `changes`; a document's own name and unsaved dot
+    /// change without it.
+    fn tabs_key(&self, places: bool, cx: &App) -> std::collections::hash_map::DefaultHasher {
+        use std::hash::Hash;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.changes, self.style_serial, crate::kbd::on()).hash(&mut h);
+        (self.active, self.pinned_n, self.tabs.len()).hash(&mut h);
+        self.tools
+            .split
+            .as_ref()
+            .map(|t| t.entity_id())
+            .hash(&mut h);
+        for tab in &self.tabs {
+            let r = tab.read(cx);
+            (tab.entity_id(), &r.path, r.is_code(), r.has_unsaved_edits()).hash(&mut h);
+            if places && r.status == crate::reader::Status::Open {
+                (r.current_page(), r.page_count()).hash(&mut h);
+            }
+        }
+        h
+    }
+
+    /// The title bar, reused from the last frame while what it shows is the
+    /// same.
+    fn title_bar_part(
+        &mut self,
+        st: &Style,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use std::hash::{Hash, Hasher};
+        let mut h = self.tabs_key(false, cx);
+        for t in &self.tabs {
+            t.read(cx).doc_title().hash(&mut h);
+        }
+        self.hash_title_buttons(st, &mut h, cx);
+        self.own_buttons.hash(&mut h);
+        // The strip is laid out from what it measured the last time.
+        let strip = [
+            f32::from(window.viewport_size().width),
+            f32::from(self.tab_scroll.bounds().size.width),
+            f32::from(self.tab_scroll.max_offset().width),
+            f32::from(self.tab_scroll.offset().x),
+        ];
+        strip.map(f32::to_bits).hash(&mut h);
+        let part = self.title_part.show(
+            h.finish(),
+            |ws, window, cx| {
+                #[cfg(test)]
+                {
+                    ws.title_part.draws += 1;
+                }
+                let st = Style::get(cx).clone();
+                filling(ws.title_bar(&st, window, cx))
+            },
+            cx,
+        );
+        div()
+            .flex_none()
+            .w_full()
+            .h(st.px(|m| m.title_bar))
+            .child(part)
+            .into_any_element()
+    }
+
     fn title_bar(&mut self, st: &Style, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let home_on = self.active.is_none();
         // Settings › Menu bar › Button: the menus behind a button first.
@@ -2426,7 +2509,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tabs_here = st.tabs == TabsAt::Sidebar && st.shows_tabs();
-        let tabs_panel = tabs_here.then(|| self.vertical_tabs(st, cx));
+        let tabs_panel = tabs_here.then(|| self.vertical_tabs_part(st, cx));
         let Some(reader) = reader.cloned() else {
             // Home with tabs in the sidebar: only the open documents.
             return self.sidebar_frame(tabs_panel, None, st, cx);
@@ -2488,7 +2571,10 @@ impl Workspace {
             Some(v) => v.clone(),
             None => {
                 let ws = cx.entity().downgrade();
-                let v = cx.new(|_| TocView { ws });
+                let v = cx.new(|_| PartView {
+                    ws,
+                    draw: |ws, _, cx| ws.toc_list(cx),
+                });
                 self.toc_view = Some(v.clone());
                 v
             }
@@ -3454,6 +3540,42 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// [`Workspace::vertical_tabs`], reused from the last frame while what it
+    /// shows is the same.
+    fn vertical_tabs_part(&mut self, st: &Style, cx: &mut Context<Self>) -> AnyElement {
+        use std::hash::Hasher;
+        let n = self.tabs.len();
+        if n == 0 {
+            return self.vertical_tabs(st, cx);
+        }
+        let key = self.tabs_key(true, cx).finish();
+        // A reused view has to be told its height: the rows, the line after
+        // the pinned ones, the gaps, the foot and the border.
+        let split = self.pinned_n > 0 && self.pinned_n < n;
+        let rows = n as f32 * st.m().list_row + if split { 9.0 } else { 0.0 };
+        let gaps = (n + usize::from(split) - 1) as f32 * 2.0;
+        let height = (rows + gaps + 8.0 + 1.0).min(VTABS_MAX);
+        let part = self.vtabs_part.show(
+            key,
+            |ws, _, cx| {
+                #[cfg(test)]
+                {
+                    ws.vtabs_part.draws += 1;
+                }
+                let st = Style::get(cx).clone();
+                filling(ws.vertical_tabs(&st, cx))
+            },
+            cx,
+        );
+        div()
+            .flex_none()
+            .w_full()
+            .h(px(height + VTABS_FOOT))
+            .debug_selector(|| "vtabs-room".into())
+            .child(part)
+            .into_any_element()
+    }
+
     /// Open documents as a list (tabs in the sidebar): title, the page you are
     /// on, a close button on hover. Middle-click closes, right-click is the tab menu.
     fn vertical_tabs(&mut self, st: &Style, cx: &mut Context<Self>) -> AnyElement {
@@ -3574,12 +3696,13 @@ impl Workspace {
         }
         div()
             .id("vtabs")
+            .debug_selector(|| "vtabs".into())
             .flex_none()
-            .max_h(px(300.0))
+            .max_h(px(VTABS_MAX))
             .overflow_y_scroll()
             .border_b_1()
             .border_color(st.c(|c| c.line))
-            .mb(px(4.0))
+            .mb(px(VTABS_FOOT))
             .child(list)
             .into_any_element()
     }
@@ -4537,16 +4660,73 @@ fn outline_hash(items: &[OutlineItem]) -> u64 {
     h.finish()
 }
 
-/// The sidebar's contents list as its own view (see `Workspace::toc_view`).
-pub(crate) struct TocView {
+/// Draws a part of the window.
+type DrawPart = fn(&mut Workspace, &mut Window, &mut Context<Workspace>) -> AnyElement;
+
+/// A part of the window as its own view (see `Workspace::toc_view`).
+pub(crate) struct PartView {
     ws: gpui::WeakEntity<Workspace>,
+    draw: DrawPart,
 }
 
-impl Render for TocView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Render for PartView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let draw = self.draw;
+        // Drawn after `Workspace::render` returns, so outside its frame
+        // guard: a panic here leaves the part empty for the frame.
         self.ws
-            .update(cx, |ws, cx| ws.toc_list(cx))
+            .update(cx, |ws, cx| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(ws, window, cx)))
+                    .unwrap_or_else(|_| div().into_any_element())
+            })
             .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+/// `el` as wide as its part. A reused view is laid out on its own, not in its
+/// parent: left to itself, the title bar was as wide as all its tabs.
+fn filling(el: AnyElement) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(el)
+        .into_any_element()
+}
+
+/// A part's view, and what it last showed: it's drawn again when that
+/// changes, and reused while it doesn't.
+#[derive(Default)]
+struct Part {
+    view: Option<Entity<PartView>>,
+    key: Option<u64>,
+    /// Times it was drawn afresh (window_tests.rs).
+    #[cfg(test)]
+    draws: u32,
+    /// Never reused, to measure what reusing it saves.
+    #[cfg(test)]
+    afresh: bool,
+}
+
+impl Part {
+    /// The part, filling its parent. `key` stands for all that `draw` reads.
+    fn show(&mut self, key: u64, draw: DrawPart, cx: &mut Context<Workspace>) -> AnyElement {
+        let ws = cx.entity().downgrade();
+        let view = self
+            .view
+            .get_or_insert_with(|| cx.new(|_| PartView { ws, draw }))
+            .clone();
+        let view = gpui::AnyView::from(view);
+        #[cfg(test)]
+        if self.afresh {
+            return view.into_any_element();
+        }
+        if self.key.replace(key) == Some(key) {
+            view.cached(gpui::StyleRefinement::default().size_full())
+                .into_any_element()
+        } else {
+            view.into_any_element()
+        }
     }
 }
 
@@ -4726,7 +4906,8 @@ impl Workspace {
                 .into_any_element();
         }
         let side_tabs = st.tabs == TabsAt::Sidebar;
-        let title_bar = (!side_tabs && st.shows_tabs()).then(|| self.title_bar(&st, window, cx));
+        let title_bar =
+            (!side_tabs && st.shows_tabs()).then(|| self.title_bar_part(&st, window, cx));
         // Under the title bar, and away with it in focus mode.
         let menu_bar = title_bar.as_ref().and_then(|_| self.menu_bar(&st, cx));
         // A data or text file in its editor has no contents or pages to
