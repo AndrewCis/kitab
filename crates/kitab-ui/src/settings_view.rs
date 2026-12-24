@@ -10,9 +10,10 @@ use crate::shell::Workspace;
 use crate::style::{Style, hsla};
 use crate::tooltip::Tip;
 use gpui::{
-    AnyElement, App, BoxShadow, ElementId, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    WeakEntity, Window, div, img, point, prelude::FluentBuilder, px, relative, svg,
+    AnimationExt, AnyElement, App, BoxShadow, ElementId, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, img, point,
+    prelude::FluentBuilder, px, relative, svg,
 };
 use kitab_theme::{Accent, AccentPreset, Appearance, Density, Theme, hue_swatch};
 
@@ -2934,8 +2935,34 @@ fn limit_control(
         .into_any_element()
 }
 
+/// The switch clicked last, what it was, and when: its knob slides over, and
+/// no other switch moves (they'd all slide as Settings opens).
+static SWITCHED: std::sync::Mutex<Option<(ElementId, bool, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
 fn switch(id: impl Into<gpui::ElementId>, on: bool, st: &Style, on_click: Click) -> AnyElement {
+    let id: ElementId = id.into();
+    let sliding = st.animations
+        && SWITCHED.lock().is_ok_and(|s| {
+            s.as_ref().is_some_and(|(i, was, at)| {
+                *i == id && *was != on && at.elapsed() < crate::motion::BASE * 2
+            })
+        });
+    let knob = div()
+        .relative()
+        .size(px(16.0))
+        .rounded_full()
+        .bg(st.c(|c| c.text))
+        .shadow(st.elev());
+    let slide = |name: &'static str| {
+        (
+            ElementId::NamedInteger(name.into(), u64::from(on)),
+            gpui::Animation::new(crate::motion::FAST).with_easing(gpui::ease_out_quint()),
+        )
+    };
+    let clicked = id.clone();
     crate::kbd::stop_solid(div().id(id), st)
+        .relative()
         .w(px(36.0))
         .h(px(20.0))
         .p(px(2.0))
@@ -2943,20 +2970,38 @@ fn switch(id: impl Into<gpui::ElementId>, on: bool, st: &Style, on_click: Click)
         .when(on, |d| d.justify_end())
         .rounded_full()
         .cursor_pointer()
-        .bg(if on {
+        .bg(if on && !sliding {
             st.c(|c| c.accent)
         } else {
             st.c(|c| c.hover)
         })
         .shadow(st.well())
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .child(
-            div()
-                .size(px(16.0))
-                .rounded_full()
-                .bg(st.c(|c| c.text))
-                .shadow(st.elev()),
-        )
+        .on_click(move |_, window, cx| {
+            if let Ok(mut s) = SWITCHED.lock() {
+                *s = Some((clicked.clone(), on, std::time::Instant::now()));
+            }
+            on_click(window, cx)
+        })
+        .map(|d| {
+            if !sliding {
+                return d.child(knob);
+            }
+            // The accent fades in or out under the knob on its way across.
+            let (tint_id, tint) = slide("switch-tint");
+            let (knob_id, across) = slide("switch-knob");
+            let from = if on { -16.0 } else { 16.0 };
+            d.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_full()
+                    .bg(st.c(|c| c.accent))
+                    .with_animation(tint_id, tint, move |el, v| {
+                        el.opacity(if on { v } else { 1.0 - v })
+                    }),
+            )
+            .child(knob.with_animation(knob_id, across, move |el, v| el.left(px(from * (1.0 - v)))))
+        })
         .into_any_element()
 }
 

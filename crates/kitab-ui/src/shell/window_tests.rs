@@ -1185,6 +1185,194 @@ fn tabs_are_all_as_wide(cx: &mut TestAppContext) {
     assert_eq!(seen.len(), 3, "{seen:?}");
 }
 
+/// Draw until nothing in the tabs moves, noting `see` at each frame.
+fn frames<T>(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    see: impl Fn(&mut VisualTestContext) -> T,
+) -> Vec<T> {
+    let mut out = Vec::new();
+    for _ in 0..200 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        out.push(see(cx));
+        if ws.read_with(cx, |ws, _| {
+            ws.tab_ghosts.is_empty() && ws.tab_widen.is_none() && ws.fresh_tabs.is_empty()
+        }) {
+            return out;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    panic!("the tabs never settled");
+}
+
+/// `at` goes one way, between `before` and `end`, with `slack`.
+fn glides(at: &[f32], before: f32, end: f32, slack: f32, what: &str) {
+    let what = format!("{what}: {before}, {at:?}, {end}");
+    let (lo, hi) = (before.min(end) - slack, before.max(end) + slack);
+    assert!(at.iter().all(|x| (lo..=hi).contains(x)), "path, {what}");
+    let dir = if end < before { -1.0 } else { 1.0 };
+    let onward = at.windows(2).all(|w| (w[1] - w[0]) * dir >= -1.5);
+    assert!(onward, "way, {what}");
+}
+
+/// Tabs in the sidebar close, open and get pinned without the rows after
+/// them jumping, and the list always has just the room it takes.
+#[gpui::test]
+fn sidebar_tabs_glide(cx: &mut TestAppContext) {
+    crate::motion::set_on_screen();
+    let (ws, cx) = window(cx, false, |st| st.tabs = TabsAt::Sidebar);
+    for i in 0..5 {
+        open(&ws, &format!("{i}.pdf"), cx);
+    }
+    cx.update(|_, cx| cx.global_mut::<Style>().animations = true);
+    ws.update(cx, |ws, _| ws.fresh_tabs.clear());
+    settle(cx);
+    type Change<'a> = &'a dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+    let changes: [(&str, Change); 6] = [
+        ("pin the first", &|ws, _, cx| ws.pin_tab(2, cx)),
+        ("pin another", &|ws, _, cx| ws.pin_tab(4, cx)),
+        ("close", &|ws, window, cx| ws.force_close_tab(2, window, cx)),
+        ("open", &|ws, window, cx| {
+            ws.open_tab(in_crate("new.pdf"), window, cx)
+        }),
+        ("unpin", &|ws, _, cx| ws.unpin_tab(0, cx)),
+        ("close the last pinned", &|ws, window, cx| {
+            ws.force_close_tab(0, window, cx)
+        }),
+    ];
+    for (what, change) in changes {
+        let see = |cx: &mut VisualTestContext| {
+            let list = cx.debug_bounds("vtabs").expect("the list").size.height;
+            let room = cx.debug_bounds("vtabs-room").expect("its room").size.height;
+            (f32::from(list), f32::from(room))
+        };
+        let before = see(cx);
+        ws.update_in(cx, |ws, window, cx| change(ws, window, cx));
+        let at = frames(&ws, cx, see);
+        settle(cx);
+        let end = see(cx);
+        for (list, room) in &at {
+            assert!((list + VTABS_FOOT - room).abs() < 1.1, "{what}: {at:?}");
+        }
+        let rooms: Vec<f32> = at.iter().map(|a| a.1).collect();
+        // Pinning takes a row out as it puts one in: about as tall throughout.
+        glides(&rooms, before.1, end.1, 14.0, what);
+    }
+}
+
+/// Pinning, unpinning and closing pinned tabs: the strip after them glides.
+#[gpui::test]
+fn pinned_tabs_glide(cx: &mut TestAppContext) {
+    crate::motion::set_on_screen();
+    let (ws, cx) = window(cx, false, |_| {});
+    cx.simulate_resize(size(px(1920.0), px(860.0)));
+    for i in 0..5 {
+        open(&ws, &format!("{i}.pdf"), cx);
+    }
+    cx.update(|_, cx| cx.global_mut::<Style>().animations = true);
+    ws.update(cx, |ws, _| ws.fresh_tabs.clear());
+    settle(cx);
+    let left = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |ws, _| f32::from(ws.tab_scroll.bounds().left()))
+    };
+    type Change<'a> = &'a dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>);
+    let changes: [(&str, Change); 6] = [
+        ("pin the first", &|ws, _, cx| ws.pin_tab(2, cx)),
+        ("pin another", &|ws, _, cx| ws.pin_tab(4, cx)),
+        ("unpin", &|ws, _, cx| ws.unpin_tab(0, cx)),
+        ("pin again", &|ws, _, cx| ws.pin_tab(1, cx)),
+        ("close one", &|ws, window, cx| {
+            ws.force_close_tab(0, window, cx)
+        }),
+        ("close the last", &|ws, window, cx| {
+            ws.force_close_tab(0, window, cx)
+        }),
+    ];
+    for (what, change) in changes {
+        let before = left(cx);
+        ws.update_in(cx, |ws, window, cx| change(ws, window, cx));
+        let at = frames(&ws, cx, left);
+        settle(cx);
+        let end = left(cx);
+        assert!((end - before).abs() > 100.0, "{what}: {before} to {end}");
+        glides(&at, before, end, 1.5, what);
+        // Its last step is a small one.
+        if at.len() > 6 {
+            assert!(
+                (at[at.len() - 2] - end).abs() < 6.0,
+                "{what}: {at:?}, {end}"
+            );
+        }
+    }
+}
+
+/// The bar over picked cards leaves as it came, then is gone.
+#[gpui::test]
+fn the_pick_bar_leaves_then_goes(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, false, |_| {});
+    cx.update(|_, cx| cx.global_mut::<Style>().animations = true);
+    let shown = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        // (GPUI keeps the bounds of what is no longer drawn.)
+        cx.debug_bounds("home-pick-bar").is_some() && ws.read_with(cx, |ws, _| ws.picks_bar())
+    };
+    let book = in_crate("a.pdf");
+    assert!(!shown(cx));
+    ws.update(cx, |ws, cx| ws.pick_toggle(&book, cx));
+    assert!(shown(cx));
+    ws.update(cx, |ws, cx| ws.pick_none(cx));
+    assert!(shown(cx), "on its way out");
+    // Picked again meanwhile: it stays.
+    ws.update(cx, |ws, cx| ws.pick_toggle(&book, cx));
+    assert!(shown(cx));
+    cx.executor().advance_clock(crate::motion::BASE * 2);
+    cx.run_until_parked();
+    assert!(shown(cx), "still picked");
+    ws.update(cx, |ws, cx| ws.pick_none(cx));
+    assert!(shown(cx));
+    cx.executor().advance_clock(crate::motion::BASE * 2);
+    cx.run_until_parked();
+    assert!(!shown(cx), "gone");
+}
+
+/// A deleted row stays among the others while it closes, then goes.
+#[gpui::test]
+fn a_deleted_row_closes_in_its_place(cx: &mut TestAppContext) {
+    let (ws, _) = window(cx, false, |_| {});
+    let id = ws.entity_id();
+    let mut rows = LeavingRows::<char>::default();
+    let drawn = |rows: &LeavingRows<char>| {
+        for i in 0..4 {
+            rows.heights.borrow_mut().insert(i, 30.0);
+        }
+    };
+    let shown = |rows: &mut LeavingRows<char>, now: &str| -> String {
+        rows.with(id, now.chars().collect())
+            .into_iter()
+            .map(|(c, gone)| {
+                if gone.is_some() {
+                    c.to_ascii_uppercase()
+                } else {
+                    c
+                }
+            })
+            .collect()
+    };
+    drawn(&rows);
+    rows.leave(id, 1, 'b');
+    assert_eq!(shown(&mut rows, "acd"), "aBcd");
+    // Another before it, and the last, meanwhile.
+    drawn(&rows);
+    rows.leave(id, 0, 'a');
+    assert_eq!(shown(&mut rows, "cd"), "ABcd");
+    drawn(&rows);
+    rows.leave(id, 1, 'd');
+    assert_eq!(shown(&mut rows, "c"), "ABcD");
+    std::thread::sleep(crate::motion::BASE);
+    assert_eq!(shown(&mut rows, "c"), "c");
+}
+
 /// Home and back leaves the tabs where they were, though Home has fewer
 /// buttons in the title bar.
 #[gpui::test]
@@ -1208,6 +1396,100 @@ fn tabs_keep_their_width_on_home(cx: &mut TestAppContext) {
             ws.update_in(cx, |ws, window, cx| ws.activate(n - 1, window, cx));
             settle(cx);
             assert_eq!(place(cx), before, "{n} at {width}: back");
+        }
+    }
+}
+
+/// Closed tabs narrow away without a jump: the tab after them never moves
+/// back and is in its final place before they're gone, and the strip never
+/// gets narrower than it ends up.
+#[gpui::test]
+fn closing_tabs_glide(cx: &mut TestAppContext) {
+    // Roomy (the tabs keep their width), sharing (they widen), scrolled to
+    // the end and then fitting, and scrolled throughout. The scroll arrows
+    // leave when the rest fits, which gives the strip their room at once.
+    for (n, start, slack) in [
+        (3, 1920.0, 2.0),
+        (4, 1180.0, 2.0),
+        (7, 1180.0, 60.0),
+        (14, 1180.0, 2.0),
+    ] {
+        // The first in the strip, and ones in the middle.
+        for ix in [0, 1] {
+            let mut own = cx.clone();
+            let (ws, cx) = window(&mut own, false, |_| {});
+            cx.simulate_resize(size(px(start), px(860.0)));
+            for i in 0..n {
+                open(&ws, &format!("{i}.pdf"), cx);
+            }
+            let left = |name, cx: &mut VisualTestContext| {
+                f32::from(cx.debug_bounds(name).expect(name).left())
+            };
+            let strip = |cx: &mut VisualTestContext| {
+                ws.read_with(cx, |ws, _| f32::from(ws.tab_scroll.bounds().size.width))
+            };
+            let (was, now) = [("tab-2", "tab-0"), ("tab-3", "tab-1")][ix];
+            if ix + 2 >= n {
+                continue;
+            }
+            let before = left(was, cx);
+            cx.update(|_, cx| cx.global_mut::<Style>().animations = true);
+            // Just opened, they would all grow in now.
+            ws.update(cx, |ws, _| ws.fresh_tabs.clear());
+            // Two at once: each has its own way out.
+            ws.update_in(cx, |ws, window, cx| {
+                ws.force_close_tab(ix, window, cx);
+                ws.force_close_tab(ix, window, cx);
+            });
+            assert_eq!(ws.read_with(cx, |ws, _| ws.tab_ghosts.len()), 2);
+            let (mut at, mut widths) = (Vec::new(), Vec::new());
+            for _ in 0..200 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+                at.push(left(now, cx));
+                widths.push(strip(cx));
+                if ws.read_with(cx, |ws, _| {
+                    ws.tab_ghosts.is_empty() && ws.tab_widen.is_none()
+                }) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            assert!(
+                ws.read_with(cx, |ws, _| ws.tab_ghosts.is_empty()),
+                "they went"
+            );
+            settle(cx);
+            let (end, room) = (left(now, cx), strip(cx));
+            let what = format!("{n} tabs, {ix}: {before}, {at:?}, {end}; strip {widths:?}, {room}");
+            // However late the first frame: on the way from there to here.
+            let (lo, hi) = (before.min(end) - slack, before.max(end) + slack);
+            assert!(at.iter().all(|x| (lo..=hi).contains(x)), "path: {what}");
+            // One way only (either: a scrolled strip can come from the left).
+            let dir = (end - at[0]).signum();
+            assert!(
+                at.windows(2).all(|w| (w[1] - w[0]) * dir >= -1.5),
+                "way: {what}"
+            );
+            assert!(widths.iter().all(|w| *w >= room - 2.0), "strip: {what}");
+            // The last frame of another: nothing is left to jump.
+            if n > 4 {
+                let nearly =
+                    std::time::Instant::now() - (crate::motion::BASE - Duration::from_millis(12));
+                ws.update_in(cx, |ws, window, cx| {
+                    ws.force_close_tab(0, window, cx);
+                    ws.tab_ghosts[0].run.started = Some(nearly);
+                    if let Some((_, run)) = &mut ws.tab_widen {
+                        run.started = Some(nearly);
+                    }
+                });
+                cx.run_until_parked();
+                let last = left("tab-0", cx);
+                std::thread::sleep(Duration::from_millis(15));
+                settle(cx);
+                let gone = left("tab-0", cx);
+                assert!((last - gone).abs() < 2.0, "end: {last}, {gone}; {what}");
+            }
         }
     }
 }

@@ -12,11 +12,12 @@ use super::{Workspace, series};
 use crate::icons::icon;
 use crate::library::RecentItem;
 use crate::menu::MenuItem;
+use crate::motion;
 use crate::style::Style;
 use crate::tooltip::Tip;
 use gpui::{
-    AnyElement, AppContext, ClickEvent, Context, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, AppContext, ClickEvent, Context, ElementId, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder, px, svg,
 };
 use kitab_os::trash::move_to_trash;
@@ -31,6 +32,16 @@ pub(super) struct Picked {
     anchor: Option<PathBuf>,
     /// The shelf they were picked on; another shelf lets them go.
     shelf: u64,
+}
+
+/// The bar's rise when the first card is picked, and its way out.
+#[derive(Default)]
+pub(super) struct BarMotion {
+    /// What it last showed (cards picked, all of them) and Home's serial.
+    shown: Option<(usize, bool, u64)>,
+    /// Leaving, with what it showed.
+    pub(super) leaving: Option<(usize, bool)>,
+    serial: u64,
 }
 
 /// What a bulk action does to each book.
@@ -124,6 +135,12 @@ impl Workspace {
             self.home_pick.anchor = None;
             cx.notify();
         }
+    }
+
+    /// The bar shows, or is on its way out.
+    #[cfg(test)]
+    pub(super) fn picks_bar(&self) -> bool {
+        self.pick_bar_motion.shown.is_some() || self.pick_bar_motion.leaving.is_some()
     }
 
     fn pick_all(&mut self, cx: &mut Context<Self>) {
@@ -328,11 +345,36 @@ impl Workspace {
 
     /// The bar over the cards while any are picked.
     pub(super) fn pick_bar(&mut self, st: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.picking() {
-            return None;
-        }
-        let n = self.home_pick.set.len();
-        let all = n == self.home_slice().len();
+        let bar = &self.pick_bar_motion;
+        let (n, all) = if self.picking() {
+            let n = self.home_pick.set.len();
+            let all = n == self.home_slice().len();
+            let new = bar.shown.is_none() || bar.leaving.is_some();
+            let serial = bar.serial + u64::from(new);
+            self.pick_bar_motion = BarMotion {
+                shown: Some((n, all, self.home_serial)),
+                leaving: None,
+                serial,
+            };
+            (n, all)
+        } else {
+            // Not when Home was left meanwhile: it's a new visit.
+            if let Some((n, all, home)) = self.pick_bar_motion.shown.take()
+                && home == self.home_serial
+                && st.animations
+            {
+                self.pick_bar_motion.leaving = Some((n, all));
+                let serial = self.pick_bar_motion.serial;
+                self.after(motion::EXIT_BASE, cx, move |ws, _| {
+                    if ws.pick_bar_motion.serial == serial {
+                        ws.pick_bar_motion.leaving = None;
+                    }
+                });
+            }
+            self.pick_bar_motion.leaving?
+        };
+        let leaving = self.pick_bar_motion.leaving.is_some();
+        let serial = self.pick_bar_motion.serial;
         let tool = |id: &'static str, label: &'static str, ico: &'static str| {
             crate::kbd::stop(div().id(id), st)
                 .h(st.px(|m| m.control_height))
@@ -362,6 +404,8 @@ impl Workspace {
             .collect();
         let bar = div()
             .id("home-pick-bar")
+            .debug_selector(|| "home-pick-bar".into())
+            .relative()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
@@ -463,7 +507,18 @@ impl Workspace {
                             .size(px(14.0))
                             .text_color(st.c(|c| c.muted)),
                     ),
-            );
+            )
+            // On its way out nothing is picked: its buttons do nothing.
+            .when(leaving, |d| d.child(div().absolute().inset_0().occlude()));
+        let from = motion::From::Below(10.0);
+        let bar = if leaving {
+            let id = ElementId::NamedInteger("pick-bar-out".into(), serial);
+            motion::exit(bar, id, from, motion::EXIT_BASE)
+        } else {
+            let id = ElementId::NamedInteger("pick-bar-in".into(), serial);
+            let delay = std::time::Duration::ZERO;
+            motion::enter(bar, id, st.animations, from, motion::BASE, delay)
+        };
         Some(
             div()
                 .absolute()

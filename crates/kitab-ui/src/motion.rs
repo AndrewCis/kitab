@@ -11,7 +11,7 @@ use gpui::{
     Animation, AnimationExt, AnyElement, ElementId, IntoElement, Styled, ease_out_quint, px,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Whether the window is on screen yet. Until it is (it opens cloaked, see
 /// lib.rs), entrances finish at once: the window appears whole, with nothing
@@ -127,37 +127,6 @@ where
     .into_any_element()
 }
 
-/// Open `el` from nothing to `full` px wide (tabs): the mirror of a closing
-/// tab, which narrows to nothing, so what follows it glides aside instead of
-/// jumping. `full` is a cap, so a tab narrower than it settles at its own
-/// width. `el` should clip its content (`overflow_hidden`).
-pub fn grow_in<E>(
-    el: E,
-    id: impl Into<ElementId>,
-    on: bool,
-    full: f32,
-    duration: Duration,
-) -> AnyElement
-where
-    E: IntoElement + Styled + 'static,
-{
-    if !on {
-        return el.into_any_element();
-    }
-    let id: ElementId = id.into();
-    let duration = if started_offscreen(&id) {
-        Duration::from_millis(1)
-    } else {
-        duration
-    };
-    el.with_animation(
-        id,
-        Animation::new(duration).with_easing(ease_out_quint()),
-        move |el, v| el.max_w(px(full * v)),
-    )
-    .into_any_element()
-}
-
 /// The reverse of [`enter`]: fade and slide out, ending invisible. The owner
 /// removes the element when `duration` has passed.
 pub fn exit<E>(el: E, id: impl Into<ElementId>, from: From, duration: Duration) -> AnyElement
@@ -196,6 +165,82 @@ where
         move |el, v| el.opacity(from + (to - from) * v),
     )
     .into_any_element()
+}
+
+/// How long something may wait for its first frame before its motion is
+/// given up: it changed while out of sight, and playing it later would puzzle.
+const START_WITHIN: Duration = Duration::from_millis(600);
+
+/// Something opening or closing among others that move along with it (a tab, a
+/// row): how far it is, worked out as they're drawn. Its [`BASE`] starts at
+/// the first frame that draws it, as what it opens can take a while to show.
+#[derive(Clone, Copy, Debug)]
+pub struct Run {
+    since: Instant,
+    pub(crate) started: Option<Instant>,
+}
+
+impl Default for Run {
+    fn default() -> Self {
+        Self {
+            since: Instant::now(),
+            started: None,
+        }
+    }
+}
+
+impl Run {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// At each frame: whether it still has some way to go.
+    pub fn step(&mut self) -> bool {
+        if self.started.is_none() && self.since.elapsed() > START_WITHIN {
+            return false;
+        }
+        self.started.get_or_insert_with(Instant::now);
+        self.at() < 1.0
+    }
+
+    fn at(&self) -> f32 {
+        self.started.map_or(0.0, |s| {
+            (s.elapsed().as_secs_f32() / BASE.as_secs_f32()).min(1.0)
+        })
+    }
+
+    /// How far it has opened, 0 to 1.
+    pub fn opened(&self) -> f32 {
+        ease_out_quint()(self.at())
+    }
+
+    /// How far it has gone, 0 to 1. A gentler ease-out than an entrance's:
+    /// that one covers a third of the way in its first frame, which on
+    /// something wide reads as a jump.
+    pub fn gone(&self) -> f32 {
+        1.0 - (1.0 - self.at()).powi(3)
+    }
+
+    /// What is left of it, 1 to 0.
+    pub fn left(&self) -> f32 {
+        1.0 - self.gone()
+    }
+}
+
+/// Whether the window is on screen (see [`ON_SCREEN`]).
+pub fn on_screen() -> bool {
+    ON_SCREEN.load(Ordering::Relaxed)
+}
+
+/// Draws the view it's in again on the next frame, for a [`Run`] shown where
+/// there's no window to ask.
+pub fn next_frame() -> impl IntoElement {
+    gpui::canvas(
+        |_, window, _| window.request_animation_frame(),
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_0()
 }
 
 /// The delay of item `ix` in a staggered list.

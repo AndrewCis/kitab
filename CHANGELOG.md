@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Closing a tab is smoother**: it fades as it narrows, the other tabs glide into its place without a jump at the end, and closing several quickly animates each one. Tabs in the sidebar open and close the same way, and so do pinned tabs, and tabs being pinned or unpinned.
+- **More things move into place instead of snapping**: the bar over picked books on Home, a deleted mark or bookmark, the switches in Settings, and the list of search results.
+
 ### Fixed
 - **Tabs keep their width when you go to Home and back**; they changed size because Home has fewer buttons in the title bar.
 

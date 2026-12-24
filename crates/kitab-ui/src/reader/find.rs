@@ -163,6 +163,12 @@ pub(super) struct FindState {
     /// The list of every hit under the bar is showing. Stays open while
     /// reading, and across closing and opening the bar.
     pub list_open: bool,
+    /// Its button hid it: it plays its exit, then goes.
+    list_closing: bool,
+    /// Times its button showed or hid it, and when it last did. It moves
+    /// only then, not each time a query finds something.
+    list_serial: u64,
+    list_toggled: Option<std::time::Instant>,
     pub list_scroll: UniformListScrollHandle,
 }
 
@@ -188,6 +194,9 @@ impl FindState {
             done: true,
             generation: 0,
             list_open: false,
+            list_closing: false,
+            list_serial: 0,
+            list_toggled: None,
             list_scroll: UniformListScrollHandle::new(),
         }
     }
@@ -868,6 +877,23 @@ impl Reader {
     /// The bar's list button: show or hide every hit in a list.
     fn toggle_results_list(&mut self, cx: &mut Context<Self>) {
         self.find.list_open = !self.find.list_open;
+        self.find.list_serial += 1;
+        self.find.list_toggled = Some(std::time::Instant::now());
+        self.find.list_closing = !self.find.list_open && crate::style::Style::get(cx).animations;
+        if self.find.list_closing {
+            let serial = self.find.list_serial;
+            let timer = cx.background_executor().timer(motion::EXIT_FAST);
+            cx.spawn(async move |this, cx| {
+                timer.await;
+                let _ = this.update(cx, |r, cx| {
+                    if r.find.list_serial == serial {
+                        r.find.list_closing = false;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         if self.find.list_open
             && let Some(n) = self.find.current_number()
         {
@@ -882,7 +908,11 @@ impl Reader {
     /// match in bold. A click goes there; the list stays (GitHub #99).
     fn results_list(&self, st: &Style, cx: &mut Context<Self>) -> Option<AnyElement> {
         let f = &self.find;
-        if !f.list_open || f.closing || f.query.trim().is_empty() || f.total == 0 {
+        if !(f.list_open || f.list_closing)
+            || f.closing
+            || f.query.trim().is_empty()
+            || f.total == 0
+        {
             return None;
         }
         let count: usize = f.hits.values().map(Vec::len).sum();
@@ -912,23 +942,32 @@ impl Reader {
         )
         .track_scroll(f.list_scroll.clone())
         .size_full();
-        Some(
-            div()
-                .id("find-results")
-                .w(px(BAR_W))
-                .h(px(height))
-                .p(px(6.0))
-                .rounded(px(12.0))
-                .bg(st.c(|c| c.raised))
-                .shadow(st.float())
-                .border_1()
-                .border_color(st.c(|c| c.line))
-                // Clicks and the wheel are the list's, not the page's below.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                .child(list)
-                .into_any_element(),
-        )
+        let list = div()
+            .id("find-results")
+            .relative()
+            .w(px(BAR_W))
+            .h(px(height))
+            .p(px(6.0))
+            .rounded(px(12.0))
+            .bg(st.c(|c| c.raised))
+            .shadow(st.float())
+            .border_1()
+            .border_color(st.c(|c| c.line))
+            // Clicks and the wheel are the list's, not the page's below.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .child(list);
+        let id = |name: &'static str| ElementId::NamedInteger(name.into(), f.list_serial);
+        let from = motion::From::Above(4.0);
+        Some(if f.list_closing {
+            motion::exit(list, id("find-list-out"), from, motion::EXIT_FAST)
+        } else {
+            let just = f
+                .list_toggled
+                .is_some_and(|at| at.elapsed() < motion::BASE * 2);
+            let (on, delay) = (st.animations && just, Duration::ZERO);
+            motion::enter(list, id("find-list-in"), on, from, motion::FAST, delay)
+        })
     }
 
     fn result_row(
