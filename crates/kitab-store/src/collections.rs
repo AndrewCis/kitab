@@ -63,7 +63,7 @@ fn shown_title<'a>(title: Option<&'a str>, path: &'a Path) -> std::borrow::Cow<'
         Some(t) => std::borrow::Cow::Borrowed(t),
         None => path
             .file_name()
-            .map_or_else(|| std::borrow::Cow::Borrowed(""), |n| n.to_string_lossy()),
+            .map_or(std::borrow::Cow::Borrowed(""), |n| n.to_string_lossy()),
     }
 }
 

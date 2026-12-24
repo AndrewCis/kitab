@@ -29,7 +29,7 @@ fn px_per_weight(heights: &[Option<f32>], weights: &[f32]) -> Option<f32> {
             w += wi;
         }
     }
-    (w > 0.0 && h > 0.0).then(|| h / w)
+    (w > 0.0 && h > 0.0).then_some(h / w)
 }
 
 /// An item's height: as measured, else estimated.
