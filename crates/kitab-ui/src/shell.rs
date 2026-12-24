@@ -334,6 +334,9 @@ pub struct Workspace {
     /// Kitab draws its own window buttons (`own_window_buttons`), as of
     /// the latest frame.
     own_buttons: bool,
+    /// The window has its own frame, as on macOS and most Linux desktops.
+    #[cfg(test)]
+    framed: bool,
     /// Too many panics: the window shows only "restart", and closing it
     /// keeps the unsaved work for the next start.
     crashed: bool,
@@ -366,6 +369,11 @@ pub struct Workspace {
     /// How many tabs there were last frame: the strip's measured width is
     /// for that many.
     tab_n: usize,
+    /// They were crowded then: the strip already took all its room.
+    tab_crowded: bool,
+    /// The tabs changed width while some were closing: line the strip up on
+    /// a tab's edge once they're gone.
+    tab_realign: bool,
     /// Tabs pinned to the front of the strip: always the first this many
     /// (`MAX_PINNED` at most), drawn before the strip's scrolling part.
     pinned_n: usize,
@@ -578,6 +586,8 @@ impl Workspace {
             side_search: side_search::SideSearch::new(cx),
             panics_in_row: 0,
             own_buttons: own_window_buttons(window),
+            #[cfg(test)]
+            framed: false,
             crashed: false,
             style_serial: 0,
             _style_watch: cx.observe_global::<Style>(|ws, _| ws.style_serial += 1),
@@ -599,6 +609,8 @@ impl Workspace {
             left_tab: None,
             tab_w: 0.0,
             tab_n: 0,
+            tab_crowded: false,
+            tab_realign: false,
             pinned_n: 0,
             tab_snap: None,
             tab_glide: None,
@@ -2301,7 +2313,9 @@ impl Workspace {
         // three frames of tabs changing width to settle. Crowded, the strip
         // takes the room, so start from that; the next frame refines it by
         // a pixel or two.
-        let stale = self.tabs.len() != self.tab_n;
+        // Crowded already, it had all the room, and the measure still holds.
+        let stale = self.tabs.len() != self.tab_n && !self.tab_crowded;
+        self.tab_crowded = crowded;
         self.tab_n = self.tabs.len();
         let strip_w = if stale && crowded { room } else { measured };
         let tab_w = if crowded && strip_w > 0.0 {
@@ -2324,7 +2338,13 @@ impl Workspace {
         // Lined up at once, with this frame's width (the snap needs no
         // layout), and again on the next frame if the width was still
         // settling.
-        if self.reveal_tab && crowded && strip_w > 0.0 {
+        let closing = self.tab_ghosts.iter().any(|g| !g.pinned);
+        if self.reveal_tab && crowded && closing {
+            // The sums below are for tabs in their places: done now, they'd
+            // shift the strip by the closing ones' width.
+            self.tab_realign |= resized;
+            cx.notify();
+        } else if self.reveal_tab && crowded && strip_w > 0.0 {
             // Snap so the strip starts on a tab's edge with the active tab in
             // view (GPUI's scroll_to_item does nothing for a tab already in
             // view, which left half a tab showing after a resize). Only here,
@@ -2342,7 +2362,7 @@ impl Workspace {
                 // is (it used to snap to a tab's edge, shifting every tab by
                 // up to half a tab). A resize, or a tab out of view, lines
                 // the strip up on a tab's edge with the tab in view.
-                let x = if in_view && !resized {
+                let x = if in_view && !resized && !self.tab_realign {
                     None
                 } else {
                     let mut first = (off / step).round().max(0.0) as usize;
@@ -2353,7 +2373,14 @@ impl Workspace {
                     }
                     Some((first as f32 * step).min(max))
                 };
-                if let Some(x) = x {
+                if let Some(x) = x
+                    && std::mem::take(&mut self.tab_realign)
+                {
+                    // In sight all along, so it moves there.
+                    let max = f32::from(self.tab_scroll.max_offset().width);
+                    self.tab_glide = Some((x.min(max), None));
+                    self.tab_snap = None;
+                } else if let Some(x) = x {
                     self.tab_scroll.set_offset(gpui::point(px(-x), px(0.0)));
                     // A tab sliding in is narrower for a few frames and GPUI
                     // clamps the offset to that: hold it until it sticks.
@@ -5223,6 +5250,10 @@ impl Workspace {
         #[cfg(debug_assertions)]
         debug_panic();
         self.own_buttons = own_window_buttons(window);
+        #[cfg(test)]
+        {
+            self.own_buttons &= !self.framed;
+        }
         let st = Style::get(cx).clone();
         kitab_os::trace::mark("frame");
         if let Some(last) = &self.ui_trace {
@@ -6013,7 +6044,7 @@ impl Workspace {
         if Style::get(cx).animations {
             let id = self.tabs[from].entity_id();
             self.fresh_tabs.retain(|(i, _)| *i != id);
-            self.fresh_tabs.push((id, motion::Run::new()));
+            self.fresh_tabs.push((id, motion::Run::moved()));
         }
     }
 

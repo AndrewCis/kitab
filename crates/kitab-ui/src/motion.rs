@@ -178,6 +178,11 @@ const START_WITHIN: Duration = Duration::from_millis(600);
 pub struct Run {
     since: Instant,
     pub(crate) started: Option<Instant>,
+    /// It opens as fast as another closes (see [`Run::moved`]).
+    moved: bool,
+    /// How far through its time it is, 0 to 1, as of this frame: all that is
+    /// drawn from it in one frame agrees, however long the frame takes.
+    at: f32,
 }
 
 impl Default for Run {
@@ -185,6 +190,8 @@ impl Default for Run {
         Self {
             since: Instant::now(),
             started: None,
+            moved: false,
+            at: 0.0,
         }
     }
 }
@@ -194,31 +201,39 @@ impl Run {
         Self::default()
     }
 
+    /// One that opens where it goes as it closes where it was: on the same
+    /// curve, so together they take the same room throughout.
+    pub fn moved() -> Self {
+        Self {
+            moved: true,
+            ..Self::default()
+        }
+    }
+
     /// At each frame: whether it still has some way to go.
     pub fn step(&mut self) -> bool {
         if self.started.is_none() && self.since.elapsed() > START_WITHIN {
             return false;
         }
-        self.started.get_or_insert_with(Instant::now);
-        self.at() < 1.0
-    }
-
-    fn at(&self) -> f32 {
-        self.started.map_or(0.0, |s| {
-            (s.elapsed().as_secs_f32() / BASE.as_secs_f32()).min(1.0)
-        })
+        let started = self.started.get_or_insert_with(Instant::now);
+        self.at = (started.elapsed().as_secs_f32() / BASE.as_secs_f32()).min(1.0);
+        self.at < 1.0
     }
 
     /// How far it has opened, 0 to 1.
     pub fn opened(&self) -> f32 {
-        ease_out_quint()(self.at())
+        if self.moved {
+            self.gone()
+        } else {
+            ease_out_quint()(self.at)
+        }
     }
 
     /// How far it has gone, 0 to 1. A gentler ease-out than an entrance's:
     /// that one covers a third of the way in its first frame, which on
     /// something wide reads as a jump.
     pub fn gone(&self) -> f32 {
-        1.0 - (1.0 - self.at()).powi(3)
+        1.0 - (1.0 - self.at).powi(3)
     }
 
     /// What is left of it, 1 to 0.

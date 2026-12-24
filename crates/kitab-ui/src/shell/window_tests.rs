@@ -1256,8 +1256,8 @@ fn sidebar_tabs_glide(cx: &mut TestAppContext) {
             assert!((list + VTABS_FOOT - room).abs() < 1.1, "{what}: {at:?}");
         }
         let rooms: Vec<f32> = at.iter().map(|a| a.1).collect();
-        // Pinning takes a row out as it puts one in: about as tall throughout.
-        glides(&rooms, before.1, end.1, 14.0, what);
+        // Pinning takes a row out as it puts one in: as tall throughout.
+        glides(&rooms, before.1, end.1, 1.5, what);
     }
 }
 
@@ -1414,10 +1414,12 @@ fn closing_tabs_glide(cx: &mut TestAppContext) {
         (7, 1180.0, 60.0),
         (14, 1180.0, 2.0),
     ] {
-        // The first in the strip, and ones in the middle.
-        for ix in [0, 1] {
+        // The first in the strip, and ones in the middle; with Kitab's own
+        // window buttons and without.
+        for (ix, framed) in [(0, false), (1, false), (0, true), (1, true)] {
             let mut own = cx.clone();
             let (ws, cx) = window(&mut own, false, |_| {});
+            ws.update(cx, |ws, _| ws.framed = framed);
             cx.simulate_resize(size(px(start), px(860.0)));
             for i in 0..n {
                 open(&ws, &format!("{i}.pdf"), cx);
@@ -1461,7 +1463,9 @@ fn closing_tabs_glide(cx: &mut TestAppContext) {
             );
             settle(cx);
             let (end, room) = (left(now, cx), strip(cx));
-            let what = format!("{n} tabs, {ix}: {before}, {at:?}, {end}; strip {widths:?}, {room}");
+            let what = format!(
+                "{n} tabs, {ix}, {framed}: {before}, {at:?}, {end}; strip {widths:?}, {room}"
+            );
             // However late the first frame: on the way from there to here.
             let (lo, hi) = (before.min(end) - slack, before.max(end) + slack);
             assert!(at.iter().all(|x| (lo..=hi).contains(x)), "path: {what}");
