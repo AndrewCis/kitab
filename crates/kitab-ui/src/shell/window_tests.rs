@@ -1185,6 +1185,33 @@ fn tabs_are_all_as_wide(cx: &mut TestAppContext) {
     assert_eq!(seen.len(), 3, "{seen:?}");
 }
 
+/// Home and back leaves the tabs where they were, though Home has fewer
+/// buttons in the title bar.
+#[gpui::test]
+fn tabs_keep_their_width_on_home(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, false, |_| {});
+    for n in 1..=12 {
+        open(&ws, &format!("{n}.pdf"), cx);
+        for width in [900.0, 1180.0, 1500.0, 1920.0] {
+            cx.simulate_resize(size(px(width), px(860.0)));
+            settle(cx);
+            let place = |cx: &mut VisualTestContext| {
+                let all: Vec<_> = (0..n)
+                    .map(|i| cx.debug_bounds(Box::leak(format!("tab-{i}").into_boxed_str())))
+                    .collect();
+                (all, ws.read_with(cx, |ws, _| ws.tab_scroll.bounds()))
+            };
+            let before = place(cx);
+            ws.update_in(cx, |ws, window, cx| ws.show_home(window, cx));
+            settle(cx);
+            assert_eq!(place(cx), before, "{n} at {width}: Home");
+            ws.update_in(cx, |ws, window, cx| ws.activate(n - 1, window, cx));
+            settle(cx);
+            assert_eq!(place(cx), before, "{n} at {width}: back");
+        }
+    }
+}
+
 /// The last tab, in front, is wholly in view: the strip is at its end, with
 /// no sign of more tabs that way.
 #[gpui::test]

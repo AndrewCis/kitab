@@ -6,12 +6,13 @@
 //! slot, so the tab strip shares what's left and scrolls as before.
 
 use super::{Workspace, icon_button};
+use crate::reader::Reader;
 use crate::reader::tools::{Click, ToolButton};
 use crate::style::Style;
 use crate::toolbar::Tool;
 use crate::tooltip::Tip;
 use gpui::{
-    AnyElement, Context, Focusable, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
@@ -31,11 +32,39 @@ fn on_home(t: Tool) -> bool {
     matches!(t, Tool::Open | Tool::More)
 }
 
+/// The width `buttons` take together, with their margin.
+fn buttons_width(buttons: &[(Tool, ToolButton)], st: &Style) -> f32 {
+    let private = if st.private {
+        st.m().icon_button + 2.0
+    } else {
+        0.0
+    };
+    if buttons.is_empty() && !st.private {
+        return 0.0;
+    }
+    let w: f32 = private
+            + buttons
+            .iter()
+            .map(|(_, b)| if b.icon.is_some() { st.m().icon_button } else { 46.0 } + 2.0)
+            .sum::<f32>();
+    w + 12.0
+}
+
 impl Workspace {
     /// The buttons each shown tool puts up, for the active tab (Home: Open
     /// file and More only).
     fn title_buttons(&self, st: &Style, crowded: bool, cx: &gpui::App) -> Vec<(Tool, ToolButton)> {
-        let reader = self.active_reader();
+        self.title_buttons_for(self.active_reader(), st, crowded, cx)
+    }
+
+    /// [`Self::title_buttons`] as they are with `reader` in front.
+    fn title_buttons_for(
+        &self,
+        reader: Option<&Entity<Reader>>,
+        st: &Style,
+        crowded: bool,
+        cx: &gpui::App,
+    ) -> Vec<(Tool, ToolButton)> {
         let mut out = Vec::new();
         for tool in shown_tools(&st.toolbar, crowded) {
             match reader {
@@ -82,25 +111,26 @@ impl Workspace {
         for (_, b) in self.title_buttons(st, false, cx) {
             (&b.id, b.icon, &b.text, &b.tip, b.on, b.enabled).hash(h);
         }
+        self.title_actions_width(st, false, cx).to_bits().hash(h);
     }
 
-    /// Width the actions take, for the tab strip's arithmetic.
+    /// Width the actions take, for the tab strip's arithmetic. Home has fewer
+    /// of them but keeps the room of the document it was opened from, so the
+    /// tabs don't change width on the way there and back.
     pub(super) fn title_actions_width(&self, st: &Style, crowded: bool, cx: &gpui::App) -> f32 {
-        let buttons = self.title_buttons(st, crowded, cx);
-        let private = if st.private {
-            st.m().icon_button + 2.0
-        } else {
-            0.0
-        };
-        if buttons.is_empty() && !st.private {
-            return 0.0;
+        let own = buttons_width(&self.title_buttons(st, crowded, cx), st);
+        if self.active_reader().is_some() {
+            return own;
         }
-        let w: f32 = private
-            + buttons
+        let back = self
+            .tabs
             .iter()
-            .map(|(_, b)| if b.icon.is_some() { st.m().icon_button } else { 46.0 } + 2.0)
-            .sum::<f32>();
-        w + 12.0
+            .find(|t| Some(t.entity_id()) == self.last_read)
+            .or(self.tabs.first());
+        back.map_or(own, |r| {
+            let buttons = self.title_buttons_for(Some(r), st, crowded, cx);
+            own.max(buttons_width(&buttons, st))
+        })
     }
 
     pub(super) fn title_actions(
@@ -120,6 +150,9 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap(px(2.0))
+            // Home's few keep to the right of the room they have.
+            .min_w(px(self.title_actions_width(st, crowded, cx) - 14.0))
+            .justify_end()
             .mr(px(10.0));
         // Private reading is on: said where it's always seen, and a click
         // turns it off.
