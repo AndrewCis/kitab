@@ -262,6 +262,41 @@ struct Look {
     /// font drawn with. Kitab sized it with the screen's font, which is
     /// often narrower, and the saved look is clipped to the box.
     grow: bool,
+    /// A list box: each line of the text is an option.
+    list: Option<ListLook>,
+}
+
+/// A list box's options, as they show.
+struct ListLook {
+    /// Whether each option is chosen.
+    chosen: Vec<bool>,
+    /// The first one in view, as the file has it (/TI).
+    first: usize,
+    border: f32,
+}
+
+/// What of a list shows in `rows` lines, its options taking `heights` lines
+/// each: the first option, from `list.first` on unless no chosen one would
+/// show, as in Kitab's MuPDF (tools/patch_gpui.py, `mupdf_list_highlights`).
+fn first_shown(list: &ListLook, heights: &[usize], rows: usize) -> usize {
+    let first = list.first.min(heights.len().saturating_sub(1));
+    let mut used = 0;
+    let shows = (first..heights.len()).any(|i| {
+        let fits = used < rows;
+        used += heights[i];
+        fits && list.chosen.get(i) == Some(&true)
+    });
+    let Some(chosen) = list.chosen.iter().position(|c| *c).filter(|_| !shows) else {
+        return first;
+    };
+    // The chosen one on top, or higher up when the list ends before the box.
+    let mut at = chosen.min(heights.len().saturating_sub(1));
+    let mut room = rows.saturating_sub(heights[at..].iter().sum());
+    while at > 0 && heights[at - 1] <= room {
+        at -= 1;
+        room -= heights[at];
+    }
+    at
 }
 
 /// The rectangle of annotation `obj`: its width and height.
@@ -318,6 +353,41 @@ pub(crate) fn draw_widget(
     if text.is_empty() || mupdf_draws(text) {
         return Ok(false);
     }
+    let look = widget_look(obj)?;
+    draw(doc, obj, text, &look)
+}
+
+/// Draw list box `obj` ourselves, its options as `labels` with the `chosen`
+/// ones marked, when MuPDF can't. False, and the look it had stays, when no
+/// font here has all their letters.
+pub(crate) fn draw_list(
+    doc: &mut PdfDocument,
+    obj: &mut PdfObject,
+    labels: &[String],
+    chosen: Vec<bool>,
+) -> Result<bool, String> {
+    if labels.is_empty() {
+        return Ok(false);
+    }
+    let mut look = widget_look(obj)?;
+    look.multiline = true;
+    look.list = Some(ListLook {
+        chosen,
+        first: forms::inheritable(obj, "TI")
+            .and_then(|v| v.as_int().ok())
+            .and_then(|v| usize::try_from(v).ok())
+            .unwrap_or(0),
+        border: border_width(obj),
+    });
+    let labels: Vec<String> = labels
+        .iter()
+        .map(|l| l.replace(['\r', '\n'], " "))
+        .collect();
+    draw(doc, obj, &labels.join("\n"), &look)
+}
+
+/// How the text of form field `obj` sits in its box.
+fn widget_look(obj: &PdfObject) -> Result<Look, String> {
     let (w, h) = rect_size(obj)?;
     let da = forms::inheritable(obj, "DA")
         .and_then(|d| d.as_string().ok())
@@ -325,7 +395,7 @@ pub(crate) fn draw_widget(
     let flags = forms::inheritable(obj, "Ff")
         .and_then(|v| v.as_int().ok())
         .unwrap_or(0);
-    let look = Look {
+    Ok(Look {
         w,
         h,
         size: forms::font_size(obj),
@@ -344,8 +414,8 @@ pub(crate) fn draw_widget(
         strike: false,
         valign: 0,
         grow: false,
-    };
-    draw(doc, obj, text, &look)
+        list: None,
+    })
 }
 
 /// Draw text box (FreeText) `obj` ourselves when MuPDF can't: text in a
@@ -381,6 +451,7 @@ pub(crate) fn draw_text_box(
         strike: style.strike,
         valign: style.valign.index(),
         grow: true,
+        list: None,
     };
     draw(doc, obj, text, &look)
 }
@@ -422,7 +493,7 @@ fn draw(
     // The size: the field's own, else (0, "auto") as MuPDF picks it: 12 in
     // a multi-line field, else the largest that fits.
     let mut size = look.size;
-    let lines = if size > 0.0 {
+    let mut lines = if size > 0.0 {
         lines(&face, text, multiline, (w - 2.0 * pad) / size * upem)
     } else if multiline {
         size = 12.0;
@@ -435,7 +506,53 @@ fn draw(
         line
     };
     let scale = size / upem;
-    let leading = size * 1.15;
+    let mut leading = size * 1.15;
+    let mut bars = String::new();
+    if let Some(list) = &look.list {
+        // Every row as tall as the font's letters, so the bars don't cut them.
+        leading = leading.max((ascent - descent) * scale);
+        let rows = (((h - 2.0 * pad) / leading) as usize).max(1);
+        let max = (w - 2.0 * pad) / size * upem;
+        let options: Vec<Vec<String>> = text
+            .split('\n')
+            .map(|o| self::lines(&face, o, true, max))
+            .collect();
+        let heights: Vec<usize> = options.iter().map(Vec::len).collect();
+        let first = first_shown(list, &heights, rows);
+        lines.clear();
+        for (i, option) in options.into_iter().enumerate().skip(first) {
+            // One more than fits: the box cuts it off, as it does a list's end.
+            if lines.len() > rows {
+                break;
+            }
+            if list.chosen.get(i) == Some(&true) {
+                let tall = option.len() as f32 * leading;
+                let _ = writeln!(
+                    bars,
+                    "{:.2} {:.2} {:.2} {tall:.2} re",
+                    list.border,
+                    h - pad - lines.len() as f32 * leading - tall,
+                    (w - 2.0 * list.border).max(0.0)
+                );
+            }
+            lines.extend(option);
+        }
+        // A letter the font lacks would be an empty box.
+        if lines
+            .iter()
+            .any(|l| shape(&face, l).0.iter().any(|g| g.gid == 0))
+        {
+            return Ok(false);
+        }
+        if !bars.is_empty() {
+            let b = list.border;
+            bars = format!(
+                "q {b:.2} {b:.2} {:.2} {:.2} re W n\n0.6 0.757 0.855 rg\n{bars}f\nQ\n",
+                (w - 2.0 * b).max(0.0),
+                (h - 2.0 * b).max(0.0)
+            );
+        }
+    }
 
     // Lay the glyphs out, and note which letters each one stands for.
     let mut remap = subsetter::GlyphRemapper::new();
@@ -628,7 +745,7 @@ fn draw(
     // The look: clipped to the field, as MuPDF's own (/Tx marks it as a
     // field's variable text).
     let content = format!(
-        "{}/Tx BMC q {pad:.2} {pad:.2} {:.2} {:.2} re W n BT /KitabF {size:.2} Tf {}{}\n{ops}ET\n{deco}Q EMC\n",
+        "{}{bars}/Tx BMC q {pad:.2} {pad:.2} {:.2} {:.2} re W n BT /KitabF {size:.2} Tf {}{}\n{ops}ET\n{deco}Q EMC\n",
         look.under,
         (w - 2.0 * pad).max(0.0),
         (h - 2.0 * pad).max(0.0),
@@ -708,6 +825,29 @@ mod tests {
         assert_eq!(colour("/Helv 0 Tf 0.5 g"), "0.5 g");
         assert_eq!(colour("/Helv 0 Tf"), "0 g");
         assert_eq!(colour("0 0 0 1 k /Helv 9 Tf"), "0 0 0 1 k");
+    }
+
+    #[test]
+    fn a_list_starts_where_a_chosen_option_shows() {
+        let first = |chosen: &[usize], first: usize, heights: &[usize], rows: usize| {
+            let chosen = (0..heights.len()).map(|i| chosen.contains(&i)).collect();
+            let border = 1.0;
+            let list = ListLook {
+                chosen,
+                first,
+                border,
+            };
+            first_shown(&list, heights, rows)
+        };
+        let ten = [1; 10];
+        assert_eq!(first(&[], 0, &ten, 4), 0);
+        assert_eq!(first(&[3], 0, &ten, 4), 0, "in view already");
+        assert_eq!(first(&[4], 0, &ten, 4), 4);
+        assert_eq!(first(&[9], 0, &ten, 4), 6, "the list's end fills the box");
+        assert_eq!(first(&[1], 5, &ten, 4), 1);
+        assert_eq!(first(&[], 99, &ten, 4), 9);
+        // The second option takes four lines, so the third is out of view.
+        assert_eq!(first(&[2], 0, &[1, 4, 1, 1], 3), 2);
     }
 
     #[test]
