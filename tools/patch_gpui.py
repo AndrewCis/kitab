@@ -702,6 +702,7 @@ struct WindowInvalidatorInner {"""),
     mac_pinch_patch()
     password_store_patch()
     prompt_wrap_patch()
+    ellipsis_patch()
     print(f"patched gpui copy: {DEST}")
     xim_ctext_fix()
     mupdf_sys_arm64()
@@ -752,6 +753,65 @@ def password_store_patch() -> None:
 
 /// TestPlatform implements the Platform trait for use in tests.
 """),
+    ])
+
+
+def ellipsis_patch() -> None:
+    """A label too long for its place ends in "…" (`text_ellipsis`). GPUI
+    measures it whole first and kept that, so the end was just clipped."""
+    edit("src/elements/text.rs", [
+        ("""                if let Some(text_layout) = element_state.0.borrow().as_ref()
+                    && text_layout.size.is_some()
+                    && (wrap_width.is_none() || wrap_width == text_layout.wrap_width)
+                {
+                    return text_layout.size.unwrap();
+                }
+""",
+         """                // Kitab patch: a line first measured whole is cut when it's
+                // then given less room (the whole one was kept, clipped and
+                // with no "…").
+                if let Some(text_layout) = element_state.0.borrow().as_ref()
+                    && text_layout.size.is_some()
+                    && (wrap_width.is_none() || wrap_width == text_layout.wrap_width)
+                    && (wrap_width.is_some()
+                        || truncate_width.is_none()
+                        || truncate_width == text_layout.kitab_truncate)
+                {
+                    return text_layout.size.unwrap();
+                }
+                let kitab_truncate = truncate_width;
+                // Kitab patch: only when it's too long as drawn: adding up
+                // its characters, as `truncate_line` does, comes out wider
+                // than a kerned line, which cut text that fits.
+                let truncate_width = truncate_width.filter(|room| {
+                    wrap_width.is_some()
+                        || window
+                            .text_system()
+                            .shape_text(text.clone(), font_size, &runs, None, None)
+                            .map_or(true, |lines| {
+                                lines.iter().any(|l| l.width().ceil() > room.ceil())
+                            })
+                });
+                let mut runs = runs.clone();
+"""),
+        ("""                        wrap_width,
+                        size: Some(Size::default()),""",
+         """                        wrap_width,
+                        kitab_truncate,
+                        size: Some(Size::default()),"""),
+        ("""                    wrap_width,
+                    size: Some(size),""",
+         """                    wrap_width,
+                    kitab_truncate,
+                    size: Some(size),"""),
+        ("""        let mut runs = if let Some(runs) = runs {""",
+         """        let runs = if let Some(runs) = runs {"""),
+        ("""    wrap_width: Option<Pixels>,
+    size: Option<Size<Pixels>>,""",
+         """    wrap_width: Option<Pixels>,
+    /// Kitab patch: the room a single line was cut to.
+    kitab_truncate: Option<Pixels>,
+    size: Option<Size<Pixels>>,"""),
     ])
 
 
