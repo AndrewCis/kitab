@@ -288,6 +288,9 @@ pub struct Workspace {
     quiet_opens: Vec<PathBuf>,
     /// The tab that showed when Home was last turned to.
     last_read: Option<gpui::EntityId>,
+    /// The tabs opened or turned to, the last one last: a limit on tabs
+    /// (Settings › Appearance › Tabs) lets go of the others first.
+    used_tabs: Vec<gpui::EntityId>,
     /// Contents entries the reader folded or unfolded, per document.
     toc_toggled: HashMap<PathBuf, HashSet<Vec<u16>>>,
     /// A setting picked from search: scrolled to and glowing.
@@ -479,6 +482,7 @@ impl Workspace {
             restore_staging: false,
             quiet_opens: Vec::new(),
             last_read: None,
+            used_tabs: Vec::new(),
             toc_toggled: HashMap::new(),
             settings_found: None,
             modal_exit: None,
@@ -879,6 +883,7 @@ impl Workspace {
                     }
                     ws.restore_staging = false;
                     ws.quiet_opens.clear();
+                    ws.keep_to_tab_limit(window, cx);
                     ws.save_session(cx);
                 })
             });
@@ -975,15 +980,93 @@ impl Workspace {
             self.last_read
                 .and_then(|id| self.tabs.iter().position(|t| t.entity_id() == id)),
         );
+        let st = Style::get(cx);
+        let limit = [st.tab_limit, st.tab_memory].into_iter().flatten().min();
+        let over = self.tabs_over(limit, |i| active == Some(i));
         self.tabs
             .iter()
             .enumerate()
+            .filter(|(i, _)| !over.contains(i))
             .map(|(i, t)| SessionTab {
                 path: t.read(cx).path.clone(),
                 active: active == Some(i),
                 pinned: i < self.pinned_n,
             })
             .collect()
+    }
+
+    /// The tabs past `limit`, the one used longest ago first: never a pinned
+    /// one or one to `keep`, so there can be fewer than are past it.
+    fn tabs_over(&self, limit: Option<u16>, keep: impl Fn(usize) -> bool) -> Vec<usize> {
+        let Some(limit) = limit else {
+            return Vec::new();
+        };
+        let past = self.tabs.len().saturating_sub(usize::from(limit));
+        if past == 0 {
+            return Vec::new();
+        }
+        let mut can: Vec<usize> = (self.pinned_n..self.tabs.len())
+            .filter(|&i| !keep(i))
+            .collect();
+        // Not used since Kitab started: before all that were (`None` sorts
+        // first), from the left.
+        can.sort_by_key(|&i| {
+            let id = self.tabs[i].entity_id();
+            self.used_tabs.iter().position(|u| *u == id)
+        });
+        can.truncate(past);
+        can
+    }
+
+    fn used_tab(&mut self, id: gpui::EntityId) {
+        self.used_tabs.retain(|u| *u != id);
+        self.used_tabs.push(id);
+    }
+
+    /// Settings › Appearance › Tabs › Limit open tabs: close the ones used
+    /// longest ago. What's showing, being read aloud or not saved stays.
+    fn keep_to_tab_limit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(limit) = Style::get(cx).tab_limit else {
+            return;
+        };
+        let over: Vec<Entity<Reader>> = self
+            .tabs_over(Some(limit), |i| {
+                let t = &self.tabs[i];
+                let r = t.read(cx);
+                self.active == Some(i)
+                    || self.tools.split.as_ref() == Some(t)
+                    || self.used_tabs.last() == Some(&t.entity_id())
+                    || r.has_unsaved_edits()
+                    || r.markup_saving()
+                    || r.reading_aloud().is_some()
+            })
+            .into_iter()
+            .map(|i| self.tabs[i].clone())
+            .collect();
+        let Some(first) = over.first() else {
+            return;
+        };
+        let max = limit.to_string();
+        let text = if over.len() == 1 {
+            // The name last: a long one is cut, not the way back.
+            let name = first.read(cx).title();
+            crate::i18n::trf(
+                "Closed a tab to keep to {max}. Ctrl+Shift+T brings back {name}.",
+                &[("name", &name), ("max", &max)],
+            )
+        } else {
+            crate::i18n::trf(
+                "Closed {n} tabs to keep to {max}. Ctrl+Shift+T brings them back.",
+                &[("n", &over.len().to_string()), ("max", &max)],
+            )
+        };
+        for t in &over {
+            if let Some(ix) = self.tabs.iter().position(|o| o == t) {
+                self.force_close_tab(ix, window, cx);
+            }
+        }
+        let text = crate::shortcuts::for_os(&text).into_owned();
+        self.toast(text, false, None, cx);
     }
 
     /// The window is closing: every tab's place (zoom, rotation, scroll)
@@ -1153,7 +1236,11 @@ impl Workspace {
             self.fresh_tabs
                 .push((reader.entity_id(), std::time::Instant::now()));
         }
+        let id = reader.entity_id();
         self.tabs.insert(ix, reader);
+        if !self.restore_staging {
+            self.used_tab(id);
+        }
         if show {
             self.activate(ix, window, cx);
         } else {
@@ -1176,6 +1263,9 @@ impl Workspace {
             self.save_session(cx);
             cx.notify();
         }
+        if !self.restore_staging {
+            self.keep_to_tab_limit(window, cx);
+        }
     }
 
     fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1185,6 +1275,7 @@ impl Workspace {
                 self.tools.split = self.active_reader().cloned();
             }
             self.active = Some(ix);
+            self.used_tab(t.entity_id());
             // Turned to by the user, not shown by the restore.
             if !self.restore_staging {
                 t.update(cx, |r, _| r.count_open());
@@ -1717,7 +1808,7 @@ impl Workspace {
     /// overflow it brought in the arrows, the crowded layout then fitted,
     /// the arrows went, and the strip flipped between the two every frame.
     fn tabs_overflow(&self) -> bool {
-        self.tab_scroll.max_offset().width > px(2.0)
+        self.tab_scroll.max_offset().width > px(TAB_ROUNDING)
     }
 
     /// One frame of the strip's glide: the same easing and frame pacing as
@@ -1969,9 +2060,14 @@ impl Workspace {
         self.title_squeezed = squeezed;
         cx.set_global(TitleSqueezed(squeezed));
         // The strip's arrows (Settings › Tabs) sit beside it, not over it,
-        // once it overflows: last frame's overflow decides, and with them
-        // shown the strip stays overflowing, so they don't flicker.
-        let arrows = st.tab_arrows && self.tabs_overflow();
+        // once it overflows. Tabs that fit at their equal share never need
+        // them, whatever the last frame measured.
+        let free = win_w - base - self.title_actions_width(st, squeezed, cx) - pinned_w;
+        // A few pixels less than the estimate, so an even share isn't a
+        // touch too wide.
+        let each = (free - TAB_ROOM_SPARE + 4.0) / n - 4.0;
+        let crowded = each < TAB_W_MIN;
+        let arrows = st.tab_arrows && crowded && self.tabs_overflow();
         let arrows_w = if arrows {
             2.0 * (TAB_ARROW_W + 4.0)
         } else {
@@ -1979,7 +2075,6 @@ impl Workspace {
         };
         let fixed = base + arrows_w + self.title_actions_width(st, squeezed, cx);
         let room = (win_w - fixed - pinned_w).max(0.0);
-        let crowded = n * 224.0 > room;
         // Crowded: a whole number of tabs fills the strip as the layout made
         // it last frame, so the strip never ends on half a tab (whose empty
         // end looked like a gap after Home). Scrolling to the active tab then
@@ -1994,11 +2089,12 @@ impl Workspace {
         self.tab_n = self.tabs.len();
         let strip_w = if stale && crowded { room } else { measured };
         let tab_w = if crowded && strip_w > 0.0 {
-            let k = ((strip_w + 4.0) / 124.0).floor().max(1.0);
-            ((strip_w + 4.0) / k - 4.0).max(120.0)
+            let k = ((strip_w + 4.0) / (TAB_W_MIN + 4.0)).floor().clamp(1.0, n);
+            ((strip_w + 4.0) / k - 4.0).max(TAB_W_MIN)
         } else {
-            ((room - 4.0 * n) / n).clamp(120.0, 220.0)
+            each.clamp(TAB_W_MIN, TAB_W)
         };
+        let narrow = tab_w < TAB_W;
         // The strip's arrows or the wheel: on towards where they're taking it.
         self.tab_glide_step(window);
         let resized = (tab_w - self.tab_w).abs() > 0.5;
@@ -2137,19 +2233,7 @@ impl Workspace {
             // Unsaved: a dot where the close button sits, the close button
             // again under the pointer (as code editors show it).
             let dirty = r.has_unsaved_edits();
-            // The whole file name (the tab truncates it), and the document's
-            // own title when it has a readable one.
-            let name = r.path.file_name().map(|n| n.to_string_lossy().to_string());
-            let name = name.unwrap_or_else(|| title.to_string());
-            let tip = match r.doc_title() {
-                Some(t) => format!("{name} · {t}"),
-                None => name,
-            };
-            let tip = if is_pin {
-                crate::i18n::trf("Pinned · {tip}", &[("tip", &tip)])
-            } else {
-                tip
-            };
+            let tip = tab_tip(r, is_pin);
             // A pinned tab shows a pin, as the sidebar's tab list does, so it
             // reads as pinned and not just as a narrower tab.
             let tab_icon = if is_pin { "pin" } else { tab_icon_for(&r.path) };
@@ -2180,11 +2264,9 @@ impl Workspace {
                 .pl(px(10.0))
                 .pr(px(6.0))
                 .flex_none()
-                // Crowded: every tab gets an equal share, at least 120 px,
-                // exactly (they tile the strip); otherwise up to 220 px.
-                .when(is_pin, |d| d.w(px(PIN_TAB_W)))
-                .when(!is_pin && crowded, |d| d.w(px(tab_w)))
-                .when(!is_pin && !crowded, |d| d.max_w(px(220.0)))
+                // As wide as each other, whatever their names.
+                .w(px(if is_pin { PIN_TAB_W } else { tab_w }))
+                .debug_selector(move || format!("tab-{ix}"))
                 .rounded(st.px(|m| m.control_radius))
                 .text_size(st.px(|m| m.ui_text))
                 .text_color(if on {
@@ -2237,7 +2319,7 @@ impl Workspace {
                         .rounded(px(5.0))
                         .invisible()
                         .when(on || dirty, |d| d.visible())
-                        .when((crowded || is_pin) && !on, |d| {
+                        .when((narrow || is_pin) && !on, |d| {
                             d.absolute().right(px(4.0)).bg(st.c(|c| c.bg))
                         })
                         // Over the title on a narrow tab, it's filled with
@@ -2245,7 +2327,7 @@ impl Workspace {
                         // another shade shows. (One group-hover style per
                         // element: both go in this one.)
                         .group_hover("tab", {
-                            let fill = ((crowded || is_pin) && !on)
+                            let fill = ((narrow || is_pin) && !on)
                                 .then(|| st.c(|c| c.bg).blend(st.hover_bg()));
                             move |d| match fill {
                                 Some(c) => d.visible().bg(c),
@@ -2282,7 +2364,7 @@ impl Workspace {
                 tab_el.when(animate, |d| d.overflow_hidden()),
                 ElementId::NamedInteger("tab-in".into(), tab_id),
                 animate,
-                if crowded { tab_w } else { 220.0 },
+                tab_w,
                 motion::BASE,
             ));
         }
@@ -2292,7 +2374,7 @@ impl Workspace {
         }
 
         // "All tabs" appears once the strip overflows: a menu of every tab.
-        let overflowing = self.tabs_overflow();
+        let overflowing = crowded && self.tabs_overflow();
         // The open-tab count (Settings › Tabs), placed at the right below.
         let count = (st.tab_count && !self.tabs.is_empty()).then(|| {
             div()
@@ -2322,7 +2404,8 @@ impl Workspace {
         let (hidden_left, hidden_right) = {
             let max = f32::from(self.tab_scroll.max_offset().width);
             let off = -f32::from(self.tab_scroll.offset().x);
-            (overflowing && off > 0.5, overflowing && off < max - 0.5)
+            let more = |px: f32| overflowing && px > TAB_ROUNDING;
+            (more(off), more(max - off))
         };
         let bg = st.c(|c| c.bg);
         let fade = |left: bool| {
@@ -3543,12 +3626,16 @@ impl Workspace {
     /// [`Workspace::vertical_tabs`], reused from the last frame while what it
     /// shows is the same.
     fn vertical_tabs_part(&mut self, st: &Style, cx: &mut Context<Self>) -> AnyElement {
-        use std::hash::Hasher;
+        use std::hash::{Hash, Hasher};
         let n = self.tabs.len();
         if n == 0 {
             return self.vertical_tabs(st, cx);
         }
-        let key = self.tabs_key(true, cx).finish();
+        let mut key = self.tabs_key(true, cx);
+        for t in &self.tabs {
+            t.read(cx).doc_title().hash(&mut key);
+        }
+        let key = key.finish();
         // A reused view has to be told its height: the rows, the line after
         // the pinned ones, the gaps, the foot and the border.
         let split = self.pinned_n > 0 && self.pinned_n < n;
@@ -3596,6 +3683,7 @@ impl Workspace {
             let r = tab.read(cx);
             let title = r.title();
             let vdirty = r.has_unsaved_edits();
+            let tip = tab_tip(r, is_pin);
             let where_ = (r.status == crate::reader::Status::Open)
                 .then(|| format!("{}/{}", r.current_page() + 1, r.page_count()));
             list = list.child(
@@ -3622,6 +3710,7 @@ impl Workspace {
                         d.bg(if on { st.raised_hover() } else { st.hover_bg() })
                             .text_color(st.c(|c| c.text))
                     })
+                    .tip(tip)
                     .on_click(cx.listener(move |ws, _, window, cx| ws.activate(ix, window, cx)))
                     .on_mouse_up(
                         MouseButton::Middle,
@@ -8564,6 +8653,7 @@ impl Workspace {
         if self.tools.split.as_ref() == Some(t) {
             self.tools.split = None;
         }
+        self.used_tabs.retain(|u| *u != t.entity_id());
         t.update(cx, |r, cx| r.save_now(cx));
         for image in t.update(cx, |r, _| r.release_all()) {
             let _ = window.drop_image(image);
@@ -9116,6 +9206,22 @@ fn unsaved_dot(group: &'static str, st: &Style) -> gpui::Div {
         )
 }
 
+/// A tab's tooltip: the whole file name (the tab truncates it), and the
+/// document's own title when it has a readable one.
+fn tab_tip(r: &Reader, pinned: bool) -> String {
+    let name = r.path.file_name().map(|n| n.to_string_lossy().to_string());
+    let name = name.unwrap_or_else(|| r.title().to_string());
+    let tip = match r.doc_title() {
+        Some(t) => format!("{name} · {t}"),
+        None => name,
+    };
+    if pinned {
+        crate::i18n::trf("Pinned · {tip}", &[("tip", &tip)])
+    } else {
+        tip
+    }
+}
+
 fn tab_icon_for(path: &std::path::Path) -> &'static str {
     use kitab_core::Format;
     // Data files by name: `.env` has no extension as far as Path is concerned.
@@ -9191,6 +9297,13 @@ mod tab_icon_tests {
 const MAX_PINNED: usize = 3;
 /// A pinned tab's width: its icon and the start of its title.
 const PIN_TAB_W: f32 = 120.0;
+/// A tab's width, and the least it shrinks to when they don't all fit.
+const TAB_W: f32 = 220.0;
+const TAB_W_MIN: f32 = 120.0;
+/// Kept back from the room the title bar works out for its tabs.
+const TAB_ROOM_SPARE: f32 = 8.0;
+/// How far whole device pixels can put the strip off: not tabs out of sight.
+const TAB_ROUNDING: f32 = 2.0;
 
 /// Where the tab at `a` is after the tab at `from` moved to `to`.
 fn moved_index(a: usize, from: usize, to: usize) -> usize {

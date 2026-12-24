@@ -1126,6 +1126,206 @@ fn the_status_bar_says_how_much_is_read(cx: &mut TestAppContext) {
     assert_eq!(right[2], format!("{zoom} %"));
 }
 
+fn open(ws: &Entity<Workspace>, name: &str, cx: &mut VisualTestContext) {
+    let path = in_crate(name);
+    ws.update_in(cx, |ws, window, cx| ws.open_tab(path, window, cx));
+    settle(cx);
+}
+
+/// The open tabs' names, in the strip's order.
+fn names(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    ws.read_with(cx, |ws, cx| {
+        ws.tabs
+            .iter()
+            .map(|t| t.read(cx).title().to_string())
+            .collect()
+    })
+}
+
+/// Tabs are as wide as each other whatever their names, at any window size,
+/// and scroll only when they'd get too narrow.
+#[gpui::test]
+fn tabs_are_all_as_wide(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, false, |_| {});
+    let long = "A very long name that would never fit in the width of one tab.pdf";
+    let mut seen = std::collections::HashSet::new();
+    for n in 1..=9 {
+        open(
+            &ws,
+            &if n % 2 == 1 {
+                format!("{n}.pdf")
+            } else {
+                format!("{n} {long}")
+            },
+            cx,
+        );
+        for width in [1180.0, 900.0, 1500.0, 1337.0, 2560.0] {
+            cx.simulate_resize(size(px(width), px(860.0)));
+            settle(cx);
+            let (w, scrolls) = ws.read_with(cx, |ws, _| (ws.tab_w, ws.tabs_overflow()));
+            assert!(
+                (120.0..=220.5).contains(&w) || scrolls,
+                "{n} at {width}: {w}"
+            );
+            assert!(!scrolls || w < 220.0, "{n} at {width}: {w} and it scrolls");
+            for ix in 0..n {
+                let name: &'static str = Box::leak(format!("tab-{ix}").into_boxed_str());
+                let tab = cx.debug_bounds(name).expect(name);
+                let off = (f32::from(tab.size.width) - w).abs();
+                assert!(off < 1.0, "{n} at {width}: {name} is {tab:?}, not {w}");
+            }
+            // The same again: it has settled.
+            settle(cx);
+            let again = ws.read_with(cx, |ws, _| (ws.tab_w, ws.tabs_overflow()));
+            assert_eq!(again, (w, scrolls), "{n} at {width}");
+            seen.insert((w == 220.0, scrolls));
+        }
+    }
+    // Roomy, sharing and scrolling all came up.
+    assert_eq!(seen.len(), 3, "{seen:?}");
+}
+
+/// The last tab, in front, is wholly in view: the strip is at its end, with
+/// no sign of more tabs that way.
+#[gpui::test]
+fn the_last_tab_shows_to_its_edge(cx: &mut TestAppContext) {
+    for limit in [None, Some(10)] {
+        let mut own = cx.clone();
+        let (ws, cx) = window(&mut own, false, |st| st.tab_limit = limit);
+        for width in [985.0, 1180.0, 1337.0] {
+            cx.simulate_resize(size(px(width), px(660.0)));
+            settle(cx);
+            for n in 0..14 {
+                open(&ws, &format!("{width} {n}.pdf"), cx);
+                let (off, max) = ws.read_with(cx, |ws, _| {
+                    let s = &ws.tab_scroll;
+                    (-f32::from(s.offset().x), f32::from(s.max_offset().width))
+                });
+                assert!(
+                    max - off <= TAB_ROUNDING,
+                    "{limit:?}, {width}, tab {n}: {off} of {max}"
+                );
+            }
+        }
+    }
+}
+
+/// Settings › Appearance › Tabs › Limit open tabs: the tab used longest ago
+/// goes, not a pinned one, and it can come back.
+#[gpui::test]
+fn a_limit_on_tabs_closes_the_one_used_longest_ago(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, false, |st| st.tab_limit = Some(5));
+    for n in 1..=5 {
+        open(&ws, &format!("{n}.pdf"), cx);
+    }
+    assert_eq!(names(&ws, cx), ["1", "2", "3", "4", "5"]);
+    ws.update_in(cx, |ws, window, cx| {
+        ws.pin_tab(0, cx);
+        // 2 was used since 3 was.
+        ws.activate(1, window, cx);
+    });
+    open(&ws, "6.pdf", cx);
+    assert_eq!(names(&ws, cx), ["1", "2", "4", "5", "6"]);
+    assert_eq!(reader(&ws, cx).read_with(cx, |r, _| r.title()), "6");
+    ws.read_with(cx, |ws, _| assert!(ws.tools.toast.is_some(), "it says so"));
+    ws.update_in(cx, |ws, window, cx| ws.reopen_closed(window, cx));
+    settle(cx);
+    assert_eq!(names(&ws, cx), ["1", "2", "5", "6", "3"]);
+
+    // One already open is only turned to.
+    open(&ws, "5.pdf", cx);
+    assert_eq!(names(&ws, cx).len(), 5);
+    // No limit: as many as you like.
+    ws.update(cx, |ws, cx| ws.change_style(&|s| s.tab_limit = None, cx));
+    open(&ws, "7.pdf", cx);
+    assert_eq!(names(&ws, cx).len(), 6);
+}
+
+/// Forty tabs from the last session, on a drive that's away (kept).
+struct Forty;
+impl Library for Forty {
+    fn opened(&self, _: &std::path::Path, _: &DocInfo, _: bool) -> Option<ReadingState> {
+        None
+    }
+    fn mark_opened(&self, _: &std::path::Path) {}
+    fn save_state(&self, _: &std::path::Path, _: ReadingState) {}
+    fn recent(&self, _: usize) -> Vec<crate::RecentItem> {
+        Vec::new()
+    }
+    fn save_session(&self, _: Vec<SessionTab>) {}
+    fn end_session(&self) {}
+    fn last_session(&self) -> Vec<SessionTab> {
+        let tab = |i: usize| SessionTab {
+            path: PathBuf::from(format!("/no such drive/books/{i}.pdf")),
+            active: i == 5,
+            pinned: i == 0,
+        };
+        (0..40).map(tab).collect()
+    }
+}
+
+/// A session larger than the limit comes back with the pinned tab and the
+/// one that showed; without a limit, all of it.
+#[gpui::test]
+fn a_restored_session_keeps_to_the_limit(cx: &mut TestAppContext) {
+    for limit in [None, Some(30)] {
+        let mut own = cx.clone();
+        let (ws, cx) = window_over(&mut own, None, Arc::new(Forty), |st| {
+            st.startup = crate::settings::Startup::Restore;
+            st.tab_limit = limit;
+        });
+        cx.executor().advance_clock(Duration::from_millis(400));
+        settle(cx);
+        let open = names(&ws, cx);
+        let want: Vec<String> = match limit {
+            None => (0..40).map(|i| i.to_string()).collect(),
+            Some(_) => [0, 5]
+                .into_iter()
+                .chain(12..40)
+                .map(|i| i.to_string())
+                .collect(),
+        };
+        assert_eq!(open, want, "{limit:?}");
+        ws.read_with(cx, |ws, cx| {
+            assert_eq!(ws.pinned_n, 1);
+            assert_eq!(ws.active_reader().unwrap().read(cx).title(), "5");
+        });
+    }
+}
+
+/// Limit remembered tabs: all stay open, and the ones used last are saved
+/// for the next start, with the pinned ones and the one showing.
+#[gpui::test]
+fn a_limit_on_remembered_tabs_keeps_the_last_used(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx, false, |_| {});
+    for n in 1..=8 {
+        open(&ws, &format!("{n}.pdf"), cx);
+    }
+    let saved = |cx: &mut VisualTestContext| -> Vec<(String, bool)> {
+        ws.read_with(cx, |ws, cx| {
+            let name = |t: &SessionTab| t.path.file_stem().unwrap().to_string_lossy().to_string();
+            let tabs = ws.session_tabs(cx);
+            tabs.iter().map(|t| (name(t), t.active)).collect()
+        })
+    };
+    assert_eq!(saved(cx).len(), 8, "every tab without a limit");
+    ws.update_in(cx, |ws, window, cx| {
+        ws.change_style(&|s| s.tab_memory = Some(5), cx);
+        ws.pin_tab(0, cx);
+        ws.activate(2, window, cx);
+    });
+    settle(cx);
+    let want = [
+        ("1", false),
+        ("3", true),
+        ("6", false),
+        ("7", false),
+        ("8", false),
+    ];
+    assert_eq!(saved(cx), want.map(|(n, on)| (n.to_string(), on)));
+    assert_eq!(names(&ws, cx).len(), 8, "none closed");
+}
+
 /// Scrolling a page leaves the tabs alone, wherever they're listed: drawing
 /// each of them again made every frame dearer the more were open. What they
 /// show still follows the documents.

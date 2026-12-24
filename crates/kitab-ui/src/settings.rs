@@ -958,6 +958,11 @@ pub struct Settings {
     /// the hidden tabs into view (Settings › Appearance › Tabs). On by
     /// default.
     pub tab_arrows: bool,
+    /// The most tabs open at once: one more closes the tab used longest ago.
+    /// Off (`None`) by default.
+    pub tab_limit: Option<u16>,
+    /// The most tabs that come back at the next start. Off by default.
+    pub tab_memory: Option<u16>,
     /// File, Edit, View, Go, Tools and Help under the title bar
     /// (Settings › Appearance). Off unless asked for.
     pub menu_bar: bool,
@@ -1188,6 +1193,8 @@ impl Default for Settings {
             scroll_60hz: false,
             tab_count: false,
             tab_arrows: true,
+            tab_limit: None,
+            tab_memory: None,
             menu_bar: false,
             menu_button: false,
             doc_icons: kitab_os::assoc::IconStyle::Classic,
@@ -1314,6 +1321,8 @@ struct File {
     scroll_60hz: bool,
     tab_count: bool,
     tab_arrows: bool,
+    tab_limit: Option<u16>,
+    tab_memory: Option<u16>,
     menu_bar: bool,
     menu_button: bool,
     /// An `IconStyle` id; "" (older files) is Classic.
@@ -1436,6 +1445,12 @@ pub const TEXT_SIZE: f32 = 14.0;
 pub const SIDEBAR_WIDTH: f32 = 260.0;
 pub const SIDEBAR_WIDTH_MIN: f32 = 200.0;
 pub const SIDEBAR_WIDTH_MAX: f32 = 480.0;
+/// The limits on tabs Settings offers, and the one a limit starts at.
+pub const TAB_LIMITS: [u16; 5] = [10, 20, 30, 50, 100];
+pub const TAB_LIMIT: u16 = 30;
+/// The least a hand-edited file can ask for: room for the pinned tabs, the
+/// one showing and the split view's.
+const TAB_LIMIT_MIN: u16 = 5;
 pub const TEXT_SIZE_MIN: f32 = 9.0;
 pub const TEXT_SIZE_MAX: f32 = 32.0;
 
@@ -1503,6 +1518,8 @@ impl From<Settings> for File {
             scroll_60hz: s.scroll_60hz,
             tab_count: s.tab_count,
             tab_arrows: s.tab_arrows,
+            tab_limit: s.tab_limit,
+            tab_memory: s.tab_memory,
             menu_bar: s.menu_bar,
             menu_button: s.menu_button,
             doc_icons: s.doc_icons.id().to_string(),
@@ -1634,6 +1651,8 @@ impl Settings {
             scroll_60hz: f.scroll_60hz,
             tab_count: f.tab_count,
             tab_arrows: f.tab_arrows,
+            tab_limit: f.tab_limit.map(|n| n.max(TAB_LIMIT_MIN)),
+            tab_memory: f.tab_memory.map(|n| n.max(TAB_LIMIT_MIN)),
             menu_bar: f.menu_bar,
             menu_button: f.menu_button,
             doc_icons: kitab_os::assoc::IconStyle::from_id(&f.doc_icons).unwrap_or_default(),
@@ -1833,6 +1852,8 @@ mod tests {
             scroll_60hz: true,
             tab_count: true,
             tab_arrows: false,
+            tab_limit: Some(30),
+            tab_memory: Some(50),
             menu_bar: true,
             menu_button: true,
             doc_icons: kitab_os::assoc::IconStyle::DarkModern,

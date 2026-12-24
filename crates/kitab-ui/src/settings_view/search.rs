@@ -61,6 +61,16 @@ const INDEX: &[(Section, &str, &str)] = &[
         "Show how many tabs are open",
         "tab count number badge",
     ),
+    (
+        Section::Appearance,
+        "Limit open tabs",
+        "maximum max number of tabs too many close oldest",
+    ),
+    (
+        Section::Appearance,
+        "Limit remembered tabs",
+        "maximum max number of tabs session restore startup reopen",
+    ),
     (Section::Appearance, "Sidebar", "side panel contents"),
     (
         Section::Appearance,

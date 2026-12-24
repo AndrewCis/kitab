@@ -747,6 +747,16 @@ fn appearance(
                     change(ws, |s: &mut Style| s.tab_count = !s.tab_count),
                 ),
                 st,
+            )).child(well_row(
+                "Limit open tabs",
+                "One more closes the tab you used longest ago. Pinned tabs and tabs with unsaved changes stay.",
+                limit_control("tab-limit", st.tab_limit, |s| &mut s.tab_limit, ws, st),
+                st,
+            )).child(well_row(
+                "Limit remembered tabs",
+                "How many come back when Kitab starts: pinned tabs and the ones you used last.",
+                limit_control("tab-memory", st.tab_memory, |s| &mut s.tab_memory, ws, st),
+                st,
             )),
             st,
         ))
@@ -2875,6 +2885,51 @@ fn read_aloud_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
                 .child(segmented(tones, st))
                 .into_any_element(),
             st,
+        ))
+        .into_any_element()
+}
+
+/// A limit's switch, with the numbers to pick from before it while it's on.
+fn limit_control(
+    id: &'static str,
+    limit: Option<u16>,
+    field: fn(&mut Style) -> &mut Option<u16>,
+    ws: &WeakEntity<Workspace>,
+    st: &Style,
+) -> AnyElement {
+    use crate::settings::{TAB_LIMIT, TAB_LIMITS};
+    let numbers = limit.map(|now| {
+        // The rows' choices are named by their numbers, so each has its own id.
+        div()
+            .id(SharedString::from(format!("{id}-numbers")))
+            .child(segmented(
+                TAB_LIMITS
+                    .into_iter()
+                    .map(|n| {
+                        (
+                            SharedString::from(n.to_string()),
+                            now == n,
+                            change(ws, move |s: &mut Style| *field(s) = Some(n)),
+                        )
+                    })
+                    .collect(),
+                st,
+            ))
+    });
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(12.0))
+        .children(numbers)
+        .child(switch(
+            id,
+            limit.is_some(),
+            st,
+            change(ws, move |s: &mut Style| {
+                let f = field(s);
+                *f = if f.is_some() { None } else { Some(TAB_LIMIT) };
+            }),
         ))
         .into_any_element()
 }

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Limit how many tabs are open or remembered** (Settings › Appearance › Tabs). Limit open tabs closes the tab you used longest ago when you open one more; pinned tabs and tabs with unsaved changes stay, and Ctrl+Shift+T brings a closed one back. Limit remembered tabs sets how many come back when Kitab starts. Both are off by default and start at 30.
+
+### Changed
+- **Tabs are all the same width**, whatever their names. When they don't fit they get narrower together, then the strip scrolls.
+- **A name too long for its place ends in "…"**, on tabs, in lists and in panels, where it was cut off mid-letter.
+- **Tabs in the sidebar show the whole file name in a tooltip**, as the ones along the top do.
+
 ## [1.70.0] - 2026-12-24
 
 Scrolling stays smooth with many documents open, books can use any font on your computer, pens work on Windows, and more than 35 reported bugs are fixed.
