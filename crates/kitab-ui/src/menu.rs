@@ -9,8 +9,9 @@ use crate::icons::icon;
 use crate::style::Style;
 use crate::tooltip::Tip;
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px, svg,
+    AnyElement, App, InteractiveElement, IntoElement, ParentElement, Pixels, Point, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
+    svg,
 };
 
 /// A site's logo (Look up's sites): drawn in its own colours, or in one
@@ -314,9 +315,19 @@ pub struct OpenMenu {
     pub width: f32,
     /// The row picked with the arrow keys.
     pub hi: Option<usize>,
+    /// Where a menu taller than the window is scrolled to.
+    pub scroll: ScrollHandle,
 }
 
 impl OpenMenu {
+    /// Pick the next (or previous) row, scrolled into view.
+    pub fn pick(&mut self, down: bool) {
+        self.hi = self.step(down);
+        if let Some(i) = self.hi {
+            self.scroll.scroll_to_item(i);
+        }
+    }
+
     /// The row after (or before) the picked one that can be chosen,
     /// wrapping round; the first (or last) when none is picked.
     pub fn step(&self, down: bool) -> Option<usize> {
@@ -412,6 +423,7 @@ pub fn panel(
                 rows.push(
                     div()
                         .id(("menu-row", i))
+                        .debug_selector(move || format!("menu-row-{i}"))
                         .when(trail.is_none(), |d| d.h(st.px(|m| m.control_height)))
                         .when(trail.is_some(), |d| d.py(px(5.0)))
                         .px(px(10.0))
@@ -484,6 +496,7 @@ pub fn panel(
         .w(px(menu.width))
         .max_h(max_h)
         .overflow_y_scroll()
+        .track_scroll(&menu.scroll)
         .p(px(4.0))
         .flex()
         .flex_col()
@@ -495,6 +508,11 @@ pub fn panel(
         // Clicks inside don't reach the catcher behind the menu.
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .children(rows)
+        // Each at its own height: a menu too tall for the window scrolls, its
+        // rows and separators don't shrink to fit.
+        .children(
+            rows.into_iter()
+                .map(|row| div().flex().flex_col().flex_none().child(row)),
+        )
         .into_any_element()
 }

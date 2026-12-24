@@ -558,7 +558,7 @@ impl Workspace {
         self.open_menu(at, false, MENU_WIDTH, items, window, cx);
         self.bar_open = Some(ix);
         if keyboard && let Some(m) = self.menu.as_mut() {
-            m.hi = m.step(true);
+            m.pick(true);
         }
     }
 

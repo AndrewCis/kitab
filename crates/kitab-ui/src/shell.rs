@@ -1012,6 +1012,7 @@ impl Workspace {
             return;
         }
         let counts = !self.quiet_opens.contains(&path);
+        let focused = window.focused(cx);
         let reader = open_reader(
             path,
             self.engine.clone(),
@@ -1144,6 +1145,10 @@ impl Workspace {
         if show {
             self.activate(ix, window, cx);
         } else {
+            // A new reader takes the keys: they stay where they were.
+            if let Some(focused) = &focused {
+                window.focus(focused);
+            }
             // The tab showing keeps showing; its index moves if this one
             // went in before it. The new one waits out of sight.
             if let Some(a) = self.active
@@ -5942,6 +5947,7 @@ impl Workspace {
             serial: self.menu_serial,
             width,
             hi: None,
+            scroll: Default::default(),
         });
         window.focus(&self.overlay_focus);
         cx.notify();
@@ -5954,7 +5960,7 @@ impl Workspace {
         };
         match key {
             "down" | "up" => {
-                m.hi = m.step(key == "down");
+                m.pick(key == "down");
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -5980,7 +5986,7 @@ impl Workspace {
     /// buttons tab stops (`kbd`), so it moves focus on the next frame.
     fn move_focus(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(m) = self.menu.as_mut() {
-            m.hi = m.step(next);
+            m.pick(next);
             cx.notify();
             return;
         }

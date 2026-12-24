@@ -717,6 +717,52 @@ fn homes_shelf_chips_keep_their_gap(cx: &mut TestAppContext) {
     assert_eq!(sort.right(), px(1180.0 - 40.0));
 }
 
+/// A menu too tall for the window scrolls: its rows keep their height, and
+/// the arrow keys bring the row they pick into view.
+#[gpui::test]
+fn a_tall_menu_scrolls_instead_of_squashing(cx: &mut TestAppContext) {
+    let (_, cx) = window(cx, true, |_| {});
+    let row = |i: usize| -> &'static str { format!("menu-row-{i}").leak() };
+    let open = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(page(), MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(page(), MouseButton::Right, Modifiers::default());
+        settle(cx);
+    };
+    cx.simulate_resize(size(px(1180.0), px(2000.0)));
+    settle(cx);
+    open(cx);
+    let last = (0..80)
+        .rev()
+        .find(|&i| cx.debug_bounds(row(i)).is_some())
+        .expect("rows");
+    let first = (0..last)
+        .find(|&i| cx.debug_bounds(row(i)).is_some())
+        .expect("rows");
+    let span = |cx: &mut VisualTestContext| {
+        let (a, z) = (cx.debug_bounds(row(first)), cx.debug_bounds(row(last)));
+        let (a, z) = (a.expect("first"), z.expect("last"));
+        (z.bottom() - a.top(), a.size.height, z)
+    };
+    let (full, height, _) = span(cx);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+
+    cx.simulate_resize(size(px(1180.0), px(420.0)));
+    settle(cx);
+    open(cx);
+    let (short, row_height, below) = span(cx);
+    assert_eq!((short, row_height), (full, height), "nothing shrinks");
+    assert!(
+        below.bottom() > px(420.0),
+        "the last row starts out of view"
+    );
+    // Up from no row picks the last one.
+    cx.simulate_keystrokes("up");
+    settle(cx);
+    let (_, _, shown) = span(cx);
+    assert!(shown.bottom() <= px(420.0), "scrolled to: {shown:?}");
+}
+
 /// The last session held a pinned file that has since been renamed.
 struct Renamed;
 
@@ -767,6 +813,9 @@ fn a_renamed_file_keeps_its_pin(cx: &mut TestAppContext) {
         assert_eq!(ws.tabs[0].read(cx).path, renamed);
         assert_eq!(ws.pinned_n, 1);
     });
+    // Keys go to the page that shows, with no click on it first.
+    let shown = reader(&ws, cx).read_with(cx, gpui::Focusable::focus_handle);
+    assert!(cx.update(|window, cx| shown.contains_focused(window, cx)));
 }
 
 /// GitHub #201: Ctrl+G swapped to Settings opens it over a document too.

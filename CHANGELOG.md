@@ -15,11 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **The shelf chips on Home keep their gap**: on a shelf with a sort button they touched each other.
+- **A menu taller than the window scrolls** instead of squashing its rows and hiding its divider lines, and the arrow keys bring the row they pick into view.
+- **Keys work as soon as the last session's tabs are back**: they went to a tab out of sight until you clicked the page.
 - **The JSON editor flags malformed numbers and string escapes** (GitHub #203). Go to the error now points to the problem before formatting.
 - **Pens and pen tablets write on Windows** (GitHub #225): a pen draws, selects and clicks, where it only scrolled the page.
 
 **PDF forms and saving**
 - **A list that takes several answers keeps them** (GitHub #100): a click adds or removes one, and Esc closes the list.
+- **A list on a form marks its chosen answers on the page**, where every option looked the same, and a long one shows the first of them.
 - **A field repeated far apart in a long PDF shows the new value everywhere** (GitHub #116), not only on the page you typed it on.
 - **Undo brings back a radio button chosen on another page** (GitHub #121) instead of clearing the group.
 - **A drop-down shows its option names** (GitHub #134), not the codes the form stores, shows all of them near the foot of a page (GitHub #133), and takes your own answer where the form allows it (GitHub #142).
