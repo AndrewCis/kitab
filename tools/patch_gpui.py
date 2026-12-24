@@ -706,6 +706,7 @@ struct WindowInvalidatorInner {"""),
     mupdf_shared_store()
     mupdf_book_style()
     mupdf_combo_labels()
+    mupdf_list_highlights()
     mupdf_soft_hyphen()
     mupdf_epub_hash_names()
     mupdf_comic_pages()
@@ -1921,6 +1922,183 @@ def mupdf_combo_labels() -> None:
         sys.exit("pdf-appearance.c: patch anchor not found (combo box text)")
     path.write_text(s.replace(old, new), encoding="utf8", newline="")
     print("patched MuPDF: a drop-down shows its labels")
+
+
+def mupdf_list_highlights() -> None:
+    """MuPDF drew a list box as its options alone, so nothing on the page said
+    which ones were chosen (its own "TODO: Highlight selected items"). Each
+    chosen option (/V, one or several) now sits on the light blue bar other
+    readers use, and a long list is drawn from its first chosen option when
+    none would show. Options and values inherited from the field count too."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "pdf" / "pdf-appearance.c"
+    s = path.read_text(encoding="utf8")
+    edits = [
+        ("""static void
+pdf_write_tx_widget_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf,
+	const fz_rect *rect, fz_rect *bbox, fz_matrix *matrix, pdf_obj **res,
+	const char *text, int ff)
+{
+""", r"""/* Kitab: a list box's options as drawn, from option `first` on. */
+typedef struct
+{
+	pdf_obj *opt, *value;
+	int first;
+} kitab_list;
+
+static const char *
+kitab_list_option(fz_context *ctx, pdf_obj *opt, int i, int shown)
+{
+	pdf_obj *item = pdf_array_get(ctx, opt, i);
+	if (!pdf_is_array(ctx, item))
+		return pdf_to_text_string(ctx, item);
+	if (shown && pdf_array_len(ctx, item) < 2)
+		shown = 0;
+	return pdf_array_get_text_string(ctx, item, shown);
+}
+
+static int
+kitab_list_chosen(fz_context *ctx, pdf_obj *opt, pdf_obj *value, int i)
+{
+	const char *name = kitab_list_option(ctx, opt, i, 0);
+	int k, n = pdf_array_len(ctx, value);
+	if (pdf_is_string(ctx, value))
+		return !strcmp(name, pdf_to_text_string(ctx, value));
+	for (k = 0; k < n; ++k)
+		if (!strcmp(name, pdf_array_get_text_string(ctx, value, k)))
+			return 1;
+	return 0;
+}
+
+#define KITAB_LIST_LEADING 1.116f
+
+/* The bars behind the chosen options, on the lines write_variable_text
+ * gives them (a long option wraps). */
+static void
+kitab_list_bars(fz_context *ctx, fz_buffer *buf, const kitab_list *list,
+	fz_text_language lang, const char *fontname, float size, float w, float h, float b)
+{
+	int i, n = pdf_array_len(ctx, list->opt);
+	float inner_h = h - b * 4, inner_w = w - b * 4;
+	float leading, baseline, y;
+	fz_font *font;
+
+	if (size == 0)
+		size = 12;
+	leading = baseline = size * KITAB_LIST_LEADING;
+	if (baseline + 0.2f * size > inner_h)
+		baseline = inner_h - 0.2f * size;
+	/* The top of the first line. */
+	y = b * 2 + inner_h - baseline + leading - 0.25f * size;
+
+	font = fz_new_base14_font(ctx, full_font_name(&fontname));
+	fz_try(ctx)
+	{
+		fz_append_string(ctx, buf, "q\n0.6 0.757 0.855 rg\n");
+		for (i = list->first; i < n && y > 0; ++i)
+		{
+			const char *a = kitab_list_option(ctx, list->opt, i, 1);
+			const char *end;
+			int lines = 0;
+			while (*a)
+			{
+				break_string(ctx, lang, font, size, a, &end, inner_w);
+				if (end <= a)
+					break;
+				a = end;
+				++lines;
+			}
+			if (lines == 0)
+				lines = 1;
+			if (kitab_list_chosen(ctx, list->opt, list->value, i))
+				fz_append_printf(ctx, buf, "%g %g %g %g re\nf\n",
+					b, y - lines * leading, w - b * 2, lines * leading);
+			y -= lines * leading;
+		}
+		fz_append_string(ctx, buf, "Q\n");
+	}
+	fz_always(ctx)
+		fz_drop_font(ctx, font);
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+}
+
+static void
+pdf_write_tx_widget_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf,
+	const fz_rect *rect, fz_rect *bbox, fz_matrix *matrix, pdf_obj **res,
+	const char *text, int ff, const kitab_list *list)
+{
+"""),
+        ("""			ds = ds_buf;
+		}
+	}
+	if (rc)
+	{
+		fz_try(ctx)
+			write_rich_content(ctx, annot, buf, res, rc ? rc : text, ds, size, w, h, b * 2,
+				(ff & PDF_TX_FIELD_IS_MULTILINE));
+""", """			ds = ds_buf;
+		}
+	}
+	/* Kitab: text laid out by the HTML engine breaks its lines its own way,
+	 * so its list goes without bars rather than with misplaced ones. */
+	if (list && !rc)
+		kitab_list_bars(ctx, buf, list, lang, font, size, w, h, b);
+	if (rc)
+	{
+		fz_try(ctx)
+			write_rich_content(ctx, annot, buf, res, rc ? rc : text, ds, size, w, h, b * 2,
+				(ff & PDF_TX_FIELD_IS_MULTILINE));
+"""),
+        ("bbox, matrix, res, value, 0);", "bbox, matrix, res, value, 0, NULL);"),
+        ("bbox, matrix, res, text, ff);", "bbox, matrix, res, text, ff, NULL);"),
+        ("""			pdf_obj *opt = pdf_dict_get(ctx, annot->obj, PDF_NAME(Opt));
+			int i = pdf_dict_get_int(ctx, annot->obj, PDF_NAME(TI));
+			int n = pdf_array_len(ctx, opt);
+			/* TODO: Scrollbar */
+			/* TODO: Highlight selected items */
+			if (i < 0)
+				i = 0;
+			for (; i < n; ++i)
+			{
+""", """			pdf_obj *opt = pdf_dict_get_inheritable(ctx, annot->obj, PDF_NAME(Opt));
+			int i = pdf_to_int(ctx, pdf_dict_get_inheritable(ctx, annot->obj, PDF_NAME(TI)));
+			int n = pdf_array_len(ctx, opt);
+			kitab_list list = { opt, pdf_dict_get_inheritable(ctx, annot->obj, PDF_NAME(V)), 0 };
+			const char *font;
+			float size, color[4], h;
+			int k, rows, colors;
+			/* TODO: Scrollbar */
+			if (i < 0)
+				i = 0;
+			/* Kitab: start at the first chosen option when none shows. */
+			pdf_annot_default_appearance(ctx, annot, &font, &size, &colors, color);
+			k = pdf_dict_get_int(ctx, pdf_dict_get(ctx, annot->obj, PDF_NAME(MK)), PDF_NAME(R)) % 180;
+			h = (k ? rect->x1 - rect->x0 : rect->y1 - rect->y0) - 4 * pdf_annot_border_width(ctx, annot);
+			rows = fz_maxi(1, (int)(h / ((size > 0 ? size : 12) * KITAB_LIST_LEADING)));
+			for (k = i; k < n && k - i < rows; ++k)
+				if (kitab_list_chosen(ctx, opt, list.value, k))
+					break;
+			if (k >= n || k - i >= rows)
+				for (k = 0; k < n; ++k)
+					if (kitab_list_chosen(ctx, opt, list.value, k))
+					{
+						i = fz_maxi(0, fz_mini(k, n - rows));
+						break;
+					}
+			list.first = i;
+			for (; i < n; ++i)
+			{
+"""),
+        ("""				fz_string_from_buffer(ctx, text), PDF_TX_FIELD_IS_MULTILINE);
+""", """				fz_string_from_buffer(ctx, text), PDF_TX_FIELD_IS_MULTILINE, &list);
+"""),
+    ]
+    for old, new in edits:
+        if s.count(old) != 1:
+            sys.exit(f"pdf-appearance.c: patch anchor not found (list box): {old[:60]!r}")
+        s = s.replace(old, new)
+    path.write_text(s, encoding="utf8", newline="")
+    print("patched MuPDF: a list box shows its chosen options")
 
 
 def mupdf_epub_hash_names() -> None:

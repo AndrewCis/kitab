@@ -188,8 +188,7 @@ fn selected(obj: &PdfObject) -> Vec<String> {
 
 /// Give a multiple-choice list its answers: /V (MuPDF only writes one
 /// string) on the field, and /I, their places among the options, which the
-/// PDF standard asks for beside it. A list draws all its options whatever is
-/// chosen, so its look stays.
+/// PDF standard asks for beside it.
 fn set_choices(pdf: &PdfDocument, widget: &PdfObject, chosen: &[String]) -> Result<(), String> {
     let err = |e: mupdf::Error| e.to_string();
     let mut field = field_of(widget);
@@ -431,18 +430,37 @@ pub(crate) fn apply(
             return Err("that value doesn't fit this kind of field".into());
         }
         let obj = w.annotation().object();
-        set_choices(pdf, &obj, chosen)?;
         let boxes = widgets_of(&field_of(&obj));
-        let mut changed = vec![edit.page];
-        if boxes.len() > 1 {
-            changed.extend(pages_listing(
-                pdf,
-                boxes.into_iter().map(|(n, _)| n).collect(),
-            ));
-            changed.sort_unstable();
-            changed.dedup();
+        let mut others = if boxes.len() > 1 {
+            pages_listing(pdf, boxes.into_iter().map(|(n, _)| n).collect())
+        } else {
+            Vec::new()
+        };
+        others.retain(|&n| n != edit.page);
+        // Drawn anew with the chosen options marked, unless MuPDF can't draw
+        // their script (it would leave blanks): that list keeps its look.
+        let redraw = options(&obj)
+            .iter()
+            .all(|o| crate::script_ap::mupdf_draws(&o.label));
+        if !redraw {
+            set_choices(pdf, &obj, chosen)?;
+        } else {
+            // MuPDF redraws a field's widgets on the pages open as it's set,
+            // and only when its text changes. It reads several answers as
+            // none, so it gets one no list holds; set_choices replaces it.
+            let mut open: Vec<PdfPage> = others.iter().filter_map(|&n| page(pdf, n).ok()).collect();
+            w.set_value(pdf, "\u{1}", true)
+                .map_err(|e| format!("could not fill in the field: {e}"))?;
+            set_choices(pdf, &obj, chosen)?;
+            w.update().map_err(|e| e.to_string())?;
+            p.update().map_err(|e| e.to_string())?;
+            for other in &mut open {
+                let _ = other.update();
+            }
         }
-        return Ok(changed);
+        others.push(edit.page);
+        others.sort_unstable();
+        return Ok(others);
     }
     let value = match (&edit.value, kind) {
         (FieldValue::Checked(on), WidgetType::Checkbox | WidgetType::RadioButton) => {
@@ -1061,6 +1079,102 @@ mod tests {
             &[edit(&f, FieldValue::Choices(vec!["বরই".into()]))],
         );
         assert_eq!(find(&one, 0, "fruit").selected, ["বরই"]);
+    }
+
+    /// The bars behind a list's chosen options: each one's bottom and height.
+    fn bars(drawn: &str) -> Vec<(f32, f32)> {
+        let from = drawn.find("0.6 0.757 0.855 rg").expect("the bars' colour");
+        drawn[from..]
+            .lines()
+            .skip(1)
+            .take_while(|l| *l != "Q")
+            .filter_map(|l| l.strip_suffix(" re"))
+            .map(|l| {
+                let n: Vec<f32> = l.split(' ').map(|n| n.parse().expect("number")).collect();
+                (n[1], n[3])
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_list_marks_its_chosen_options() {
+        // Two widgets of one field, on two pages, the options on the field.
+        let widget = "<< /Type /Annot /Subtype /Widget /Parent 7 0 R /Rect [20 100 220 200] >>";
+        let long = "An option too long for one line of this list box, so it wraps";
+        let field = format!(
+            "<< /T (fruit) /FT /Ch /Ff 2097152 /DA (/Helv 10 Tf 0 g) /Kids [5 0 R 6 0 R] \
+             /Opt [(Apple) ({long}) [(p) (Plum)]] /V (Apple) >>"
+        );
+        let bytes = form_pdf(2, "7 0 R", &[(0, widget), (1, widget)], &[&field]);
+        let pdf = PdfDocument::from_bytes(&bytes).expect("opens");
+        let f = find(&pdf, 0, "fruit");
+        let pick = |name: &str, all: &[&str]| {
+            let all = all.iter().map(|s| (*s).to_string()).collect();
+            saved(name, &bytes, &[edit(&f, FieldValue::Choices(all))])
+        };
+        let two = pick("marks-two", &["Apple", "p"]);
+        for n in [0, 1] {
+            let drawn = look(&two, n, 0);
+            assert!(drawn.contains("(Plum)"), "page {n}: {drawn}");
+            let marked = bars(&drawn);
+            assert_eq!(marked.len(), 2, "page {n}: {drawn}");
+            // The long option between them takes two lines.
+            let gap = marked[0].0 - (marked[1].0 + marked[1].1);
+            assert!((gap - 2.0 * marked[0].1).abs() < 0.1, "{marked:?}");
+        }
+        assert!(bars(&look(&pick("marks-none", &[]), 0, 0)).is_empty());
+        // One after the other in the open document, as clicks in the list do.
+        let mut live = PdfDocument::from_bytes(&bytes).expect("opens");
+        for (all, marked) in [(vec!["Apple", "p"], 2), (vec!["Apple"], 1), (vec![], 0)] {
+            let all = all.into_iter().map(String::from).collect();
+            let pages = apply(&mut live, 2, &edit(&f, FieldValue::Choices(all))).expect("set");
+            assert_eq!(pages, [0, 1]);
+            for n in [0, 1] {
+                assert_eq!(bars(&look(&live, n, 0)).len(), marked, "page {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_list_shows_its_chosen_option() {
+        let all: String = (0..30).map(|i| format!("(Row {i}) ")).collect();
+        let list = format!(
+            "<< /Type /Annot /Subtype /Widget /Rect [20 100 220 160] /FT /Ch /T (row) \
+             /DA (/Helv 10 Tf 0 g) /Opt [{all}] >>"
+        );
+        let bytes = form_pdf(1, "4 0 R", &[(0, &list)], &[]);
+        let pdf = PdfDocument::from_bytes(&bytes).expect("opens");
+        let f = find(&pdf, 0, "row");
+        for (value, first) in [("Row 2", "(Row 0)"), ("Row 20", "(Row 20)")] {
+            let again = saved(
+                &value.replace(' ', "-"),
+                &bytes,
+                &[edit(&f, FieldValue::Choice(value.into()))],
+            );
+            let drawn = look(&again, 0, 0);
+            assert_eq!(drawn.find("(Row"), drawn.find(first), "{drawn}");
+            assert_eq!(bars(&drawn).len(), 1, "{drawn}");
+        }
+    }
+
+    #[test]
+    fn a_list_mupdf_cant_draw_keeps_its_look() {
+        let list = "<< /Type /Annot /Subtype /Widget /Rect [20 100 220 200] /FT /Ch /Ff 2097152 \
+                    /T (fruit) /Opt [<FEFF09AC09B009BE09AC09B0> (Plum)] /AP << /N 5 0 R >> >>";
+        let stream = crate::test_pdf::stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Resources << >>",
+            "/Tx BMC BT (as it was) Tj ET EMC",
+        );
+        let bytes = form_pdf(1, "4 0 R", &[(0, list)], &[&stream]);
+        let pdf = PdfDocument::from_bytes(&bytes).expect("opens");
+        let f = find(&pdf, 0, "fruit");
+        let again = saved(
+            "fruit-bangla",
+            &bytes,
+            &[edit(&f, FieldValue::Choices(vec!["Plum".into()]))],
+        );
+        assert_eq!(find(&again, 0, "fruit").selected, ["Plum"]);
+        assert!(look(&again, 0, 0).contains("(as it was)"));
     }
 
     #[test]
