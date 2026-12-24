@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.70.0] - 2026-12-24
+
+Scrolling stays smooth with many documents open, books can use any font on your computer, pens work on Windows, and more than 35 reported bugs are fixed.
+
+Closes GitHub #90, #100, #101, #103, #116, #117, #118, #121, #125, #126, #133, #134, #135, #138, #139, #141, #142, #144, #145, #150, #173, #174, #175, #178, #179, #180, #182, #183, #192, #194, #196, #201, #202, #203, #209, #212, #217, #220 and #225.
+
 ### Added
 - **How much you've read** (GitHub #90), next to the page number in the status bar: "12 % read", the same figure as Home's Continue reading.
 - **Books in any font on your computer** (GitHub #220): Settings › Reading › Books › Other font, like Markdown's. A font that is no longer installed leaves the book in its own.
