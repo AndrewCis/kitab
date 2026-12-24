@@ -222,11 +222,20 @@ impl Store {
             }
         };
         // Swapped names: the other file is there, so the two rows trade paths.
-        if let Some((left, old)) = displaced
-            && Path::new(&old).exists()
-        {
-            tx.prepare_cached("UPDATE documents SET path = ?1, missing = 0 WHERE id = ?2")?
-                .execute(params![old, left.0])?;
+        if let Some((left, old)) = displaced {
+            if Path::new(&old).exists() {
+                tx.prepare_cached("UPDATE documents SET path = ?1, missing = 0 WHERE id = ?2")?
+                    .execute(params![old, left.0])?;
+            } else {
+                // Overwritten: its inode is free, and Linux gives it to the
+                // next new file, which isn't this document. (Windows' ids
+                // aren't used again.)
+                tx.prepare_cached(
+                    "UPDATE documents SET file_key = NULL
+                     WHERE id = ?1 AND file_key LIKE 'u:%'",
+                )?
+                .execute([left.0])?;
+            }
         }
         tx.commit()?;
         Ok(id)

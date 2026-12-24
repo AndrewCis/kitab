@@ -1191,6 +1191,31 @@ fn a_file_renamed_over_another_keeps_both_documents() {
     assert!(fresh != old && fresh != new);
 }
 
+/// Linux gives an overwritten file's inode to the next new file, which must
+/// not get the overwritten document's place and bookmarks with it.
+#[test]
+fn a_new_file_with_an_overwritten_ones_inode_is_a_new_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.pdf"), dir.path().join("b.pdf"));
+    std::fs::write(&a, b"%PDF old edition").unwrap();
+    std::fs::write(&b, b"%PDF new edition, longer").unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    let mut add_as = |path: &Path, inode: &str| {
+        let mut ident = identify(path).unwrap();
+        ident.file_key = Some(inode.into());
+        store
+            .upsert_document(&ident, path, &pdf_meta("Book"))
+            .unwrap()
+    };
+    let old = add_as(&a, "u:1:a");
+    let new = add_as(&b, "u:1:b");
+    std::fs::rename(&b, &a).unwrap();
+    assert_eq!(add_as(&a, "u:1:b"), new);
+    std::fs::write(&b, b"%PDF something else").unwrap();
+    let fresh = add_as(&b, "u:1:a");
+    assert!(fresh != old && fresh != new);
+}
+
 /// How most editors save: a new file written beside, renamed over the old.
 #[test]
 fn an_atomic_save_keeps_the_document() {
