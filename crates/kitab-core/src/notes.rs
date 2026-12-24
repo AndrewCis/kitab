@@ -41,20 +41,45 @@ pub fn is_note_mark(text: &str) -> bool {
         || all(|c| "⁰¹²³⁴⁵⁶⁷⁸⁹".contains(c))
 }
 
+/// How far down its page a note's link points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NoteY {
+    /// Somewhere near the note, or at the top of the page.
+    Near(Option<f32>),
+    /// On its first line (the line's baseline).
+    Exact(f32),
+}
+
+impl From<Option<f32>> for NoteY {
+    fn from(y: Option<f32>) -> Self {
+        NoteY::Near(y)
+    }
+}
+
+impl NoteY {
+    /// Of a link whose target is `y` down, from what it knows of its text
+    /// ([`crate::Link::text_y`]).
+    pub fn of(y: Option<f32>, text_y: Option<f32>) -> Self {
+        text_y.map_or(NoteY::Near(y), NoteY::Exact)
+    }
+}
+
 /// The text of the note that starts at `y` (points from the page's top) on a
 /// page with these characters: its lines up to a blank gap, the next note's
 /// mark, or `max` characters. `None` for `y` starts at the top. With the
 /// link's `mark` ("1"), a line opening with that mark near `y` is where the
-/// note starts: link targets often land a line or two above their note.
+/// note starts: link targets often land a line or two above their note, unless
+/// `y` is exact.
 pub fn note_text(
     chars: &[TextChar],
-    y: Option<f32>,
+    y: impl Into<NoteY>,
     mark: Option<&str>,
     max: usize,
     book: bool,
 ) -> String {
     // The page's lines, in reading order, with their top, bottom and text.
     let mut lines: Vec<(f32, f32, String)> = Vec::new();
+    let mut exact = false;
     let mut current: Option<u32> = None;
     for c in chars {
         if current != Some(c.line) {
@@ -67,8 +92,17 @@ pub fn note_text(
             l.2.push(c.ch);
         }
     }
-    let from = y.unwrap_or(f32::MIN);
-    let Some(mut start) = lines.iter().position(|l| l.1 > from + 1.0) else {
+    let first = match y.into() {
+        NoteY::Near(y) => {
+            let from = y.unwrap_or(f32::MIN);
+            lines.iter().position(|l| l.1 > from + 1.0)
+        }
+        NoteY::Exact(from) => {
+            exact = true;
+            lines.iter().position(|l| l.1 > from)
+        }
+    };
+    let Some(mut start) = first else {
         return String::new();
     };
     // The note's own line: within a few lines of the target, opening with
@@ -83,7 +117,8 @@ pub fn note_text(
             t.strip_prefix(mark.as_str())
                 .is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric()))
         };
-        if let Some(found) = lines[start..].iter().take(4).position(|l| opens(&l.2)) {
+        let near = lines[start..].iter().take(4).position(|l| opens(&l.2));
+        if let Some(found) = near.filter(|&n| !exact || headed(&lines[start..=start + n])) {
             start += found;
         }
     }
@@ -143,6 +178,20 @@ pub fn note_text(
         }
     }
     crate::join_soft_breaks(&out)
+}
+
+/// Whether the last of `lines` is a note under its headings: all the lines
+/// before it are blank or in larger type. A link that points right at another
+/// note means that one, whatever the next is numbered (GitHub #101: "ALPHA…"
+/// was linked as [1], and the "1. BETA…" after it shown).
+fn headed(lines: &[(f32, f32, String)]) -> bool {
+    let Some(((top, bottom, _), before)) = lines.split_last() else {
+        return false;
+    };
+    let height = (bottom - top).max(1.0);
+    before
+        .iter()
+        .all(|(t, b, text)| text.trim().is_empty() || b - t > height * 1.15)
 }
 
 /// The first word of a line, up to a space or a full stop.
@@ -270,6 +319,29 @@ mod tests {
             note_text(&chars, None, Some("12"), 500, false),
             "12. Last of its chapter."
         );
+    }
+
+    /// GitHub #101: the note a link points right at has no number, and the
+    /// next one's is the link's own.
+    #[test]
+    fn an_exact_target_shows_its_own_note() {
+        let lines = ["ALPHA: receipt for apples.", "1. BETA: recipe for bananas."];
+        for gap in [0.0, 18.0] {
+            let chars = page(&lines, 1, gap);
+            let at = |y: NoteY| note_text(&chars, y, Some("[1]"), 500, true);
+            assert_eq!(at(NoteY::Exact(109.0)), lines[0]);
+            assert_eq!(at(NoteY::Exact(123.0 + gap)), lines[1]);
+            // Only near its note: the mark decides.
+            assert_eq!(at(NoteY::Near(Some(100.0))), lines[1]);
+        }
+        // A heading, in larger type, with the notes under it.
+        let mut chars = page(&["Notes", "1. One."], 1, 10.0);
+        for c in chars.iter_mut().filter(|c| c.line == 0) {
+            c.rect.y -= 12.0;
+            c.rect.h = 24.0;
+        }
+        let one = note_text(&chars, NoteY::Exact(107.0), Some("1"), 500, true);
+        assert_eq!(one, "1. One.");
     }
 
     #[test]

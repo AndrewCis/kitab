@@ -304,6 +304,7 @@ pub(crate) fn page_links(doc: &DjVuDocument, index: usize, page_count: u32) -> V
                 h: h * scale,
             },
             target,
+            text_y: None,
         });
     }
     out

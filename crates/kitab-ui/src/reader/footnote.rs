@@ -39,6 +39,7 @@ impl Reader {
         let engine = self.engine.clone();
         let rect = link.rect;
         let book = self.is_book();
+        let y = kitab_core::notes::NoteY::of(y, link.text_y);
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {

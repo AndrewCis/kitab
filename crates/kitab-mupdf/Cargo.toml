@@ -42,6 +42,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # HarfBuzz port; already in kitab.exe through GPUI's Linux text stack), and
 # only the glyphs used embedded. MIT; MIT OR Apache-2.0.
 rustybuzz = "0.20.1"
+# Finds the font chosen for books by its name. Already in kitab.exe through
+# GPUI's SVG text (same version), so it adds no code. MIT.
+fontdb = "0.23"
 subsetter = { version = "0.2.6", default-features = false }
 
 [dev-dependencies]

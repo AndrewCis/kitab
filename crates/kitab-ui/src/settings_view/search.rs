@@ -190,7 +190,11 @@ const INDEX: &[(Section, &str, &str)] = &[
         "Books",
         "epub typeface font line spacing margins ebook",
     ),
-    (Section::Reading, "Typeface", "font serif sans books"),
+    (
+        Section::Reading,
+        "Typeface",
+        "font serif sans books epub other own custom installed family",
+    ),
     (Section::Reading, "Line spacing", "books leading"),
     (Section::Reading, "Margins", "books width"),
     (

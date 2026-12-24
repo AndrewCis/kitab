@@ -7962,6 +7962,44 @@ impl Workspace {
     ) {
         let st = Style::get(cx);
         let current = st.md_custom.then(|| st.md_font.clone());
+        let set = |s: &mut Style, font: &str| {
+            s.md_font = font.into();
+            s.md_custom = true;
+        };
+        self.font_menu(at, current, set, window, cx);
+    }
+
+    /// Settings › Reading › Books › Other font: the same list (GitHub #220).
+    pub(crate) fn book_font_menu(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use kitab_core::{BookFace, FontName};
+        let current = match Style::get(cx).book_style.face {
+            BookFace::Other(name) => Some(name.as_str().to_string()),
+            _ => None,
+        };
+        let set = |s: &mut Style, font: &str| {
+            if let Some(name) = FontName::new(font) {
+                s.book_font = font.into();
+                s.book_style.face = BookFace::Other(name);
+            }
+        };
+        self.font_menu(at, current, set, window, cx);
+    }
+
+    /// Every font on the computer, `current` checked; `set` takes the one
+    /// picked.
+    fn font_menu(
+        &mut self,
+        at: Point<Pixels>,
+        current: Option<String>,
+        set: fn(&mut Style, &str),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut items = Vec::new();
         for name in font_names(cx) {
             let checked = current.as_deref() == Some(name.as_str());
@@ -7970,14 +8008,7 @@ impl Workspace {
                 MenuItem::new(
                     name,
                     self.on_ws(cx, move |ws, _, cx| {
-                        let pick = pick.clone();
-                        ws.change_style(
-                            &move |s: &mut Style| {
-                                s.md_font = pick.clone();
-                                s.md_custom = true;
-                            },
-                            cx,
-                        )
+                        ws.change_style(&|s: &mut Style| set(s, &pick), cx)
                     }),
                 )
                 .checked(checked),

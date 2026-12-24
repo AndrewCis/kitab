@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **How much you've read** (GitHub #90), next to the page number in the status bar: "12 % read", the same figure as Home's Continue reading.
+- **Books in any font on your computer** (GitHub #220): Settings › Reading › Books › Other font, like Markdown's. A font that is no longer installed leaves the book in its own.
 
 ### Changed
 - **Every right-click menu row has an icon**: Close other tabs, Close tabs to the right, Reopen closed tab, the zoom and page layout rows, Follow the voice, the list of open tabs and Add to collection had none. A row that is on shows its check after the label.
 
 ### Fixed
+- **Scrolling stays smooth with many documents open**: every step of a scroll drew the title bar and all its tabs again, and Markdown, AsciiDoc and other text pages got slower to draw the more documents had been opened.
+- **A book marked finished leaves Continue reading** (GitHub #212) on Home.
 - **The shelf chips on Home keep their gap**: on a shelf with a sort button they touched each other.
 - **A menu taller than the window scrolls** instead of squashing its rows and hiding its divider lines, and the arrow keys bring the row they pick into view.
 - **Keys work as soon as the last session's tabs are back**: they went to a tab out of sight until you clicked the page.
@@ -23,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **PDF forms and saving**
 - **A list that takes several answers keeps them** (GitHub #100): a click adds or removes one, and Esc closes the list.
 - **A list on a form marks its chosen answers on the page**, where every option looked the same, and a long one shows the first of them.
+- **Lists in Bangla, Hindi, Arabic and other scripts keep their letters and mark the chosen answer**, where the options could go blank or show no mark.
 - **A field repeated far apart in a long PDF shows the new value everywhere** (GitHub #116), not only on the page you typed it on.
 - **Undo brings back a radio button chosen on another page** (GitHub #121) instead of clearing the group.
 - **A drop-down shows its option names** (GitHub #134), not the codes the form stores, shows all of them near the foot of a page (GitHub #133), and takes your own answer where the form allows it (GitHub #142).
@@ -34,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Books**
 - **A book keeps your place at any window size** (GitHub #150, #192, #194): when it's resized, reopened, or you go Back.
 - **Find sees a word that a line breaks at a soft hyphen** (GitHub #173), and copying it gives the whole word. It also sees a phrase that a page break splits (GitHub #174).
+- **A footnote preview shows the note its link points to** (GitHub #101), not the one before it or the heading above.
 - **A footnote preview keeps the book's own hyphens** (GitHub #145): "ABC-123" no longer shows as "ABC123".
 - **Links and contents entries reach a chapter with # in its file name** (GitHub #144).
 - **Letters like ẞ and Ẑ no longer show as blanks in a book** (GitHub #202).

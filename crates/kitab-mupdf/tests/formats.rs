@@ -627,7 +627,7 @@ fn books_lay_out_again() {
 #[test]
 fn footnote_links_lead_to_their_notes() {
     use kitab_core::LinkTarget;
-    use kitab_core::notes::{is_note_mark, note_text, text_in};
+    use kitab_core::notes::{NoteY, is_note_mark, note_text, text_in};
     let (id, _) = engine()
         .open(&epub("03-footnotes-images.epub"), None)
         .unwrap();
@@ -645,7 +645,7 @@ fn footnote_links_lead_to_their_notes() {
             let target = engine().page_chars(id, to).unwrap();
             notes.push((
                 mark.trim().to_string(),
-                note_text(&target, y, Some(&mark), 600, true),
+                note_text(&target, NoteY::of(y, link.text_y), Some(&mark), 600, true),
             ));
         }
     }
@@ -655,6 +655,63 @@ fn footnote_links_lead_to_their_notes() {
     assert_eq!(notes[0].0, "1");
     assert_eq!(notes[0].1, "1. The first footnote, shown as a popover.");
     assert_eq!(notes[1].1, "2. The second footnote.");
+}
+
+/// GitHub #101: two chapters number their note [1]; the first one's note has
+/// no number of its own, and the second's, just after it, does. Whatever the
+/// margins, each link shows the note it points at, and jumps where it did.
+#[test]
+fn a_note_link_shows_the_note_it_points_at() {
+    use kitab_core::LinkTarget;
+    use kitab_core::notes::{NoteY, note_text};
+    let path = epub_of(
+        "two-notes",
+        &[
+            (
+                "a.xhtml",
+                "<p>Receipt <a href=\"n.xhtml#first\">[1]</a> <a href=\"n.xhtml#second\">[1]</a> \
+                 <a href=\"n.xhtml#all\">[1]</a></p>",
+            ),
+            (
+                "n.xhtml",
+                "<div id=\"all\"><h1>Endnotes</h1><p>1. OMEGA: a list.</p></div>\
+                 <div style=\"margin:1.7em 0\" id=\"first\"><p>ALPHA: receipt for apples.</p></div>\
+                 <div style=\"margin:1.7em 0\"><p id=\"second\">1. BETA: recipe for bananas.</p></div>",
+            ),
+        ],
+    );
+    for margin in [None, Some(0.0), Some(1.0), Some(4.0)] {
+        let layout = kitab_core::BookLayout {
+            style: kitab_core::BookStyle {
+                margin,
+                ..kitab_core::BookStyle::DEFAULT
+            },
+            ..kitab_core::BookLayout::DEFAULT
+        };
+        let (id, _) = engine().open(&path, None).unwrap();
+        engine().relayout(id, layout).unwrap();
+        let notes: Vec<String> = engine()
+            .links(id, 0)
+            .unwrap()
+            .into_iter()
+            .map(|link| {
+                let LinkTarget::Page { page, y, .. } = link.target else {
+                    panic!("{link:?}");
+                };
+                let chars = engine().page_chars(id, page).unwrap();
+                note_text(&chars, NoteY::of(y, link.text_y), Some("[1]"), 600, true)
+            })
+            .collect();
+        for note in [
+            "ALPHA: receipt for apples.",
+            "1. BETA: recipe for bananas.",
+            "1. OMEGA: a list.",
+        ] {
+            assert!(notes.iter().any(|n| n == note), "{margin:?}: {notes:?}");
+        }
+        engine().close(id);
+    }
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
 /// View picture (GitHub #81): a book's illustration is found where it is
@@ -1089,6 +1146,41 @@ fn latin_letters_the_book_face_lacks_are_drawn() {
         engine().close(id);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
+}
+
+/// GitHub #220: a book set in a font of the reader's own, bold and italic
+/// too. One that isn't installed leaves the book as it is. (As with the
+/// presets, a font the book gives in a `style` attribute stays.)
+#[cfg(windows)]
+#[test]
+fn a_book_is_set_in_a_font_of_your_own() {
+    use kitab_core::{BookFace, BookLayout, BookStyle, FontName};
+    let body = "<p>Plain</p><p><b>Heavy</b></p>\
+                <p><i>Slant</i></p><p><b><i>Both</i></b></p>";
+    let path = epub_of("own-font", &[("a.xhtml", body)]);
+    let (id, _) = engine().open(&path, None).unwrap();
+    let set = |face| {
+        let style = BookStyle {
+            face,
+            ..BookStyle::DEFAULT
+        };
+        let layout = BookLayout {
+            style,
+            ..BookLayout::DEFAULT
+        };
+        engine().relayout(id, layout).unwrap();
+        page_one(id).bgra
+    };
+    let own = |name: &str| set(BookFace::Other(FontName::new(name).unwrap()));
+    let book = set(BookFace::Book);
+    let georgia = own("Georgia");
+    assert!(georgia != book, "Georgia shows");
+    assert!(georgia != set(BookFace::Serif), "not the built-in serif");
+    assert!(own("georgia") == georgia, "whatever its case");
+    assert!(own("Comic Sans MS") != georgia, "another font");
+    assert!(own("No Such Font 220") == book, "the book's own");
+    engine().close(id);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
 /// GitHub #174: a phrase a page break splits is found once, at any size.

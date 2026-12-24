@@ -34,6 +34,7 @@ pub struct Style {
     /// Text size of books in points.
     pub book_text: f32,
     pub book_style: kitab_core::BookStyle,
+    pub book_font: String,
     /// Drawing and markup tools are on.
     pub markup: bool,
     /// The file info chip shows.
@@ -250,6 +251,7 @@ impl Style {
             code_theme: s.code_theme,
             book_text: s.book_text,
             book_style: s.book_style,
+            book_font: s.book_font.clone(),
             markup: s.markup,
             file_info: s.file_info,
             dock_hidden: s.dock_hidden,
@@ -393,6 +395,7 @@ impl Style {
             code_theme: self.code_theme,
             book_text: self.book_text,
             book_style: self.book_style,
+            book_font: self.book_font.clone(),
             markup: self.markup,
             file_info: self.file_info,
             dock_hidden: self.dock_hidden,

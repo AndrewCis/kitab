@@ -12,6 +12,46 @@ pub struct SizePt {
     pub h: f32,
 }
 
+/// The name of a font family on this computer. Each name is kept once, for as
+/// long as Kitab runs, so a style that has one is still copied freely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FontName(&'static str);
+
+impl FontName {
+    /// Longer names than this are cut.
+    pub const MAX: usize = 200;
+
+    /// `None` for a name with nothing in it. Quotes, backslashes and control
+    /// characters go: no font has them, and the name is written into CSS.
+    pub fn new(name: &str) -> Option<Self> {
+        static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+        let name: String = name
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, '"' | '\'' | '\\'))
+            .take(Self::MAX)
+            .collect();
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let mut names = NAMES.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(kept) = names.iter().find(|n| **n == name) {
+            return Some(Self(kept));
+        }
+        let kept: &'static str = Box::leak(name.into());
+        names.push(kept);
+        Some(Self(kept))
+    }
+
+    pub fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+/// Before a font's name in a book's style sheet, so the engine knows the
+/// reader's choice from a name the book itself gives.
+pub const OWN_FONT: &str = "kitab-own:";
+
 /// The typeface a book is set in (Settings › Reading › Books).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BookFace {
@@ -21,16 +61,20 @@ pub enum BookFace {
     Serif,
     Sans,
     Mono,
+    /// A font on this computer (GitHub #220).
+    Other(FontName),
 }
 
 impl BookFace {
-    /// MuPDF's built-in face for it (no font files needed).
-    pub fn family(self) -> Option<&'static str> {
+    /// The CSS family: MuPDF's built-in face for a preset (no font files
+    /// needed).
+    pub fn family(self) -> Option<String> {
         match self {
             BookFace::Book => None,
-            BookFace::Serif => Some("Times"),
-            BookFace::Sans => Some("Helvetica"),
-            BookFace::Mono => Some("Courier"),
+            BookFace::Serif => Some("Times".into()),
+            BookFace::Sans => Some("Helvetica".into()),
+            BookFace::Mono => Some("Courier".into()),
+            BookFace::Other(name) => Some(format!("\"{OWN_FONT}{}\"", name.as_str())),
         }
     }
 }
@@ -236,6 +280,9 @@ pub enum OpenError {
 pub struct Link {
     pub rect: RectPt,
     pub target: LinkTarget,
+    /// The baseline of the text it means, on the target's page, when that
+    /// is known (a flowing book); the target is a line or two above it.
+    pub text_y: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -395,6 +442,20 @@ mod book_style_tests {
         assert!(css.contains("line-height: 1.60 !important"));
         assert!(css.contains("@page { margin: 2.00em }"));
         assert!(css.contains("color: #d9d9dd !important"));
+    }
+
+    #[test]
+    fn a_font_of_your_own_is_named_in_the_css() {
+        let name = FontName::new(" Lite\"rata; }\\ ").expect("a name");
+        assert_eq!(name.as_str(), "Literata; }");
+        assert_eq!(FontName::new("Literata; }"), Some(name), "kept once");
+        assert_eq!(FontName::new(" \n"), None);
+        let s = BookStyle {
+            face: BookFace::Other(name),
+            ..BookStyle::DEFAULT
+        };
+        let own = "* { font-family: \"kitab-own:Literata; }\" !important }";
+        assert!(s.css().contains(own), "{}", s.css());
     }
 
     #[test]

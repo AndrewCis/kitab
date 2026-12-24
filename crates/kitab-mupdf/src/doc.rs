@@ -169,7 +169,7 @@ pub(crate) fn open_doc(
     let _style = if flows {
         let guard = STYLE.lock().unwrap_or_else(|p| p.into_inner());
         mupdf::Context::get()
-            .set_user_css(&layout.style.css())
+            .set_user_css(&here(layout.style).css())
             .map_err(failed)?;
         Some(guard)
     } else {
@@ -753,6 +753,35 @@ fn dest_y(kind: DestinationKind) -> Option<f32> {
     .filter(|y| y.is_finite())
 }
 
+/// The baseline of the text a book's link means: its target, down by the page's
+/// top margin, which Kitab's MuPDF gives as the zoom (tools/patch_gpui.py,
+/// `mupdf_link_margins`). `None` for a target with no margin given: a PDF's,
+/// or a chapter as a whole.
+fn text_y(doc: &OpenDoc, kind: DestinationKind) -> Option<f32> {
+    match kind {
+        DestinationKind::XYZ {
+            top: Some(y),
+            zoom: Some(margin),
+            ..
+        } if !matches!(doc.pdf, Handle::Pdf(_)) && (y > 0.0 || margin > 0.0) => Some(y + margin),
+        _ => None,
+    }
+    .filter(|y| y.is_finite())
+}
+
+/// `style` with a font that isn't on this computer (any more) left out: the
+/// book's own fonts, not a stand-in for the missing one.
+fn here(style: kitab_core::BookStyle) -> kitab_core::BookStyle {
+    use kitab_core::BookFace;
+    match style.face {
+        BookFace::Other(name) if !crate::fonts::has_own(name.as_str()) => kitab_core::BookStyle {
+            face: BookFace::Book,
+            ..style
+        },
+        _ => style,
+    }
+}
+
 /// Kinds that aren't markup: links, form fields and the popups notes open.
 const NOT_MARKUP: [&str; 3] = ["Link", "Widget", "Popup"];
 /// The most annotations listed for one document.
@@ -832,6 +861,7 @@ pub(crate) fn links(doc: &OpenDoc, page: u32) -> Result<Vec<Link>, String> {
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for link in page.links().map_err(|e| e.to_string())? {
+        let text_y = link.dest.as_ref().and_then(|d| text_y(doc, d.kind));
         let target = match link.dest {
             Some(d) if d.loc.page_number < doc.page_count => LinkTarget::Page {
                 page: d.loc.page_number,
@@ -845,6 +875,7 @@ pub(crate) fn links(doc: &OpenDoc, page: u32) -> Result<Vec<Link>, String> {
         out.push(Link {
             rect: rect_of(link.bounds),
             target,
+            text_y,
         });
     }
     Ok(out)

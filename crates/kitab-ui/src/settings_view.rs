@@ -1818,10 +1818,39 @@ fn text_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     well_row("Font", "", pick, st)
 }
 
-/// Markdown typeface › Other font: any font on the computer. Shown in that
-/// font once chosen; "Choose a font" before.
+/// Markdown typeface › Other font: any font on the computer.
 fn md_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
-    let own = st.md_font.trim();
+    let ws = ws.clone();
+    other_font_row(
+        "md-font",
+        &st.md_font,
+        st.md_custom,
+        st,
+        move |at, window, cx| {
+            let _ = ws.update(cx, |ws, cx| ws.md_font_menu(at, window, cx));
+        },
+    )
+}
+
+/// Books › Other font, the same (GitHub #220).
+fn book_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
+    let ws = ws.clone();
+    let on = matches!(st.book_style.face, kitab_core::BookFace::Other(_));
+    other_font_row("book-font", &st.book_font, on, st, move |at, window, cx| {
+        let _ = ws.update(cx, |ws, cx| ws.book_font_menu(at, window, cx));
+    })
+}
+
+/// A font of the reader's own: shown in that font once chosen; "Choose a
+/// font" before.
+fn other_font_row(
+    id: &'static str,
+    font: &str,
+    on: bool,
+    st: &Style,
+    open: impl Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let own = font.trim();
     let (name, family) = if own.is_empty() {
         (
             crate::i18n::tr("Choose a font").to_string(),
@@ -1830,11 +1859,8 @@ fn md_font_row(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
     } else {
         (own.to_string(), SharedString::from(own.to_string()))
     };
-    let ws = ws.clone();
-    let pick = font_button("md-font", name, family, st, move |at, window, cx| {
-        let _ = ws.update(cx, |ws, cx| ws.md_font_menu(at, window, cx));
-    });
-    let on = if st.md_custom && !own.is_empty() {
+    let pick = font_button(id, name, family, st, open);
+    let on = if on && !own.is_empty() {
         crate::i18n::tr("In use")
     } else {
         ""
@@ -2722,6 +2748,7 @@ fn book_rows(ws: &WeakEntity<Workspace>, st: &Style) -> AnyElement {
             ided("book-face", segmented(faces, st)),
             st,
         ))
+        .child(book_font_row(ws, st))
         .child(well_row(
             "Line spacing",
             "",
