@@ -155,7 +155,8 @@ fn candidates(need: Need) -> &'static [(&'static str, i32)] {
         }
         Need::Japanese => &[("ヒラギノ角ゴシック W3.ttc", 0)],
         Need::Korean => &[("AppleSDGothicNeo.ttc", 0)],
-        Need::Latin => &[("Helvetica.ttc", 0), ("Arial.ttf", 0)],
+        // Apple's Helvetica stops short of "ẞ" (see `load_fallback_font`).
+        Need::Latin => &[("Helvetica.ttc", 0), ("Arial.ttf", 0), ("SFNS.ttf", 0)],
         _ => &[("Apple Symbols.ttf", 0), ("Helvetica.ttc", 0)],
     }
 }
@@ -169,16 +170,27 @@ fn font_dirs() -> Vec<PathBuf> {
     ]
 }
 
-/// The file for a need: the first candidate that exists.
+/// The files for a need that exist, the best first.
 #[cfg(any(windows, target_os = "macos"))]
-pub fn file_for(need: Need) -> Option<(PathBuf, i32)> {
+fn files_for(need: Need) -> impl Iterator<Item = (PathBuf, i32)> {
     let dirs = font_dirs();
-    candidates(need).iter().find_map(|(name, index)| {
+    candidates(need).iter().filter_map(move |(name, index)| {
         dirs.iter()
             .map(|d| d.join(name))
             .find(|p| p.is_file())
             .map(|p| (p, *index))
     })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn files_for(need: Need) -> impl Iterator<Item = (PathBuf, i32)> {
+    file_for(need).into_iter()
+}
+
+/// The file for a need: the first candidate that exists.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn file_for(need: Need) -> Option<(PathBuf, i32)> {
+    files_for(need).next()
 }
 
 /// The language fontconfig is asked for.
@@ -327,7 +339,23 @@ impl FontLoader for SystemFallback {
     }
 
     fn load_fallback_font(&self, script: u32, language: u32, _hints: FontHints) -> Option<Font> {
-        let (path, index) = file_for(need_for(script, language as fz_text_language))?;
+        let need = need_for(script, language as fz_text_language);
+        if need == Need::Latin {
+            // Asked for a letter the book's font lacks, and not told which:
+            // the first font with the rarer ones, as some lack them too.
+            let has = |f: &Font| {
+                "ẞẐ"
+                    .chars()
+                    .all(|c| f.encode_character(c as i32).is_ok_and(|g| g > 0))
+            };
+            let full = files_for(need)
+                .filter_map(|(path, index)| load(&path, index))
+                .find(has);
+            if full.is_some() {
+                return full;
+            }
+        }
+        let (path, index) = file_for(need)?;
         load(&path, index)
     }
 }

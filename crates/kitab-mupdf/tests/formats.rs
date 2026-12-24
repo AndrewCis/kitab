@@ -1151,7 +1151,7 @@ fn latin_letters_the_book_face_lacks_are_drawn() {
 /// GitHub #220: a book set in a font of the reader's own, bold and italic
 /// too. One that isn't installed leaves the book as it is. (As with the
 /// presets, a font the book gives in a `style` attribute stays.)
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn a_book_is_set_in_a_font_of_your_own() {
     use kitab_core::{BookFace, BookLayout, BookStyle, FontName};
