@@ -794,6 +794,44 @@ fn pdfs_with_the_same_inline_font_are_read_side_by_side() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A black watermark at 12% opacity over unpainted paper (GitHub #230).
+/// The soft mask covers the left half fully and the right half by 50%.
+#[test]
+fn a_masked_image_in_multiply_mode_keeps_its_opacity() {
+    let paint = "q /G gs 64 0 0 64 0 0 cm /I Do Q";
+    let pdf = format!(
+        "%PDF-1.7\n\
+        1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+        2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+        3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 64 64]/Contents 4 0 R\
+        /Resources<</ExtGState<</G<</BM/Multiply/ca 0.12>>>>/XObject<</I 5 0 R>>>>>>endobj\n\
+        4 0 obj<</Length {}>>stream\n{paint}\nendstream\nendobj\n\
+        5 0 obj<</Type/XObject/Subtype/Image/Width 2/Height 1/ColorSpace/DeviceRGB\
+        /BitsPerComponent 8/SMask 6 0 R/Filter/ASCIIHexDecode/Length 13>>stream\n\
+        000000000000>\nendstream\nendobj\n\
+        6 0 obj<</Type/XObject/Subtype/Image/Width 2/Height 1/ColorSpace/DeviceGray\
+        /BitsPerComponent 8/Filter/ASCIIHexDecode/Length 5>>stream\nFF80>\nendstream\nendobj\n\
+        trailer<</Root 1 0 R/Size 7>>\n%%EOF\n",
+        paint.len()
+    );
+    let path = std::env::temp_dir().join(format!("kitab-230-{}.pdf", std::process::id()));
+    std::fs::write(&path, pdf).unwrap();
+    let (id, _) = engine().open(&path, None).unwrap();
+    let bmp = engine().render(id, request(0, 1.0)).unwrap().unwrap();
+    engine().close(id);
+    let _ = std::fs::remove_file(&path);
+
+    // 255 * (1 - opacity * mask), allowing for integer rounding.
+    for (x, expected) in [(16, 224), (48, 240)] {
+        let i = (32 * bmp.width as usize + x) * 4;
+        let rgb = &bmp.bgra[i..i + 3];
+        assert!(
+            rgb.iter().all(|v| v.abs_diff(expected) <= 2),
+            "x={x}: {rgb:?}"
+        );
+    }
+}
+
 /// GitHub #183: a highlight over two lines is listed with its own two boxes,
 /// not only the one box around them (which Marks quoted from).
 #[test]

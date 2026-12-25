@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Faint PDF watermarks keep their opacity** (GitHub #230). Some masked images drawn in Multiply mode appeared almost solid and obscured the text underneath.
+
 ## [1.70.2] - 2026-12-24
 
 Closing a tab is smooth, and tabs no longer change width when you go to Home and back.

@@ -708,6 +708,7 @@ struct WindowInvalidatorInner {"""),
     mupdf_sys_arm64()
     mupdf_locked_pdfs()
     mupdf_shared_store()
+    mupdf_image_mask_alpha()
     mupdf_book_style()
     mupdf_combo_labels()
     mupdf_list_highlights()
@@ -1942,6 +1943,21 @@ def mupdf_shared_store() -> None:
 """
     path.write_text(s.replace(old, new + old), encoding="utf8", newline="")
     print("patched MuPDF: shared store")
+
+
+def mupdf_image_mask_alpha() -> None:
+    """A faint watermark came out solid (GitHub #230). In a non-isolated
+    blend group MuPDF counted drawing the clip mask as painting at 100%
+    opacity. Only the image drawn through the mask contributes to the
+    group alpha. The mask itself is applied when the clip is popped."""
+    path = ROOT / "vendor" / "mupdf-sys-0.8.0" / "mupdf" / "source" / "fitz" / "draw-device.c"
+    s = path.read_text(encoding="utf8")
+    old = "fz_paint_image(ctx, state[1].mask, &bbox, state[1].shape, state[1].group_alpha, pixmap,"
+    if s.count(old) != 1:
+        sys.exit(f"draw-device.c: patch anchor not found: {old!r}")
+    s = s.replace(old, "fz_paint_image(ctx, state[1].mask, &bbox, state[1].shape, NULL, pixmap,")
+    path.write_text(s, encoding="utf8", newline="")
+    print("patched MuPDF: masked image opacity")
 
 
 def mupdf_book_style() -> None:
